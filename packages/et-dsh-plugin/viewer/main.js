@@ -19,6 +19,8 @@ import { createApp, h } from 'vue'
 
 import MlCadViewer from '../../cad-editor/src/component/MlCadViewer.vue'
 import { MAX_OBJECT_IDS, selectedBounds, selectedObjectIds } from './context.js'
+import './locale.js'
+import { CadPickConfirmation } from './pick.js'
 import './viewer.css'
 
 const origin = window.location.origin
@@ -102,11 +104,21 @@ function observeContext(manager) {
     if (attachmentId) documents.delete(attachmentId)
     attachmentIds.delete(doc)
     publishContext()
+    confirmation?.setArmed(false)
   })
   acdbHostApplicationServices().layoutManager.events.layoutSwitched.addEventListener(
     publishContext
   )
   bind()
+}
+
+/** 画布内“选取 → 确认 → 加入聊天”交互的浮层，惰性创建一次。 */
+let confirmation
+function createPickConfirmation(manager) {
+  if (confirmation) return
+  confirmation = new CadPickConfirmation(manager.curView, {
+    onConfirm: kind => reply({ type: 'cad.pick-confirm', kind })
+  })
 }
 
 /** 在收到明确请求后按当前文档重新取值，避免用侧栏缓存的选集写草稿。 */
@@ -196,6 +208,11 @@ function onCreate() {
       sendSnapshot(manager, message)
       return
     }
+    if (sessionId && message?.type === 'cad.pick-arm') {
+      createPickConfirmation(manager)
+      confirmation.setArmed(Boolean(message.armed))
+      return
+    }
     if (
       !sessionId ||
       message?.type !== 'cad.open' ||
@@ -212,6 +229,7 @@ function onCreate() {
   })
   reply({ type: 'cad.ready' })
   observeContext(manager)
+  createPickConfirmation(manager)
 }
 
 createApp({

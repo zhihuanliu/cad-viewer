@@ -156,16 +156,28 @@ test('sidebar preserves attachment identity and reads workspace references witho
       attachmentId: 'chosen',
       hasBounds: true
     })
+
+    // 单一“加入聊天”开关：开启选取态后由画布确认条驱动上传。
     const actions = render()[2]
     assert.equal(actions.props.className, 'et-cad-draft-actions')
     assert.equal(actions.children.length, 1)
-    assert.equal(actions.children[0].props.disabled, false)
-    actions.children[0].props.onClick()
-    const pendingActions = render()[2]
-    assert.equal(pendingActions.children[0].props['aria-busy'], true)
-    assert.equal(pendingActions.children[0].props.disabled, true)
+    const arm = actions.children[0]
+    assert.equal(arm.props.type, 'button')
+    assert.equal(arm.props['aria-pressed'], false)
+    arm.props.onClick()
+    const armedButton = render()[2].children[0]
+    assert.equal(armedButton.props['aria-pressed'], true)
+    assert.equal(armedButton.props.className.includes('is-armed'), true)
+    assert.equal(frameMessages.at(-1).type, 'cad.pick-arm')
+    assert.equal(frameMessages.at(-1).armed, true)
+    receive({ type: 'cad.pick-confirm', kind: 'rectangle' })
     const request = frameMessages.at(-1)
+    assert.equal(request.type, 'cad.context-request')
     assert.equal(request.kind, 'rectangle')
+    assert.equal(request.attachmentId, 'chosen')
+    assert.equal(request.revision, 3)
+    // 确认后立即退出选取态，并等待画布快照回传。
+    assert.equal(render()[2].children[0].props['aria-pressed'], false)
     const response = {
       type: 'cad.context-snapshot',
       attachmentId: 'chosen',
@@ -179,36 +191,24 @@ test('sidebar preserves attachment identity and reads workspace references witho
     receive(response)
     assert.equal(quotes.length, 1)
 
-    function selection(hasBounds, entityCount) {
-      receive({
-        type: 'cad.context-state',
-        attachmentId: 'chosen',
-        revision: 4,
-        hasBounds,
-        entityCount
-      })
-      return render()[2].children[0]
-    }
-    assert.equal(selection(false, 0).props.disabled, true)
-    selection(false, 2).props.onClick()
-    assert.equal(frameMessages.at(-1).kind, 'entities')
+    // 图元选择路径：确认条发 entities，host 转成图元请求。
     receive({
-      type: 'cad.context-stale',
-      requestId: frameMessages.at(-1).requestId
+      type: 'cad.context-state',
+      attachmentId: 'chosen',
+      revision: 4,
+      hasBounds: false,
+      entityCount: 2
     })
-    const picker = selection(true, 2)
-    assert.equal(picker.type, 'select')
-    assert.deepEqual(
-      picker.children.map(option => option.props.value),
-      ['', 'rectangle', 'entities']
-    )
-    picker.props.onChange({ target: { value: 'entities' } })
+    render()
+    receive({ type: 'cad.pick-confirm', kind: 'entities' })
+    assert.equal(frameMessages.at(-1).type, 'cad.context-request')
     assert.equal(frameMessages.at(-1).kind, 'entities')
     receive({
       type: 'cad.context-stale',
       requestId: frameMessages.at(-1).requestId
     })
 
+    // 聊天卡片引用的文件路径直接打开索引中的原图。
     const fileTab = address =>
       slots.get('sidebar.right.pane.tab')({
         sessionId: 's',
@@ -219,6 +219,9 @@ test('sidebar preserves attachment identity and reads workspace references witho
     render()
     assert.equal(frameMessages.at(-1).attachmentId, 'chosen')
     assert.equal(frameMessages.at(-1).type, 'cad.open')
+    receive({ type: 'cad.opened', requestId: frameMessages.at(-1).requestId })
+
+    // 草稿中的新路径走工作区读取。
     panel.props = fileTab(
       'dsh-resource://file/session/s/C:/plans/floor%201.dxf'
     )
@@ -239,12 +242,19 @@ test('sidebar preserves attachment identity and reads workspace references witho
       revision: 5,
       hasBounds: true
     })
+    render()
     render()[2].children[0].props.onClick()
+    assert.equal(frameMessages.at(-1).type, 'cad.pick-arm')
+    assert.equal(frameMessages.at(-1).armed, true)
+    receive({ type: 'cad.pick-confirm', kind: 'rectangle' })
+    const workspaceRequest = frameMessages.at(-1)
+    assert.equal(workspaceRequest.type, 'cad.context-request')
+    assert.equal(workspaceRequest.revision, 5)
     receive({
       ...response,
       attachmentId: workspaceOpen.attachmentId,
       revision: 5,
-      requestId: frameMessages.at(-1).requestId
+      requestId: workspaceRequest.requestId
     })
     assert.deepEqual(JSON.parse(quotes.at(-1).text).source, {
       sessionId: 's',
@@ -265,6 +275,7 @@ test('sidebar preserves attachment identity and reads workspace references witho
       bboxWcs: [-20, -10, 50, 40]
     })
 
+    // 上下文已切换到另一附件后，旧 revision 的响应不落草稿。
     render()[2].children[0].props.onClick()
     receive({
       type: 'cad.context-state',
@@ -272,6 +283,8 @@ test('sidebar preserves attachment identity and reads workspace references witho
       attachmentId: 'older',
       hasBounds: true
     })
+    receive({ type: 'cad.pick-confirm', kind: 'rectangle' })
+    assert.equal(frameMessages.at(-1).type, 'cad.context-request')
     receive({ ...response, requestId: frameMessages.at(-1).requestId })
     assert.equal(quotes.length, 2)
   } finally {

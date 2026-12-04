@@ -6,3 +6,70 @@ body,
   margin: 0;
   overflow: hidden;
 }
+
+/* 画布内“加入聊天”选取确认条，悬浮在 CAD 图纸上方。 */
+.et-dsh-pick-confirm {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 18%);
+  font:
+    12px/1.4 system-ui,
+    -apple-system,
+    sans-serif;
+  z-index: 10;
+  max-width: min(320px, calc(100% - 16px));
+}
+.et-dsh-pick-confirm[hidden] {
+  display: none;
+}
+.et-dsh-pick-count {
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-primary, CanvasText);
+}
+.et-dsh-pick-warn .et-dsh-pick-count {
+  color: #c2410c;
+}
+.et-dsh-pick-confirm button {
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px 12px;
+}
+.et-dsh-pick-confirm button:disabled {
+  cursor: default;
+}
+.et-dsh-pick-primary {
+  background: #e5edff;
+  border-color: #c6d6fa;
+  color: #294fa6;
+}
+.et-dsh-pick-primary:hover:not(:disabled) {
+  background: #d5e2ff;
+}
+.et-dsh-pick-ghost {
+  background: transparent;
+  color: inherit;
+}
+.et-dsh-pick-ghost:hover {
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+.et-dsh-pick-confirm button:focus-visible {
+  outline: 2px solid #315fdb;
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .et-dsh-pick-confirm button {
+    transition: none;
+  }
+}

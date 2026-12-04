@@ -227,6 +227,73 @@ try {
   assert.equal(rectangle.attachmentId, 'dxf')
   assert.ok(rectangle.bboxWcs[0] < rectangle.bboxWcs[2])
   assert.ok(rectangle.bboxWcs[1] < 0 && rectangle.bboxWcs[3] > 0)
+
+  // 进入“加入聊天”选取态（侧栏开关），画布出现确认条。
+  // 选中图元后确认条显示，点击“加入聊天”发出 cad.pick-confirm。
+  const clearSelection = () =>
+    page.evaluate(() => {
+      const frame = document.querySelector('iframe').contentWindow
+      frame.postMessage({ type: 'cad.pick-arm', armed: false }, location.origin)
+    })
+  await clearSelection()
+  await page.evaluate(() => {
+    document
+      .querySelector('iframe')
+      .contentWindow.postMessage(
+        { type: 'cad.pick-arm', armed: true },
+        location.origin
+      )
+  })
+  const confirmBar = viewer.locator('.et-dsh-pick-confirm')
+  // 清空当前图纸选择，再单选一条线。
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForFunction(
+    () =>
+      !document
+        .querySelector('iframe')
+        .contentDocument.querySelector('.et-dsh-pick-confirm').hidden
+  )
+  assert.ok(
+    (await confirmBar.locator('.et-dsh-pick-count').textContent()).includes(
+      'Selected'
+    )
+  )
+  await confirmBar.getByRole('button', { name: 'Add to chat' }).click()
+  const pick = await page.evaluate(() => window.messages.at(-1))
+  assert.equal(pick.type, 'cad.pick-confirm')
+  assert.ok(['rectangle', 'entities'].includes(pick.kind))
+  // 确认后确认条隐藏，选取态保持（取消再隐藏）。
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('iframe')
+        .contentDocument.querySelector('.et-dsh-pick-confirm').hidden
+  )
+  await page.evaluate(() => {
+    document
+      .querySelector('iframe')
+      .contentWindow.postMessage(
+        { type: 'cad.pick-arm', armed: true },
+        location.origin
+      )
+  })
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForFunction(
+    () =>
+      !document
+        .querySelector('iframe')
+        .contentDocument.querySelector('.et-dsh-pick-confirm').hidden
+  )
+  await confirmBar.getByRole('button', { name: 'Cancel' }).click()
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('iframe')
+        .contentDocument.querySelector('.et-dsh-pick-confirm').hidden
+  )
+
   // 此 ID 故意不在 Host 附件索引中，验证未发送引用可以直接加载字节。
   await page.evaluate(
     data => {
@@ -255,7 +322,7 @@ try {
     'cad.opened'
   )
   console.log(
-    'Opened DXF, DWG, and an unindexed workspace drawing, and exported a DXF object ID and WCS rectangle.'
+    'Opened DXF, DWG, and an unindexed workspace drawing, and exercised the pick confirmation bar.'
   )
 } finally {
   await browser?.close()

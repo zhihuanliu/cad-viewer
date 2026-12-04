@@ -65,6 +65,15 @@ window.__ModuleLoader__.load({
         border-color: #96b3ef;
         background: #e5eeff;
       }
+      .et-cad-draft-action.is-armed {
+        background: #eaf6ff;
+        border-color: #a9d6fe;
+        color: #0b5ca8;
+      }
+      .et-cad-draft-action.is-armed:hover:not(:disabled) {
+        background: #dcf0ff;
+        border-color: #7fc6fb;
+      }
       .et-cad-draft-action:focus-visible, .et-cad-drawing-select:focus-visible {
         outline: 2px solid var(--dsw-alias-button-primary-fill, #315fdb);
         outline-offset: 2px;
@@ -97,6 +106,20 @@ window.__ModuleLoader__.load({
         border-radius: 2px;
         transform: translate(-3px, -3px);
         box-shadow: 5px 5px 0 -1px currentColor;
+      }
+      .et-cad-action-icon[data-icon="deselect"]::before {
+        width: 14px;
+        height: 11px;
+        border: 1.5px solid currentColor;
+        border-radius: 3px;
+        position: relative;
+      }
+      .et-cad-action-icon[data-icon="deselect"]::after {
+        content: '';
+        position: absolute;
+        inset: 3px;
+        background: currentColor;
+        border-radius: 1px;
       }
       .et-cad-draft-action[aria-busy="true"] .et-cad-action-icon::before {
         width: 13px;
@@ -236,7 +259,11 @@ window.__ModuleLoader__.load({
       'addingContext',
       'contextStale',
       'contextAdded',
-      'draftUnavailable'
+      'draftUnavailable',
+      'pickHint',
+      'pickArmed',
+      'pickDisarm',
+      'pickActiveFeedback'
     ]
     const contextCopy = {
       zh: [
@@ -252,7 +279,11 @@ window.__ModuleLoader__.load({
         '正在添加到草稿…',
         '图纸或选区已变化，请重新选择。',
         '已添加到当前会话草稿。',
-        '当前草稿暂时无法编辑，请稍后再试。'
+        '当前草稿暂时无法编辑，请稍后再试。',
+        '开启后在画布中选取矩形批注或图元，确认后加入聊天。',
+        '已开启选取，可在画布中选择。',
+        '已关闭选取。',
+        '已在画布中选取 {count} 项，准备加入聊天。'
       ],
       en: [
         'Several drawings share this name. Choose the source from the list.',
@@ -267,7 +298,11 @@ window.__ModuleLoader__.load({
         'Adding to draft…',
         'The drawing or selection changed. Select it again.',
         'Added to this conversation draft.',
-        'The draft is unavailable for editing. Try again.'
+        'The draft is unavailable for editing. Try again.',
+        'While on, select a rectangle markup or objects in the canvas, then confirm to add them to chat.',
+        'Selection mode on. Pick in the canvas.',
+        'Selection mode off.',
+        'Picked {count} item(s) in the canvas, ready to add to chat.'
       ],
       ja: [
         '同名の図面があります。一覧から元の図面を選択してください。',
@@ -282,7 +317,11 @@ window.__ModuleLoader__.load({
         '下書きに追加しています…',
         '図面または選択範囲が変更されました。もう一度選択してください。',
         'この会話の下書きに追加しました。',
-        '下書きを編集できません。もう一度お試しください。'
+        '下書きを編集できません。もう一度お試しください。',
+        'オンにすると、キャンバスで矩形マークアップまたは図形を選択し、確認してチャットに追加できます。',
+        '選択モードをオンにしました。キャンバスで選択してください。',
+        '選択モードをオフにしました。',
+        'キャンバスで {count} 件を選択しました。チャットに追加できます。'
       ],
       ko: [
         '이름이 같은 도면이 있습니다. 목록에서 원본을 선택하세요.',
@@ -297,7 +336,11 @@ window.__ModuleLoader__.load({
         '초안에 추가하는 중…',
         '도면 또는 선택 항목이 변경되었습니다. 다시 선택하세요.',
         '이 대화의 초안에 추가했습니다.',
-        '초안을 편집할 수 없습니다. 다시 시도하세요.'
+        '초안을 편집할 수 없습니다. 다시 시도하세요.',
+        '켜면 캔버스에서 직사각형 마크업이나 객체를 선택하고 확인하여 채팅에 추가할 수 있습니다.',
+        '선택 모드가 켜졌습니다. 캔버스에서 선택하세요.',
+        '선택 모드가 꺼졌습니다.',
+        '캔버스에서 {count}개를 선택했습니다. 채팅에 추가할 수 있습니다.'
       ],
       tr: [
         'Aynı adlı birden fazla çizim var. Kaynağı listeden seçin.',
@@ -312,7 +355,11 @@ window.__ModuleLoader__.load({
         'Taslağa ekleniyor…',
         'Çizim veya seçim değişti. Yeniden seçin.',
         'Bu sohbetin taslağına eklendi.',
-        'Taslak düzenlenemiyor. Tekrar deneyin.'
+        'Taslak düzenlenemiyor. Tekrar deneyin.',
+        'Açıkken tuvalde bir dikdörtgen işaretlemesi veya nesne seçin, sonra sohbete eklemek için onaylayın.',
+        'Seçim modu açık. Tuvalde seçim yapın.',
+        'Seçim modu kapalı.',
+        'Tuvalde {count} öğe seçildi, sohbete eklenmeye hazır.'
       ],
       cs: [
         'Více výkresů má stejný název. Vyberte zdroj ze seznamu.',
@@ -327,7 +374,11 @@ window.__ModuleLoader__.load({
         'Přidává se do konceptu…',
         'Výkres nebo výběr se změnil. Vyberte ho znovu.',
         'Přidáno do konceptu této konverzace.',
-        'Koncept nelze upravit. Zkuste to znovu.'
+        'Koncept nelze upravit. Zkuste to znovu.',
+        'Když je režim zapnutý, vyberte na plátně obdélníkovou poznámku nebo objekty a potvrďte přidání do chatu.',
+        'Režim výběru zapnut. Vyberte objekt na plátně.',
+        'Režim výběru vypnut.',
+        'Na plátně je vybráno {count} položek připravených k přidání do chatu.'
       ],
       ar: [
         'تشترك عدة رسومات في الاسم نفسه. اختر الرسم المصدر من القائمة.',
@@ -342,7 +393,11 @@ window.__ModuleLoader__.load({
         'جارٍ الإضافة إلى المسودة…',
         'تغيّر الرسم أو التحديد. أعد التحديد.',
         'تمت الإضافة إلى مسودة هذه المحادثة.',
-        'لا يمكن تحرير المسودة الآن. حاول مجدداً.'
+        'لا يمكن تحرير المسودة الآن. حاول مجدداً.',
+        'عند التفعيل، حدد تعليماً مستطيلاً أو عناصر في اللوحة ثم أكّد لإضافتها إلى المحادثة.',
+        'وضع التحديد مفعّل. حدد في اللوحة.',
+        'تم إيقاف وضع التحديد.',
+        'تم تحديد {count} عنصر في اللوحة وجاهزة للإضافة إلى المحادثة.'
       ]
     }
     for (const [locale, values] of Object.entries(contextCopy)) {
@@ -391,6 +446,7 @@ window.__ModuleLoader__.load({
       const latestContext = useRef(null)
       const pendingContext = useRef(null)
       const contextTimeout = useRef(null)
+      const addToChatRef = useRef(null)
       const indexedAttachments = useRef([])
       const workspaceRead = useRef(null)
       const workspaceDrawings = useRef(new Map())
@@ -401,6 +457,7 @@ window.__ModuleLoader__.load({
       const [cadContext, setCadContext] = useState(null)
       const [contextStatus, setContextStatus] = useState(null)
       const [automaticName, setAutomaticName] = useState(null)
+      const [armed, setArmed] = useState(false)
       const origin = window.location.origin
       const path = resourcePath(navigation.address, sessionId)
       const indexedId = path
@@ -426,8 +483,7 @@ window.__ModuleLoader__.load({
         status !== 'openFailed' &&
         status !== 'waitingForAttachment' &&
         status !== 'duplicateName'
-      const rectangleReady = Boolean(sourceReady && cadContext?.hasBounds)
-      const entitiesReady = Boolean(sourceReady && cadContext?.entityCount)
+      const canArm = Boolean(sourceReady) && !pendingContext.current
       const addingKind = pendingContext.current?.request.kind
       const openStatus =
         listFailed && !path
@@ -442,6 +498,11 @@ window.__ModuleLoader__.load({
         latestContext.current = null
         setCadContext(null)
         setContextStatus(null)
+        setArmed(false)
+        frame.current.contentWindow.postMessage(
+          { type: 'cad.pick-arm', armed: false },
+          origin
+        )
         setStatus('opening')
         frame.current.contentWindow.postMessage(
           {
@@ -477,11 +538,26 @@ window.__ModuleLoader__.load({
         }, 3000)
         frame.current.contentWindow.postMessage(request, origin)
       }
+      addToChatRef.current = addToChat
+
+      /** 切换“加入聊天”选取态：开启后由画布内的确认条发起上传。 */
+      function toggleArm() {
+        const next = !armed
+        window.clearTimeout(contextTimeout.current)
+        pendingContext.current = null
+        setArmed(next)
+        setContextStatus(next ? 'pickArmed' : 'pickDisarm')
+        frame.current.contentWindow.postMessage(
+          { type: 'cad.pick-arm', armed: next },
+          origin
+        )
+      }
 
       useEffect(() => {
         // 新导航可能还在等附件进入索引，此时旧请求也已失效。
         pendingContext.current = null
         window.clearTimeout(contextTimeout.current)
+        setArmed(false)
         setContextStatus(null)
       }, [intent])
 
@@ -592,6 +668,9 @@ window.__ModuleLoader__.load({
             ) {
               payload.objectIds = ids
               detail = t('entityCount', { count: ids.length })
+            } else if (request.kind === 'entities' && ids?.length > 200) {
+              setContextStatus('tooManyEntities')
+              return
             } else {
               setContextStatus('contextStale')
               return
@@ -602,6 +681,12 @@ window.__ModuleLoader__.load({
               body: detail
             })
             setContextStatus(added ? 'contextAdded' : 'draftUnavailable')
+          } else if (
+            message?.type === 'cad.pick-confirm' &&
+            (message.kind === 'rectangle' || message.kind === 'entities')
+          ) {
+            setArmed(false)
+            addToChatRef.current?.(message.kind)
           } else if (message?.requestId === sequence.current) {
             if (message.type === 'cad.opened') setStatus(null)
             if (message.type === 'cad.open-failed') setStatus('openFailed')
@@ -674,51 +759,24 @@ window.__ModuleLoader__.load({
         }
       }, [attachments, ready, intent, path, name])
 
-      /** 两类引用可能同时有效，此时由用户在原生菜单中明确选择。 */
+      /** 单一“加入聊天”开关：开启后进入画布选取态，由确认条发起上传。 */
       function renderChatAction() {
-        const label = t('addToChat')
-        const rectangleLabel = t('addRectangle')
-        const entitiesLabel = t('addEntities', {
-          count: cadContext?.entityCount ?? 0
-        })
-        const props = {
-          className: 'et-cad-draft-action',
-          'aria-busy': Boolean(addingKind),
-          disabled: (!rectangleReady && !entitiesReady) || Boolean(addingKind)
-        }
-        if (rectangleReady && entitiesReady) {
-          return h(
-            'select',
-            {
-              ...props,
-              'aria-label': label,
-              value: '',
-              onChange: event => addToChat(event.target.value)
-            },
-            h('option', { value: '', hidden: true, disabled: true }, label),
-            h('option', { value: 'rectangle' }, rectangleLabel),
-            h('option', { value: 'entities' }, entitiesLabel)
-          )
-        }
-        const kind = rectangleReady ? 'rectangle' : 'entities'
         return h(
           'button',
-          { ...props, type: 'button', onClick: () => addToChat(kind) },
-          (rectangleReady || entitiesReady) &&
-            h('span', {
-              className: 'et-cad-action-icon',
-              'aria-hidden': true,
-              'data-icon': kind
-            }),
-          h(
-            'span',
-            null,
-            rectangleReady
-              ? rectangleLabel
-              : entitiesReady
-                ? entitiesLabel
-                : label
-          )
+          {
+            type: 'button',
+            className: 'et-cad-draft-action' + (armed ? ' is-armed' : ''),
+            'aria-pressed': armed,
+            'aria-busy': Boolean(addingKind),
+            disabled: (!canArm && !armed) || Boolean(addingKind),
+            onClick: toggleArm
+          },
+          h('span', {
+            className: 'et-cad-action-icon',
+            'aria-hidden': true,
+            'data-icon': armed ? 'deselect' : 'add'
+          }),
+          h('span', null, armed ? t('pickDisarm') : t('addToChat'))
         )
       }
 
@@ -794,18 +852,16 @@ window.__ModuleLoader__.load({
                   },
                   active.name
                 ),
-                cadContext.paperSpace
-                  ? t('modelSpaceOnly')
-                  : [
-                      !cadContext.hasBounds && t('selectRectangle'),
-                      cadContext.tooMany
-                        ? t('tooManyEntities')
-                        : cadContext.entityCount
-                          ? t('entityCount', { count: cadContext.entityCount })
-                          : t('selectEntities')
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
+                armed
+                  ? t('pickActiveFeedback', {
+                      count: Math.min(
+                        cadContext.tooMany ? 200 : cadContext.entityCount,
+                        200
+                      )
+                    })
+                  : cadContext.paperSpace
+                    ? t('modelSpaceOnly')
+                    : t('pickHint')
               )
             : null,
           contextStatus
