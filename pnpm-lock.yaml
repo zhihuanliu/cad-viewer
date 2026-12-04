@@ -1037,6 +1037,8 @@ importers:
         specifier: 0.13.10
         version: 0.13.10(@mlightcad/mtext-parser@1.5.7)(three@0.186.1)
 
+  packages/et-dsh-plugin: {}
+
   packages/pdf-renderer:
     dependencies:
       '@pdf-lib/fontkit':

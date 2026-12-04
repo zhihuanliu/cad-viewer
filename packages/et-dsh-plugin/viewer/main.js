@@ -107,7 +107,7 @@ function onCreate() {
 createApp({
   render: () =>
     h(MlCadViewer, {
-      baseUrl: new URL('./cad-data/', location.href).href,
+      baseUrl: 'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/',
       mode,
       useMainThreadDraw: false,
       onCreate

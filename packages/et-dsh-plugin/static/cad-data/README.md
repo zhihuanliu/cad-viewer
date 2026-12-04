@@ -1,6 +1,7 @@
 # CAD Data
 
-This repository contains data commonly used by CAD software. It is your own responsibility to buy license of those data.
+This directory contains sample drawings and DXF templates used by the plugin.
+Fonts are loaded from the MLightCAD cad-data repository at runtime. It is your
+own responsibility to ensure you have the right to use those fonts.
 
-- fonts
 - dxf templates
