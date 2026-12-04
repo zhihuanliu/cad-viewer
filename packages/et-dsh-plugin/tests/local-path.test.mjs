@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+test('a quoted DWG path in a user message becomes a previewable drawing', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'et-dsh-test-'))
+  process.env.DSH_HOME = home
+  const drawing = join(home, 'drawing.dwg')
+  await writeFile(drawing, Buffer.from('DWG fixture'))
+  const { apply } = await import('../index.js?local-path-test')
+  const routes = new Map()
+  let onEvent
+  apply({
+    on: (_name, callback) => { onEvent = callback },
+    effect: callback => { callback() },
+    webServer: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path) } }
+  })
+  onEvent({ id: 'session-test' }, {
+    type: 'user/message',
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text: `打开 @"${drawing}"` }] }
+  })
+  const indexFile = join(home, 'et-cad', 'attachments', 'session-test.json')
+  let refs
+  for (let attempt = 0; attempt < 30; attempt++) {
+    try { refs = JSON.parse(await readFile(indexFile, 'utf8')); break } catch { await new Promise(resolve => setTimeout(resolve, 20)) }
+  }
+  assert.equal(refs?.length, 1)
+  const request = new Request(`http://localhost/et-dsh/attachment/session-test/${encodeURIComponent(refs[0].attachmentId)}`)
+  const response = await routes.get('/et-dsh/attachment').resource(request)
+  assert.equal(response.status, 200)
+  assert.equal(await response.text(), 'DWG fixture')
+})
