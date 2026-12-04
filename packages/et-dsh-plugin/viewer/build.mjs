@@ -22,6 +22,7 @@ const { default: svgLoader } = await import(
 )
 
 const source = (pkg, entry = 'index.ts') => join(packages, pkg, 'src', entry)
+const coreLocale = '/cad-simple-viewer/src/i18n/index.ts'
 const aliases = [
   {
     find: '@mlightcad/cad-simple-viewer/file-open-panel',
@@ -41,7 +42,19 @@ await build({
   configFile: false,
   root,
   base: './',
-  plugins: [vue(), svgLoader()],
+  plugins: [
+    vue(),
+    svgLoader(),
+    {
+      name: 'et-dsh-core-locale',
+      transform(code, id) {
+        // 直接构建工作区源码时，需要保留核心命令和交互提示的词库注册。
+        if (id.replaceAll('\\', '/').endsWith(coreLocale)) {
+          return { code, moduleSideEffects: true }
+        }
+      }
+    }
+  ],
   resolve: {
     alias: aliases,
     dedupe: [

@@ -172,6 +172,7 @@ function registerRoute(ctx, route) {
 }
 
 export function apply(ctx) {
+  const attachmentWrites = new Map()
   // ── 1. 附件索引：会话事件 → 落盘 ─────────────────────────────
   ctx.on('session/event', (session, event) => {
     debugLog(
@@ -202,7 +203,13 @@ export function apply(ctx) {
         })
       }
       if (block?.type === 'text' && typeof block.text === 'string') {
-        for (const match of block.text.matchAll(
+        // DSH 把上下文引用作为一行 Markdown 引用发送。JSON 中的路径已由
+        // 原图索引提供，跳过它以免把转义后的路径误登记为另一张图纸。
+        const text = block.text.replace(
+          /^\s*>\s*\{"type":"cad-context\/v1",[^\r\n]*$/gm,
+          ''
+        )
+        for (const match of text.matchAll(
           /@?"([A-Za-z]:[\\/][^"\r\n]+\.(?:dwg|dxf))"/gi
         )) {
           const path = match[1]
@@ -217,28 +224,41 @@ export function apply(ctx) {
     }
     if (refs.length === 0) return
     debugLog('file refs found', safeJson(refs))
-    void (async () => {
-      try {
-        const filePath = attachmentIndexPath(session.id)
-        const existing = await readJsonOrEmpty(filePath)
-        const seen = new Set(existing.map(ref => ref.attachmentId))
-        const merged = [...existing]
-        for (const ref of refs) {
-          if (!seen.has(ref.attachmentId)) {
-            merged.push(ref)
-            seen.add(ref.attachmentId)
+    // 同一个会话连续上传时，串行合并索引，避免后一次写入抹掉前一次。
+    const write = (attachmentWrites.get(session.id) ?? Promise.resolve()).then(
+      async () => {
+        try {
+          const filePath = attachmentIndexPath(session.id)
+          const existing = await readJsonOrEmpty(filePath)
+          const seen = new Set(existing.map(ref => ref.attachmentId))
+          const merged = [...existing]
+          for (const ref of refs) {
+            if (!seen.has(ref.attachmentId)) {
+              merged.push(ref)
+              seen.add(ref.attachmentId)
+            }
           }
+          await writeJson(filePath, merged)
+          debugLog(
+            'attachment index written',
+            filePath,
+            'count=',
+            merged.length
+          )
+        } catch (error) {
+          console.warn('[et-dsh] attachment index write failed', error)
+          debugLog(
+            'attachment index write failed',
+            String(error?.message ?? error)
+          )
         }
-        await writeJson(filePath, merged)
-        debugLog('attachment index written', filePath, 'count=', merged.length)
-      } catch (error) {
-        console.warn('[et-dsh] attachment index write failed', error)
-        debugLog(
-          'attachment index write failed',
-          String(error?.message ?? error)
-        )
       }
-    })()
+    )
+    attachmentWrites.set(session.id, write)
+    void write.finally(() => {
+      if (attachmentWrites.get(session.id) === write)
+        attachmentWrites.delete(session.id)
+    })
   })
 
   // ── 2. webServer 路由（prefix 匹配，参数从 pathname 解析）──────

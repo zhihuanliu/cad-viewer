@@ -8,6 +8,119 @@ window.__ModuleLoader__.load({
     const NS = 'etDsh'
     const FILE_PREFIX = 'dsh-resource://file/session/'
     const drawingName = /\.(dwg|dxf)$/i
+    // 样式随 DSH 插槽加载，继承宿主主题，并限制在插件自己的侧栏内。
+    const panelStyles = `
+      .et-cad-draft-toolbar {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 13%, Canvas));
+        background: var(--dsw-alias-bg-base, Canvas);
+        color: var(--dsw-alias-label-primary, CanvasText);
+        font-size: 12px;
+        line-height: 1.5;
+        flex: none;
+        min-width: 0;
+      }
+      .et-cad-drawing-select {
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 32px;
+        padding-inline: 9px;
+        border: 1px solid var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 20%, Canvas));
+        border-radius: var(--dsw-radius-md, 8px);
+        background: var(--dsw-alias-bg-base, Canvas);
+        color: inherit;
+        font: inherit;
+      }
+      .et-cad-draft-actions {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .et-cad-draft-action {
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        min-height: 38px;
+        padding: 6px 8px;
+        border: 1px solid var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 20%, Canvas));
+        border-radius: var(--dsw-radius-md, 8px);
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-weight: 600;
+        text-align: start;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+      .et-cad-draft-action[data-tone="primary"] {
+        background: var(--dsw-alias-button-primary-fill, #315fdb);
+        color: var(--dsw-alias-label-primary-foreground, white);
+        border-color: transparent;
+      }
+      .et-cad-draft-action:hover:not(:disabled) {
+        background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, CanvasText 9%, Canvas));
+      }
+      .et-cad-draft-action[data-tone="primary"]:hover:not(:disabled) {
+        background: var(--dsw-alias-button-primary-hover, #244dc1);
+      }
+      .et-cad-draft-action:focus-visible, .et-cad-drawing-select:focus-visible {
+        outline: 2px solid var(--dsw-alias-button-primary-fill, #315fdb);
+        outline-offset: 2px;
+      }
+      .et-cad-draft-action:disabled:not([aria-busy="true"]) {
+        color: var(--dsw-alias-label-tertiary, color-mix(in srgb, CanvasText 55%, Canvas));
+        border-color: var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 12%, Canvas));
+        background: transparent;
+        cursor: default;
+      }
+      .et-cad-draft-action[aria-busy="true"] { cursor: progress; }
+      .et-cad-action-icon {
+        display: grid;
+        place-items: center;
+        width: 18px;
+        height: 18px;
+        flex: 0 0 18px;
+      }
+      .et-cad-action-icon::before {
+        content: '';
+        box-sizing: border-box;
+        width: 14px;
+        height: 11px;
+        border: 1.5px solid currentColor;
+        border-radius: 3px;
+      }
+      .et-cad-action-icon[data-icon="entities"]::before {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        transform: translate(-3px, -3px);
+        box-shadow: 5px 5px 0 -1px currentColor;
+      }
+      .et-cad-draft-action[aria-busy="true"] .et-cad-action-icon::before {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border-inline-end-color: transparent;
+        transform: none;
+        box-shadow: none;
+        animation: et-cad-action-spin 700ms linear infinite;
+      }
+      @keyframes et-cad-action-spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .et-cad-draft-action,
+        .et-cad-draft-action[aria-busy="true"] .et-cad-action-icon::before {
+          transition: none;
+          animation: none;
+        }
+      }
+      .et-cad-toolbar-note { margin-top: 5px; color: var(--dsw-alias-label-secondary, color-mix(in srgb, CanvasText 72%, Canvas)); overflow-wrap: anywhere; }
+      .et-cad-toolbar-note[data-tone="feedback"] { color: inherit; }
+      .et-cad-toolbar-source { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    `
     const statusKeys = [
       'title',
       'attachments',
@@ -112,6 +225,125 @@ window.__ModuleLoader__.load({
         Object.fromEntries(statusKeys.map((key, index) => [key, values[index]]))
       ])
     )
+    const contextKeys = [
+      'duplicateName',
+      'addRectangle',
+      'addEntities',
+      'selectRectangle',
+      'selectEntities',
+      'entityCount',
+      'modelSpaceOnly',
+      'tooManyEntities',
+      'addingContext',
+      'contextStale',
+      'contextAdded',
+      'draftUnavailable'
+    ]
+    const contextCopy = {
+      zh: [
+        '有同名图纸，请从列表选择原图。',
+        '添加矩形到聊天',
+        '添加所选图元到聊天',
+        '请点选一个矩形批注。',
+        '请在图纸中选取图元。',
+        '{count} 个图元',
+        '请切换到模型空间后添加。',
+        '所选图元超过 200 个，请缩小选区。',
+        '正在添加到草稿…',
+        '图纸或选区已变化，请重新选择。',
+        '已添加到当前会话草稿。',
+        '当前草稿暂时无法编辑，请稍后再试。'
+      ],
+      en: [
+        'Several drawings share this name. Choose the source from the list.',
+        'Add rectangle to chat',
+        'Add selected objects to chat',
+        'Select a rectangle markup.',
+        'Select objects in the drawing.',
+        '{count} objects',
+        'Switch to Model space to add CAD context.',
+        'Select 200 objects or fewer.',
+        'Adding to draft…',
+        'The drawing or selection changed. Select it again.',
+        'Added to this conversation draft.',
+        'The draft is unavailable for editing. Try again.'
+      ],
+      ja: [
+        '同名の図面があります。一覧から元の図面を選択してください。',
+        '矩形をチャットに追加',
+        '選択した図形をチャットに追加',
+        '矩形マークアップを選択してください。',
+        '図面上の図形を選択してください。',
+        '図形 {count} 個',
+        'モデル空間に切り替えてから追加してください。',
+        '選択する図形を 200 個以下にしてください。',
+        '下書きに追加しています…',
+        '図面または選択範囲が変更されました。もう一度選択してください。',
+        'この会話の下書きに追加しました。',
+        '下書きを編集できません。もう一度お試しください。'
+      ],
+      ko: [
+        '이름이 같은 도면이 있습니다. 목록에서 원본을 선택하세요.',
+        '직사각형을 채팅에 추가',
+        '선택한 객체를 채팅에 추가',
+        '직사각형 마크업을 선택하세요.',
+        '도면에서 객체를 선택하세요.',
+        '객체 {count}개',
+        '모형 공간으로 전환한 뒤 추가하세요.',
+        '객체를 200개 이하로 선택하세요.',
+        '초안에 추가하는 중…',
+        '도면 또는 선택 항목이 변경되었습니다. 다시 선택하세요.',
+        '이 대화의 초안에 추가했습니다.',
+        '초안을 편집할 수 없습니다. 다시 시도하세요.'
+      ],
+      tr: [
+        'Aynı adlı birden fazla çizim var. Kaynağı listeden seçin.',
+        'Dikdörtgeni sohbete ekle',
+        'Seçili nesneleri sohbete ekle',
+        'Bir dikdörtgen işaretlemesi seçin.',
+        'Çizimdeki nesneleri seçin.',
+        '{count} nesne',
+        'Eklemek için model alanına geçin.',
+        'En fazla 200 nesne seçin.',
+        'Taslağa ekleniyor…',
+        'Çizim veya seçim değişti. Yeniden seçin.',
+        'Bu sohbetin taslağına eklendi.',
+        'Taslak düzenlenemiyor. Tekrar deneyin.'
+      ],
+      cs: [
+        'Více výkresů má stejný název. Vyberte zdroj ze seznamu.',
+        'Přidat obdélník do chatu',
+        'Přidat vybrané objekty do chatu',
+        'Vyberte obdélníkovou poznámku.',
+        'Vyberte objekty ve výkresu.',
+        'Počet objektů: {count}',
+        'Před přidáním přepněte do modelového prostoru.',
+        'Vyberte nejvýše 200 objektů.',
+        'Přidává se do konceptu…',
+        'Výkres nebo výběr se změnil. Vyberte ho znovu.',
+        'Přidáno do konceptu této konverzace.',
+        'Koncept nelze upravit. Zkuste to znovu.'
+      ],
+      ar: [
+        'تشترك عدة رسومات في الاسم نفسه. اختر الرسم المصدر من القائمة.',
+        'أضف المستطيل إلى المحادثة',
+        'أضف العناصر المحددة إلى المحادثة',
+        'حدد تعليماً مستطيلاً.',
+        'حدد عناصر في الرسم.',
+        'عدد العناصر: {count}',
+        'انتقل إلى فضاء النموذج قبل الإضافة.',
+        'حدد 200 عنصر أو أقل.',
+        'جارٍ الإضافة إلى المسودة…',
+        'تغيّر الرسم أو التحديد. أعد التحديد.',
+        'تمت الإضافة إلى مسودة هذه المحادثة.',
+        'لا يمكن تحرير المسودة الآن. حاول مجدداً.'
+      ]
+    }
+    for (const [locale, values] of Object.entries(contextCopy)) {
+      contextKeys.forEach((key, index) => {
+        messages[locale][key] = values[index]
+      })
+    }
 
     function decode(value) {
       try {
@@ -123,41 +355,129 @@ window.__ModuleLoader__.load({
 
     function resourcePath(address, sessionId) {
       if (!address?.startsWith(FILE_PREFIX)) return null
-      const [scope, ...parts] = address.slice(FILE_PREFIX.length).split('/')
-      return decode(scope) === sessionId
-        ? parts.map(decode).join('/').replaceAll('\\', '/')
-        : null
+      const [scope, ...parts] = address
+        .split(/[?#]/, 1)[0]
+        .slice(FILE_PREFIX.length)
+        .split('/')
+      try {
+        if (decodeURIComponent(scope) !== sessionId) return null
+        const path = parts.map(part => decodeURIComponent(part)).join('/')
+        return drawingName.test(path) ? path : null
+      } catch {
+        return null
+      }
     }
 
     /**
      * 每个会话使用独立 iframe，附件索引稍晚落盘时继续等待，再打开对应图纸。
-     * 侧栏列表用附件 ID 区分同名文件，聊天卡片仅提供文件名时匹配最近一次上传。
+     * 聊天卡片无法区分同名附件时，要求用户从侧栏明确选择来源。
      */
-    function DrawingPanel({ sessionId, navigation, t }) {
+    function DrawingPanel({
+      sessionId,
+      navigation,
+      inputActions,
+      readWorkspaceFile,
+      t
+    }) {
       const frame = useRef(null)
       const sequence = useRef(0)
       const handled = useRef(null)
+      const latestContext = useRef(null)
+      const pendingContext = useRef(null)
+      const contextTimeout = useRef(null)
+      const indexedAttachments = useRef([])
+      const workspaceRead = useRef(null)
+      const workspaceDrawings = useRef(new Map())
       const [attachments, setAttachments] = useState([])
       const [ready, setReady] = useState(false)
       const [status, setStatus] = useState('loadingViewer')
       const [listFailed, setListFailed] = useState(false)
+      const [cadContext, setCadContext] = useState(null)
+      const [contextStatus, setContextStatus] = useState(null)
+      const [automaticName, setAutomaticName] = useState(null)
       const origin = window.location.origin
       const path = resourcePath(navigation.address, sessionId)
+      const indexedId = path
+        ? attachments.find(
+            item =>
+              item.path?.replaceAll('\\', '/') === path.replaceAll('\\', '/')
+          )?.attachmentId
+        : undefined
       const name = navigation.params?.name
-      const intent = navigation.params?.requestId ?? (path || name)
+      const intent = path
+        ? navigation.address
+        : (navigation.params?.requestId ?? name)
+      const active =
+        workspaceDrawings.current.get(cadContext?.attachmentId) ??
+        attachments.find(item => item.attachmentId === cadContext?.attachmentId)
+      const ambiguous =
+        automaticName &&
+        attachments.filter(item => item.name === automaticName).length > 1
+      const sourceReady =
+        active &&
+        !ambiguous &&
+        status !== 'opening' &&
+        status !== 'openFailed' &&
+        status !== 'waitingForAttachment' &&
+        status !== 'duplicateName'
+      const rectangleReady = Boolean(sourceReady && cadContext?.hasBounds)
+      const entitiesReady = Boolean(sourceReady && cadContext?.entityCount)
+      const addingKind = pendingContext.current?.request.kind
+      const openStatus =
+        listFailed && !path
+          ? 'listFailed'
+          : ambiguous
+            ? 'duplicateName'
+            : status
 
-      function open(attachment) {
+      function open(attachment, bytes) {
+        window.clearTimeout(contextTimeout.current)
+        pendingContext.current = null
+        latestContext.current = null
+        setCadContext(null)
+        setContextStatus(null)
         setStatus('opening')
         frame.current.contentWindow.postMessage(
           {
             type: 'cad.open',
             requestId: ++sequence.current,
             attachmentId: attachment.attachmentId,
-            name: attachment.name
+            name: attachment.name,
+            bytes
           },
-          origin
+          origin,
+          bytes ? [bytes] : []
         )
       }
+
+      function addToChat(kind) {
+        if (!inputActions?.insertQuote) {
+          setContextStatus('draftUnavailable')
+          return
+        }
+        if (!sourceReady || pendingContext.current) return
+        const request = {
+          type: 'cad.context-request',
+          requestId: ++sequence.current,
+          attachmentId: active.attachmentId,
+          revision: cadContext.revision,
+          kind
+        }
+        pendingContext.current = { request, source: active, automaticName }
+        setContextStatus('addingContext')
+        contextTimeout.current = window.setTimeout(() => {
+          pendingContext.current = null
+          setContextStatus('contextStale')
+        }, 3000)
+        frame.current.contentWindow.postMessage(request, origin)
+      }
+
+      useEffect(() => {
+        // 新导航可能还在等附件进入索引，此时旧请求也已失效。
+        pendingContext.current = null
+        window.clearTimeout(contextTimeout.current)
+        setContextStatus(null)
+      }, [intent])
 
       useEffect(() => {
         const controller = new AbortController()
@@ -171,6 +491,7 @@ window.__ModuleLoader__.load({
             if (!response.ok) throw new Error()
             const items = await response.json()
             if (!controller.signal.aborted) {
+              indexedAttachments.current = items
               setAttachments(items)
               setListFailed(false)
             }
@@ -204,6 +525,77 @@ window.__ModuleLoader__.load({
             window.clearTimeout(timeout)
             setReady(true)
             setStatus(null)
+          } else if (message?.type === 'cad.context-state') {
+            latestContext.current = message
+            setCadContext(message)
+          } else if (
+            message?.type === 'cad.context-snapshot' ||
+            message?.type === 'cad.context-stale'
+          ) {
+            const pending = pendingContext.current
+            if (!pending || pending.request.requestId !== message.requestId)
+              return
+            pendingContext.current = null
+            window.clearTimeout(contextTimeout.current)
+            const { request, source } = pending
+            if (
+              message.type === 'cad.context-stale' ||
+              message.attachmentId !== source.attachmentId ||
+              message.revision !== request.revision ||
+              latestContext.current?.revision !== request.revision ||
+              (pending.automaticName &&
+                indexedAttachments.current.filter(
+                  item => item.name === pending.automaticName
+                ).length > 1)
+            ) {
+              setContextStatus('contextStale')
+              return
+            }
+            const bounds = message.bboxWcs
+            const ids = message.objectIds
+            const payload = {
+              type: 'cad-context/v1',
+              source: {
+                sessionId,
+                ...(source.workspace
+                  ? {}
+                  : { attachmentId: source.attachmentId }),
+                name: source.name,
+                format: source.name.split('.').at(-1).toLowerCase(),
+                ...(source.path ? { path: source.path } : {})
+              },
+              space: 'model'
+            }
+            let detail
+            if (
+              request.kind === 'rectangle' &&
+              Array.isArray(bounds) &&
+              bounds.length === 4 &&
+              bounds.every(Number.isFinite) &&
+              bounds[0] < bounds[2] &&
+              bounds[1] < bounds[3]
+            ) {
+              payload.bboxWcs = bounds
+              detail = bounds.join(', ')
+            } else if (
+              request.kind === 'entities' &&
+              Array.isArray(ids) &&
+              ids.length > 0 &&
+              ids.length <= 200 &&
+              ids.every(id => typeof id === 'string' && id.length > 0)
+            ) {
+              payload.objectIds = ids
+              detail = t('entityCount', { count: ids.length })
+            } else {
+              setContextStatus('contextStale')
+              return
+            }
+            const added = inputActions?.insertQuote(JSON.stringify(payload), {
+              label: source.name,
+              title: source.path ?? `${source.name} · ${source.attachmentId}`,
+              body: detail
+            })
+            setContextStatus(added ? 'contextAdded' : 'draftUnavailable')
           } else if (message?.requestId === sequence.current) {
             if (message.type === 'cad.opened') setStatus(null)
             if (message.type === 'cad.open-failed') setStatus('openFailed')
@@ -212,22 +604,90 @@ window.__ModuleLoader__.load({
         window.addEventListener('message', onMessage)
         return () => {
           window.clearTimeout(timeout)
+          window.clearTimeout(contextTimeout.current)
           window.removeEventListener('message', onMessage)
         }
-      }, [origin])
+      }, [origin, inputActions, sessionId, t])
 
       useEffect(() => {
-        if (!ready || !intent || handled.current === intent) return
-        const attachment = path
-          ? attachments.find(item => item.path?.replaceAll('\\', '/') === path)
-          : attachments.findLast(item => item.name === name)
-        if (attachment) {
+        if (!ready || !path || handled.current === intent) return
+        // 聊天记录沿用会话中已登记的原图，草稿中的新路径才需要读取工作区。
+        if (indexedId) {
           handled.current = intent
-          open(attachment)
+          setAutomaticName(null)
+          open({ attachmentId: indexedId, name: path.split(/[\\/]/).at(-1) })
+          return
+        }
+        const controller = new AbortController()
+        workspaceRead.current = controller
+        setStatus('opening')
+        setAutomaticName(null)
+        async function openReference() {
+          try {
+            // 文件引用在草稿中已带路径，走 DSH 原有的会话授权，无需等消息落盘。
+            const { absolutePath, version, bytes } = await readWorkspaceFile(
+              sessionId,
+              path,
+              controller.signal
+            )
+            if (controller.signal.aborted) return
+            const drawing = {
+              attachmentId: `workspace:${JSON.stringify([absolutePath, version])}`,
+              workspace: true,
+              name: path.split(/[\\/]/).at(-1),
+              path: absolutePath
+            }
+            handled.current = intent
+            workspaceDrawings.current.set(drawing.attachmentId, drawing)
+            open(drawing, bytes)
+          } catch (error) {
+            if (!controller.signal.aborted) {
+              setStatus('openFailed')
+              console.warn('[et-dsh] workspace drawing:', error)
+            }
+          }
+        }
+        void openReference()
+        return () => controller.abort()
+      }, [ready, path, intent, indexedId, readWorkspaceFile, sessionId])
+
+      useEffect(() => {
+        if (!ready || path || !name || !intent || handled.current === intent)
+          return
+        const matches = attachments.filter(item => item.name === name)
+        if (matches.length === 1) {
+          handled.current = intent
+          setAutomaticName(name)
+          open(matches[0])
+        } else if (matches.length > 1) {
+          handled.current = intent
+          setAutomaticName(name)
+          setStatus('duplicateName')
         } else {
           setStatus('waitingForAttachment')
         }
       }, [attachments, ready, intent, path, name])
+
+      /** 同一图纸可同时选中矩形与图元，给当前主要动作更明确的视觉层级。 */
+      function renderAction(kind, label, available, primary) {
+        return h(
+          'button',
+          {
+            className: 'et-cad-draft-action',
+            type: 'button',
+            'data-tone': primary ? 'primary' : 'secondary',
+            'aria-busy': addingKind === kind,
+            disabled: !available || Boolean(addingKind),
+            onClick: () => addToChat(kind)
+          },
+          h('span', {
+            className: 'et-cad-action-icon',
+            'aria-hidden': true,
+            'data-icon': kind
+          }),
+          h('span', null, t(label))
+        )
+      }
 
       return h(
         'div',
@@ -241,21 +701,26 @@ window.__ModuleLoader__.load({
         },
         h(
           'div',
-          { style: { padding: '6px 10px', flex: 'none', fontSize: '12px' } },
+          { className: 'et-cad-draft-toolbar' },
           attachments.length
             ? h(
                 'select',
                 {
                   'aria-label': t('attachments'),
                   disabled: !ready,
-                  value: '',
-                  style: { maxWidth: '100%' },
+                  value:
+                    ambiguous || active?.workspace
+                      ? ''
+                      : (active?.attachmentId ?? ''),
+                  className: 'et-cad-drawing-select',
                   onChange: event => {
                     const attachment = attachments.find(
                       item => item.attachmentId === event.target.value
                     )
                     if (!attachment) return
+                    workspaceRead.current?.abort()
                     handled.current = intent
+                    setAutomaticName(null)
                     open(attachment)
                   }
                 },
@@ -267,16 +732,73 @@ window.__ModuleLoader__.load({
                       key: item.attachmentId,
                       value: item.attachmentId
                     },
-                    item.path ?? item.name
+                    item.path ??
+                      (attachments.filter(other => other.name === item.name)
+                        .length > 1
+                        ? `${item.name} · ${item.attachmentId.slice(-12)}`
+                        : item.name)
                   )
                 )
               )
-            : t('empty'),
-          status || listFailed
+            : path || (intent ? null : t('empty')),
+          openStatus
             ? h(
                 'div',
-                { role: 'status', style: { paddingTop: '4px' } },
-                t(listFailed ? 'listFailed' : status)
+                { role: 'status', className: 'et-cad-toolbar-note' },
+                t(openStatus)
+              )
+            : null,
+          h(
+            'div',
+            { className: 'et-cad-draft-actions' },
+            renderAction(
+              'rectangle',
+              'addRectangle',
+              rectangleReady,
+              rectangleReady
+            ),
+            renderAction(
+              'entities',
+              'addEntities',
+              entitiesReady,
+              entitiesReady && !rectangleReady
+            )
+          ),
+          active && !ambiguous
+            ? h(
+                'div',
+                { className: 'et-cad-toolbar-note' },
+                h(
+                  'span',
+                  {
+                    className: 'et-cad-toolbar-source',
+                    title: active.path ?? active.attachmentId
+                  },
+                  active.name
+                ),
+                cadContext.paperSpace
+                  ? t('modelSpaceOnly')
+                  : [
+                      !cadContext.hasBounds && t('selectRectangle'),
+                      cadContext.tooMany
+                        ? t('tooManyEntities')
+                        : cadContext.entityCount
+                          ? t('entityCount', { count: cadContext.entityCount })
+                          : t('selectEntities')
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+              )
+            : null,
+          contextStatus
+            ? h(
+                'div',
+                {
+                  role: 'status',
+                  className: 'et-cad-toolbar-note',
+                  'data-tone': 'feedback'
+                },
+                t(contextStatus)
               )
             : null
         ),
@@ -292,25 +814,87 @@ window.__ModuleLoader__.load({
             width: '100%',
             border: 0
           }
-        })
+        }),
+        h('style', null, panelStyles)
       )
     }
 
     return {
-      inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight'],
+      inject: {
+        slots: { required: true },
+        locale: { required: true },
+        sidebarRightTabs: { required: true },
+        sidebarRight: { required: true },
+        remote: { required: false },
+        'remote.workspaceFiles': { required: false }
+      },
       apply(ctx) {
         ctx.effect(
           () => ctx.locale.register(NS, messages),
           'et-dsh-plugin: dictionaries'
         )
         const t = ctx.locale.bind(NS)
+        /** 按宿主配置的窗口读图，避免整文件上限，并拒绝拼接不同版本。 */
+        async function readWorkspaceFile(sessionId, path, signal) {
+          let bytes
+          let version
+          const chunks = []
+          let offset = 0
+          while (!signal.aborted) {
+            const result = await ctx.remote.workspaceFiles.readBytes(
+              sessionId,
+              path,
+              { range: { offset } },
+              signal
+            )
+            if (!result.ok) throw result.error
+            const part = result.value
+            if (offset === 0) {
+              if (part.bytes !== undefined) bytes = new Uint8Array(part.bytes)
+              version = part.version
+            }
+            if (
+              part.version !== version ||
+              part.offset !== offset ||
+              part.bytes !== bytes?.length ||
+              (!part.eof && !part.data.length)
+            )
+              throw new Error('Incomplete or changed CAD file')
+            if (bytes) bytes.set(part.data, offset)
+            else chunks.push(part.data)
+            offset += part.data.length
+            if (part.eof) {
+              if (!bytes) {
+                bytes = new Uint8Array(offset)
+                let position = 0
+                for (const chunk of chunks) {
+                  bytes.set(chunk, position)
+                  position += chunk.length
+                }
+              }
+              if (offset !== bytes.length)
+                throw new Error('Incomplete CAD file')
+              return {
+                absolutePath: part.absolutePath,
+                version,
+                bytes: bytes.buffer
+              }
+            }
+          }
+          signal.throwIfAborted()
+        }
         const body = props => {
           const { tab } = props.useTabInfo()
           return props.sessionId
             ? h(DrawingPanel, {
                 key: props.sessionId,
                 sessionId: props.sessionId,
-                navigation: tab.navigation,
+                navigation: {
+                  ...tab.navigation,
+                  address: tab.navigation?.address ?? tab.contentId
+                },
+                inputActions: props.inputActions,
+                readWorkspaceFile,
                 t
               })
             : null

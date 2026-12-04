@@ -1,11 +1,15 @@
 /** 初始化开源 CAD 界面，将 DSH 附件引用交给 CAD 文档管理器。 */
+import '../../cad-simple-viewer/src/i18n/index.ts'
+
 import { i18n } from '@mlightcad/cad-editor/locale'
 import {
   AcApDocManager,
   AcApSettingManager,
-  AcEdOpenMode
+  AcEdOpenMode,
+  getMarkupStore
 } from '@mlightcad/cad-simple-viewer'
 import {
+  acdbHostApplicationServices,
   AcDbDatabaseConverterManager,
   AcDbFileType
 } from '@mlightcad/data-model'
@@ -14,6 +18,7 @@ import ElementPlus from 'element-plus'
 import { createApp, h } from 'vue'
 
 import MlCadViewer from '../../cad-editor/src/component/MlCadViewer.vue'
+import { MAX_OBJECT_IDS, selectedBounds, selectedObjectIds } from './context.js'
 import './viewer.css'
 
 const origin = window.location.origin
@@ -38,6 +43,97 @@ let pending
 let opening = false
 let download
 const documents = new Map()
+const attachmentIds = new WeakMap()
+let revision = 0
+
+function readContext(manager) {
+  const document = manager.curDocument
+  const attachmentId = attachmentIds.get(document)
+  const view = manager.curView
+  if (!attachmentId || opening) return {}
+  const layoutId = view.activeLayoutBtrId
+  if (!layoutId || layoutId !== view.modelSpaceBtrId) {
+    return { attachmentId, paperSpace: true }
+  }
+  const store = getMarkupStore()
+  const bboxWcs = selectedBounds(store.get(store.selectedId), layoutId)
+  const ids = view.selectionSet.ids
+  const tooMany = ids.length > MAX_OBJECT_IDS
+  const objectIds = tooMany
+    ? []
+    : selectedObjectIds(ids, document.database.tables.blockTable, layoutId)
+  return { attachmentId, bboxWcs, objectIds, tooMany }
+}
+
+function publishContext() {
+  const { attachmentId, paperSpace, bboxWcs, objectIds, tooMany } = readContext(
+    AcApDocManager.instance
+  )
+  reply({
+    type: 'cad.context-state',
+    revision: ++revision,
+    attachmentId,
+    paperSpace,
+    hasBounds: Boolean(bboxWcs),
+    entityCount: objectIds?.length ?? 0,
+    tooMany
+  })
+}
+
+/** 视图、图层空间或选择发生变化时更新侧栏中的可添加状态。 */
+function observeContext(manager) {
+  let unbind
+  function bind() {
+    unbind?.()
+    const events = manager.curView.selectionSet.events
+    events.selectionAdded.addEventListener(publishContext)
+    events.selectionRemoved.addEventListener(publishContext)
+    const unsubscribe = getMarkupStore().subscribe(publishContext)
+    unbind = () => {
+      unsubscribe()
+      events.selectionAdded.removeEventListener(publishContext)
+      events.selectionRemoved.removeEventListener(publishContext)
+    }
+    publishContext()
+  }
+  manager.events.documentActivated.addEventListener(bind)
+  manager.events.documentToBeDestroyed.addEventListener(({ doc }) => {
+    const attachmentId = attachmentIds.get(doc)
+    if (attachmentId) documents.delete(attachmentId)
+    attachmentIds.delete(doc)
+    publishContext()
+  })
+  acdbHostApplicationServices().layoutManager.events.layoutSwitched.addEventListener(
+    publishContext
+  )
+  bind()
+}
+
+/** 在收到明确请求后按当前文档重新取值，避免用侧栏缓存的选集写草稿。 */
+function sendSnapshot(manager, request) {
+  const { requestId, kind } = request
+  const { attachmentId, bboxWcs, objectIds } = readContext(manager)
+  const selection =
+    kind === 'rectangle'
+      ? bboxWcs && { bboxWcs }
+      : kind === 'entities' && objectIds?.length && { objectIds }
+  const snapshot =
+    request.revision === revision &&
+    request.attachmentId === attachmentId &&
+    !manager.commandManager.activeCommand &&
+    selection
+  reply(
+    snapshot
+      ? {
+          type: 'cad.context-snapshot',
+          requestId,
+          revision,
+          attachmentId,
+          ...selection
+        }
+      : { type: 'cad.context-stale', requestId }
+  )
+}
 
 /**
  * 顺序打开图纸。切换附件时取消旧下载，已经开始的 CAD 解析则等它结束，
@@ -46,22 +142,26 @@ const documents = new Map()
 async function openPending() {
   if (opening) return
   opening = true
+  publishContext()
   const manager = AcApDocManager.instance
   try {
     while (pending) {
-      const { attachmentId, name, requestId } = pending
+      const { attachmentId, name, requestId, bytes: suppliedBytes } = pending
       pending = undefined
       const doc = documents.get(attachmentId)
       try {
         if (!doc || !(await manager.activateDocument(doc))) {
-          download = new AbortController()
-          const response = await fetch(
-            `/et-dsh/attachment/${encodeURIComponent(sessionId)}/${encodeURIComponent(attachmentId)}`,
-            { signal: download.signal }
-          )
-          if (!response.ok) throw new Error(`HTTP ${response.status}`)
-          const bytes = await response.arrayBuffer()
-          download = undefined
+          let bytes = suppliedBytes
+          if (!bytes) {
+            download = new AbortController()
+            const response = await fetch(
+              `/et-dsh/attachment/${encodeURIComponent(sessionId)}/${encodeURIComponent(attachmentId)}`,
+              { signal: download.signal }
+            )
+            if (!response.ok) throw new Error(`HTTP ${response.status}`)
+            bytes = await response.arrayBuffer()
+            download = undefined
+          }
           if (pending) continue
           // 附件 URL 末段是 ID，格式识别需要原始文件名。
           const options = await manager.resolveOpenDocumentDefaults()
@@ -69,6 +169,7 @@ async function openPending() {
             throw new Error('CAD document could not be opened')
           }
           documents.set(attachmentId, manager.curDocument)
+          attachmentIds.set(manager.curDocument, attachmentId)
         }
         reply({ type: 'cad.opened', requestId })
       } catch (error) {
@@ -82,18 +183,26 @@ async function openPending() {
     }
   } finally {
     opening = false
+    publishContext()
   }
 }
 
 function onCreate() {
+  const manager = AcApDocManager.instance
   window.addEventListener('message', event => {
     if (event.origin !== origin || event.source !== window.parent) return
     const message = event.data
+    if (sessionId && message?.type === 'cad.context-request') {
+      sendSnapshot(manager, message)
+      return
+    }
     if (
       !sessionId ||
       message?.type !== 'cad.open' ||
       typeof message.attachmentId !== 'string' ||
       typeof message.name !== 'string' ||
+      (message.bytes !== undefined &&
+        !(message.bytes instanceof ArrayBuffer)) ||
       !/\.(dwg|dxf)$/i.test(message.name)
     )
       return
@@ -102,6 +211,7 @@ function onCreate() {
     void openPending()
   })
   reply({ type: 'cad.ready' })
+  observeContext(manager)
 }
 
 createApp({

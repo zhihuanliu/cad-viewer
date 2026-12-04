@@ -89,7 +89,16 @@ try {
       '--enable-unsafe-swiftshader'
     ]
   })
-  const page = await browser.newPage()
+  const page = await browser.newPage({ locale: 'en-US' })
+  // 线条图纸不需要字体。固定资源清单，避免测试依赖字体 CDN。
+  await page.route(
+    'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/fonts/fonts.json',
+    route =>
+      route.fulfill({
+        json: [],
+        headers: { 'Access-Control-Allow-Origin': '*' }
+      })
+  )
   page.on('pageerror', error => console.error(error))
   page.on('console', message => {
     if (message.type() === 'error') console.error(message.text())
@@ -135,9 +144,118 @@ try {
   // 上游把覆盖在画布上的工具栏隐藏于可访问性树，仍可用鼠标操作。
   const toolbar = viewer.locator('.ml-vertical-toolbar-host [role="toolbar"]')
   await toolbar.waitFor()
-  assert.ok(await toolbar.locator('button').count() > 1)
+  assert.ok((await toolbar.locator('button').count()) > 1)
+
+  // 测试图只有一条水平线，缩放至全图时经过画布中心。
+  const canvas = viewer.locator('.ml-cad-container canvas').first()
+  const box = await canvas.boundingBox()
+  assert.ok(box)
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForFunction(
+    () =>
+      window.messages.at(-1)?.type === 'cad.context-state' &&
+      window.messages.at(-1)?.entityCount === 1,
+    undefined,
+    { timeout: 8000 }
+  )
+  const active = await page.evaluate(() => window.messages.at(-1))
+  assert.equal(active.attachmentId, 'dxf')
+  await page.evaluate(({ attachmentId, revision }) => {
+    const child = document.querySelector('iframe').contentWindow
+    const request = {
+      type: 'cad.context-request',
+      kind: 'entities',
+      attachmentId
+    }
+    child.postMessage({ ...request, revision, requestId: 10 }, location.origin)
+    child.postMessage(
+      { ...request, revision: revision - 1, requestId: 11 },
+      location.origin
+    )
+  }, active)
+  await page.waitForFunction(() =>
+    window.messages.some(message => message.requestId === 11)
+  )
+  const snapshots = await page.evaluate(() =>
+    window.messages.filter(message => [10, 11].includes(message.requestId))
+  )
+  assert.equal(snapshots[0].type, 'cad.context-snapshot')
+  assert.equal(snapshots[0].attachmentId, 'dxf')
+  assert.equal(snapshots[0].objectIds.length, 1)
+  assert.equal(snapshots[1].type, 'cad.context-stale')
+
+  // 通过预览工具栏创建矩形，跳过引线说明，再从画布上选中该批注。
+  const left = box.x + box.width * 0.3
+  const right = box.x + box.width * 0.7
+  const top = box.y + box.height * 0.35
+  const bottom = box.y + box.height * 0.65
+  await toolbar.locator('[data-toolbar-item-id="annotation"]').click()
+  await viewer.locator('[data-toolbar-item-id="markup-rect"]').click()
+  const help = viewer.getByRole('button', { name: 'Got it', exact: true })
+  await help.click()
+  await viewer
+    .getByRole('button', { name: 'NoCallout(N)', exact: true })
+    .click()
+  await page.mouse.click(right, bottom)
+  await page.mouse.click(left, top)
+  await page.mouse.click((left + right) / 2, top)
+  await page.waitForFunction(
+    () => window.messages.at(-1)?.hasBounds === true,
+    undefined,
+    { timeout: 8000 }
+  )
+  const marked = await page.evaluate(() => window.messages.at(-1))
+  await page.evaluate(({ attachmentId, revision }) => {
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.context-request',
+        kind: 'rectangle',
+        requestId: 12,
+        attachmentId,
+        revision
+      },
+      location.origin
+    )
+  }, marked)
+  await page.waitForFunction(() =>
+    window.messages.some(message => message.requestId === 12)
+  )
+  const rectangle = await page.evaluate(() =>
+    window.messages.find(message => message.requestId === 12)
+  )
+  assert.equal(rectangle.type, 'cad.context-snapshot')
+  assert.equal(rectangle.attachmentId, 'dxf')
+  assert.ok(rectangle.bboxWcs[0] < rectangle.bboxWcs[2])
+  assert.ok(rectangle.bboxWcs[1] < 0 && rectangle.bboxWcs[3] > 0)
+  // 此 ID 故意不在 Host 附件索引中，验证未发送引用可以直接加载字节。
+  await page.evaluate(
+    data => {
+      const bytes = Uint8Array.from(data).buffer
+      document.querySelector('iframe').contentWindow.postMessage(
+        {
+          type: 'cad.open',
+          requestId: 13,
+          attachmentId: 'workspace-only',
+          name: 'floor 1.dxf',
+          bytes
+        },
+        location.origin,
+        [bytes]
+      )
+    },
+    [...(await readFile(drawings[0].path))]
+  )
+  await page.waitForFunction(() =>
+    window.messages.some(message => message.requestId === 13)
+  )
+  assert.equal(
+    await page.evaluate(
+      () => window.messages.find(message => message.requestId === 13)?.type
+    ),
+    'cad.opened'
+  )
   console.log(
-    'Opened DXF, opened DWG, and switched back to DXF with the CAD toolbar visible.'
+    'Opened DXF, DWG, and an unindexed workspace drawing, and exported a DXF object ID and WCS rectangle.'
   )
 } finally {
   await browser?.close()
