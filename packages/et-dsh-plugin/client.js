@@ -33,8 +33,6 @@ window.__ModuleLoader__.load({
       }
       .et-cad-draft-actions {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 142px), 1fr));
-        gap: 6px;
         margin-top: 8px;
       }
       .et-cad-draft-action {
@@ -56,16 +54,16 @@ window.__ModuleLoader__.load({
         cursor: pointer;
         transition: background-color 120ms ease, border-color 120ms ease;
       }
-      .et-cad-draft-action[data-tone="primary"] {
-        background: var(--dsw-alias-button-primary-fill, #315fdb);
-        color: var(--dsw-alias-label-primary-foreground, white);
-        border-color: transparent;
+      .et-cad-draft-action {
+        background: #f0f5ff;
+        border-color: #c6d6fa;
+        color: #294fa6;
       }
+      select.et-cad-draft-action { display: block; text-align: center; }
+      .et-cad-draft-action option { background: white; color: #243247; }
       .et-cad-draft-action:hover:not(:disabled) {
-        background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, CanvasText 9%, Canvas));
-      }
-      .et-cad-draft-action[data-tone="primary"]:hover:not(:disabled) {
-        background: var(--dsw-alias-button-primary-hover, #244dc1);
+        border-color: #96b3ef;
+        background: #e5eeff;
       }
       .et-cad-draft-action:focus-visible, .et-cad-drawing-select:focus-visible {
         outline: 2px solid var(--dsw-alias-button-primary-fill, #315fdb);
@@ -227,6 +225,7 @@ window.__ModuleLoader__.load({
     )
     const contextKeys = [
       'duplicateName',
+      'addToChat',
       'addRectangle',
       'addEntities',
       'selectRectangle',
@@ -242,8 +241,9 @@ window.__ModuleLoader__.load({
     const contextCopy = {
       zh: [
         '有同名图纸，请从列表选择原图。',
-        '添加矩形到聊天',
-        '添加所选图元到聊天',
+        '添加到聊天',
+        '添加矩形范围到聊天',
+        '添加 {count} 个图元到聊天',
         '请点选一个矩形批注。',
         '请在图纸中选取图元。',
         '{count} 个图元',
@@ -256,8 +256,9 @@ window.__ModuleLoader__.load({
       ],
       en: [
         'Several drawings share this name. Choose the source from the list.',
-        'Add rectangle to chat',
-        'Add selected objects to chat',
+        'Add to chat',
+        'Add rectangular area to chat',
+        'Add objects to chat ({count})',
         'Select a rectangle markup.',
         'Select objects in the drawing.',
         '{count} objects',
@@ -270,8 +271,9 @@ window.__ModuleLoader__.load({
       ],
       ja: [
         '同名の図面があります。一覧から元の図面を選択してください。',
-        '矩形をチャットに追加',
-        '選択した図形をチャットに追加',
+        'チャットに追加',
+        '矩形範囲をチャットに追加',
+        '図形 {count} 個をチャットに追加',
         '矩形マークアップを選択してください。',
         '図面上の図形を選択してください。',
         '図形 {count} 個',
@@ -284,8 +286,9 @@ window.__ModuleLoader__.load({
       ],
       ko: [
         '이름이 같은 도면이 있습니다. 목록에서 원본을 선택하세요.',
-        '직사각형을 채팅에 추가',
-        '선택한 객체를 채팅에 추가',
+        '채팅에 추가',
+        '직사각형 영역을 채팅에 추가',
+        '객체 {count}개를 채팅에 추가',
         '직사각형 마크업을 선택하세요.',
         '도면에서 객체를 선택하세요.',
         '객체 {count}개',
@@ -298,8 +301,9 @@ window.__ModuleLoader__.load({
       ],
       tr: [
         'Aynı adlı birden fazla çizim var. Kaynağı listeden seçin.',
-        'Dikdörtgeni sohbete ekle',
-        'Seçili nesneleri sohbete ekle',
+        'Sohbete ekle',
+        'Dikdörtgen alanı sohbete ekle',
+        '{count} nesneyi sohbete ekle',
         'Bir dikdörtgen işaretlemesi seçin.',
         'Çizimdeki nesneleri seçin.',
         '{count} nesne',
@@ -312,8 +316,9 @@ window.__ModuleLoader__.load({
       ],
       cs: [
         'Více výkresů má stejný název. Vyberte zdroj ze seznamu.',
-        'Přidat obdélník do chatu',
-        'Přidat vybrané objekty do chatu',
+        'Přidat do chatu',
+        'Přidat obdélníkovou oblast do chatu',
+        'Přidat objekty do chatu ({count})',
         'Vyberte obdélníkovou poznámku.',
         'Vyberte objekty ve výkresu.',
         'Počet objektů: {count}',
@@ -326,8 +331,9 @@ window.__ModuleLoader__.load({
       ],
       ar: [
         'تشترك عدة رسومات في الاسم نفسه. اختر الرسم المصدر من القائمة.',
-        'أضف المستطيل إلى المحادثة',
-        'أضف العناصر المحددة إلى المحادثة',
+        'إضافة إلى المحادثة',
+        'إضافة النطاق المستطيل إلى المحادثة',
+        'إضافة العناصر إلى المحادثة ({count})',
         'حدد تعليماً مستطيلاً.',
         'حدد عناصر في الرسم.',
         'عدد العناصر: {count}',
@@ -668,24 +674,51 @@ window.__ModuleLoader__.load({
         }
       }, [attachments, ready, intent, path, name])
 
-      /** 同一图纸可同时选中矩形与图元，给当前主要动作更明确的视觉层级。 */
-      function renderAction(kind, label, available, primary) {
+      /** 两类引用可能同时有效，此时由用户在原生菜单中明确选择。 */
+      function renderChatAction() {
+        const label = t('addToChat')
+        const rectangleLabel = t('addRectangle')
+        const entitiesLabel = t('addEntities', {
+          count: cadContext?.entityCount ?? 0
+        })
+        const props = {
+          className: 'et-cad-draft-action',
+          'aria-busy': Boolean(addingKind),
+          disabled: (!rectangleReady && !entitiesReady) || Boolean(addingKind)
+        }
+        if (rectangleReady && entitiesReady) {
+          return h(
+            'select',
+            {
+              ...props,
+              'aria-label': label,
+              value: '',
+              onChange: event => addToChat(event.target.value)
+            },
+            h('option', { value: '', hidden: true, disabled: true }, label),
+            h('option', { value: 'rectangle' }, rectangleLabel),
+            h('option', { value: 'entities' }, entitiesLabel)
+          )
+        }
+        const kind = rectangleReady ? 'rectangle' : 'entities'
         return h(
           'button',
-          {
-            className: 'et-cad-draft-action',
-            type: 'button',
-            'data-tone': primary ? 'primary' : 'secondary',
-            'aria-busy': addingKind === kind,
-            disabled: !available || Boolean(addingKind),
-            onClick: () => addToChat(kind)
-          },
-          h('span', {
-            className: 'et-cad-action-icon',
-            'aria-hidden': true,
-            'data-icon': kind
-          }),
-          h('span', null, t(label))
+          { ...props, type: 'button', onClick: () => addToChat(kind) },
+          (rectangleReady || entitiesReady) &&
+            h('span', {
+              className: 'et-cad-action-icon',
+              'aria-hidden': true,
+              'data-icon': kind
+            }),
+          h(
+            'span',
+            null,
+            rectangleReady
+              ? rectangleLabel
+              : entitiesReady
+                ? entitiesLabel
+                : label
+          )
         )
       }
 
@@ -748,22 +781,7 @@ window.__ModuleLoader__.load({
                 t(openStatus)
               )
             : null,
-          h(
-            'div',
-            { className: 'et-cad-draft-actions' },
-            renderAction(
-              'rectangle',
-              'addRectangle',
-              rectangleReady,
-              rectangleReady
-            ),
-            renderAction(
-              'entities',
-              'addEntities',
-              entitiesReady,
-              entitiesReady && !rectangleReady
-            )
-          ),
+          h('div', { className: 'et-cad-draft-actions' }, renderChatAction()),
           active && !ambiguous
             ? h(
                 'div',

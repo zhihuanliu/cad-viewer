@@ -158,13 +158,12 @@ test('sidebar preserves attachment identity and reads workspace references witho
     })
     const actions = render()[2]
     assert.equal(actions.props.className, 'et-cad-draft-actions')
-    assert.equal(actions.children[0].props['data-tone'], 'primary')
+    assert.equal(actions.children.length, 1)
     assert.equal(actions.children[0].props.disabled, false)
-    assert.equal(actions.children[1].props.disabled, true)
     actions.children[0].props.onClick()
     const pendingActions = render()[2]
     assert.equal(pendingActions.children[0].props['aria-busy'], true)
-    assert.equal(pendingActions.children[1].props.disabled, true)
+    assert.equal(pendingActions.children[0].props.disabled, true)
     const request = frameMessages.at(-1)
     assert.equal(request.kind, 'rectangle')
     const response = {
@@ -179,6 +178,36 @@ test('sidebar preserves attachment identity and reads workspace references witho
     receive(response)
     receive(response)
     assert.equal(quotes.length, 1)
+
+    function selection(hasBounds, entityCount) {
+      receive({
+        type: 'cad.context-state',
+        attachmentId: 'chosen',
+        revision: 4,
+        hasBounds,
+        entityCount
+      })
+      return render()[2].children[0]
+    }
+    assert.equal(selection(false, 0).props.disabled, true)
+    selection(false, 2).props.onClick()
+    assert.equal(frameMessages.at(-1).kind, 'entities')
+    receive({
+      type: 'cad.context-stale',
+      requestId: frameMessages.at(-1).requestId
+    })
+    const picker = selection(true, 2)
+    assert.equal(picker.type, 'select')
+    assert.deepEqual(
+      picker.children.map(option => option.props.value),
+      ['', 'rectangle', 'entities']
+    )
+    picker.props.onChange({ target: { value: 'entities' } })
+    assert.equal(frameMessages.at(-1).kind, 'entities')
+    receive({
+      type: 'cad.context-stale',
+      requestId: frameMessages.at(-1).requestId
+    })
 
     const fileTab = address =>
       slots.get('sidebar.right.pane.tab')({
