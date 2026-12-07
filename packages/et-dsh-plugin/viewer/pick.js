@@ -8,7 +8,12 @@ import {
   markupGeometryCenter
 } from '@mlightcad/cad-simple-viewer'
 
-import { MAX_OBJECT_IDS, selectedObjectIds } from './context.js'
+import {
+  MAX_OBJECT_IDS,
+  selectedBounds,
+  selectedObjectIds,
+  selectedPoint
+} from './context.js'
 
 const I18N_ROOT = 'etDsh.pick'
 
@@ -50,11 +55,18 @@ export class CadPickConfirmation {
    * @param {(kind: 'rectangle' | 'entities') => void} options.onConfirm
    *   用户确认后发送的上下文类型。
    */
-  constructor(view, { onConfirm }) {
+  constructor(view, { onConfirm, onCancel }) {
     /** @type {boolean} 宿主是否已进入选取态。 */
     this.armed = false
     this.view = view
     this.onConfirm = onConfirm
+    this.onCancel = onCancel
+    this.trackPointer = event => {
+      if (this.armed && !this.root.contains(event.target))
+        this.anchor = { x: event.clientX, y: event.clientY }
+    }
+    view.container.addEventListener('pointerdown', this.trackPointer, true)
+    view.container.addEventListener('pointerup', this.trackPointer, true)
     this.root = document.createElement('div')
     this.root.className = 'et-dsh-pick-confirm'
     this.root.hidden = true
@@ -89,6 +101,16 @@ export class CadPickConfirmation {
     const events = this.view.selectionSet.events
     events.selectionAdded.removeEventListener(this.boundSync)
     events.selectionRemoved.removeEventListener(this.boundSync)
+    this.view.container.removeEventListener(
+      'pointerdown',
+      this.trackPointer,
+      true
+    )
+    this.view.container.removeEventListener(
+      'pointerup',
+      this.trackPointer,
+      true
+    )
     this.unsubscribe?.()
     this.view.events.viewChanged.removeEventListener(this.boundSync)
     this.view.container.removeChild(this.root)
@@ -96,6 +118,8 @@ export class CadPickConfirmation {
 
   /** @param {boolean} armed 宿主切换选取态。 */
   setArmed(armed) {
+    this.pendingKind = undefined
+    this.anchor = undefined
     this.armed = armed
     if (!armed) this.hide()
     else this.sync()
@@ -107,7 +131,7 @@ export class CadPickConfirmation {
       this.hide()
       return
     }
-    const { count, kind, screenBox, reason } = this.pickState()
+    const { count, screenBox, reason } = this.pickState()
     if (!count) {
       this.hide()
       return
@@ -134,13 +158,11 @@ export class CadPickConfirmation {
     if (!layoutId || layoutId !== view.modelSpaceBtrId)
       return { count: 0, kind: '', screenBox: undefined, reason: undefined }
     const record = getMarkupStore()?.get(getMarkupStore().selectedId)
-    const hasMarkup = Boolean(
-      record && record.layoutId === layoutId && record.geometry
-    )
-    if (hasMarkup) {
+    const point = selectedPoint(record, layoutId)
+    if (point || selectedBounds(record, layoutId)) {
       return {
         count: 1,
-        kind: 'rectangle',
+        kind: point ? 'point' : 'rectangle',
         screenBox: markupScreenBox(record, view),
         reason: undefined
       }
@@ -172,14 +194,21 @@ export class CadPickConfirmation {
 
   confirm() {
     const { count, kind } = this.pickState()
-    if (!count || !kind) return
-    this.view.selectionSet.clear()
-    getMarkupStore()?.setSelectedId(undefined)
-    this.hide()
+    if (!this.armed || !count || !kind) return
+    // 宿主异步请求同一版本的快照，发送快照后才能清空选择。
+    this.setArmed(false)
+    this.pendingKind = kind
     this.onConfirm(kind)
   }
 
   cancel() {
+    this.setArmed(false)
+    this.clearSelection()
+    this.onCancel()
+  }
+
+  clearSelection() {
+    this.pendingKind = undefined
     this.view.selectionSet.clear()
     getMarkupStore()?.setSelectedId(undefined)
     this.hide()
@@ -196,23 +225,28 @@ export class CadPickConfirmation {
   position(box) {
     const container = this.view.container
     const containerRect = container.getBoundingClientRect()
-    let x = containerRect.width - 220
-    let y = containerRect.height - 64
+    const { width, height } = this.root.getBoundingClientRect()
+    let x = this.anchor
+      ? this.anchor.x - containerRect.left
+      : containerRect.width / 2
+    let y = this.anchor
+      ? this.anchor.y - containerRect.top
+      : containerRect.height
     if (box) {
-      const canvasRect = this.view.canvas.getBoundingClientRect()
-      const offsetX = canvasRect.left - containerRect.left
-      const offsetY = canvasRect.top - containerRect.top
-      const minX = box.min.x + offsetX
-      const minY = box.min.y + offsetY
-      const maxX = box.max.x + offsetX
-      const maxY = box.max.y + offsetY
-      x = Math.min(
-        Math.max((minX + maxX) / 2 - 100, 8),
-        containerRect.width - 208
-      )
-      y = Math.min(Math.max(minY - 42, 8), containerRect.height - 64)
+      const canvas = this.view.canvas.getBoundingClientRect()
+      x = canvas.left - containerRect.left + (box.min.x + box.max.x) / 2
+      y = canvas.top - containerRect.top + Math.min(box.min.y, box.max.y)
     }
-    this.root.style.left = `${Math.max(x, 8)}px`
-    this.root.style.top = `${Math.max(y, 8)}px`
+    this.root.style.left =
+      Math.max(8, Math.min(x - width / 2, containerRect.width - width - 8)) +
+      'px'
+    this.root.style.top =
+      Math.max(
+        8,
+        Math.min(
+          y < height + 16 ? y + 8 : y - height - 8,
+          containerRect.height - height - 8
+        )
+      ) + 'px'
   }
 }

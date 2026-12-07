@@ -103,3 +103,15 @@ export function selectedObjectIds(ids, blockTable, layoutId) {
       blockTable.getEntityById(id)?.ownerId === layoutId
   )
 }
+
+/** 返回可作为点引用的批注插入坐标。 */
+export function selectedPoint(record, layoutId) {
+  if (
+    record?.layoutId !== layoutId ||
+    !['stamp', 'text', 'symbol'].includes(record?.geometry?.type)
+  )
+    return
+  const point = record.geometry.position
+  if (Number.isFinite(point?.x) && Number.isFinite(point?.y))
+    return [point.x, point.y]
+}

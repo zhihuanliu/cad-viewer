@@ -1,9 +1,10 @@
 /** 在浏览器内验证 DSH 静态路由、DWG/DXF 打开协议和工具栏。 */
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
 import { chromium } from 'playwright'
 
 const home = await mkdtemp(join(tmpdir(), 'et-dsh-preview-'))
@@ -90,6 +91,18 @@ try {
     ]
   })
   const page = await browser.newPage({ locale: 'en-US' })
+  const client = await readFile(
+    new URL('../client.js', import.meta.url),
+    'utf8'
+  )
+  const styles = client.match(/const panelStyles = `([\s\S]*?)`/)[1]
+  await page.setContent(`<style>${styles}</style>
+    <button class="et-cad-draft-action is-armed"><span class="et-cad-action-icon" data-icon="deselect"></span></button>
+    <main style="height:400px"></main>`)
+  assert.equal(
+    await page.evaluate(() => document.elementFromPoint(200, 200).tagName),
+    'MAIN'
+  )
   // 线条图纸不需要字体。固定资源清单，避免测试依赖字体 CDN。
   await page.route(
     'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/fonts/fonts.json',
@@ -261,10 +274,42 @@ try {
     )
   )
   await confirmBar.getByRole('button', { name: 'Add to chat' }).click()
-  const pick = await page.evaluate(() => window.messages.at(-1))
+  // 点击确认后 viewer 可能紧接着为“清除选择”再发一条 cad.context-state，
+  // 因此取最后一条 cad.pick-confirm，而不是窗口消息流的最后一条。
+  await page.waitForFunction(
+    () => window.messages.some(item => item.type === 'cad.pick-confirm'),
+    undefined,
+    { timeout: 5000 }
+  )
+  const pick = await page.evaluate(() =>
+    window.messages.filter(item => item.type === 'cad.pick-confirm').at(-1)
+  )
   assert.equal(pick.type, 'cad.pick-confirm')
   assert.ok(['rectangle', 'entities'].includes(pick.kind))
-  // 确认后确认条隐藏，选取态保持（取消再隐藏）。
+  await page.evaluate(kind => {
+    const { revision, attachmentId } = window.messages
+      .filter(item => item.type === 'cad.context-state')
+      .at(-1)
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.context-request',
+        requestId: 101,
+        revision,
+        attachmentId,
+        kind
+      },
+      location.origin
+    )
+  }, pick.kind)
+  await page.waitForFunction(() =>
+    window.messages.some(item => item.requestId === 101)
+  )
+  assert.equal(
+    await page.evaluate(
+      () => window.messages.find(item => item.requestId === 101).type
+    ),
+    'cad.context-snapshot'
+  )
   await page.waitForFunction(
     () =>
       document
@@ -301,7 +346,7 @@ try {
       document.querySelector('iframe').contentWindow.postMessage(
         {
           type: 'cad.open',
-          requestId: 13,
+          requestId: 14,
           attachmentId: 'workspace-only',
           name: 'floor 1.dxf',
           bytes
@@ -313,11 +358,11 @@ try {
     [...(await readFile(drawings[0].path))]
   )
   await page.waitForFunction(() =>
-    window.messages.some(message => message.requestId === 13)
+    window.messages.some(message => message.requestId === 14)
   )
   assert.equal(
     await page.evaluate(
-      () => window.messages.find(message => message.requestId === 13)?.type
+      () => window.messages.find(message => message.requestId === 14)?.type
     ),
     'cad.opened'
   )

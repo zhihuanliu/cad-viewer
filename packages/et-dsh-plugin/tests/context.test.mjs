@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { selectedBounds, selectedObjectIds } from '../viewer/context.js'
+import {
+  selectedBounds,
+  selectedObjectIds,
+  selectedPoint
+} from '../viewer/context.js'
+
+test('point markups preserve finite WCS coordinates from the active layout', () => {
+  for (const type of ['text', 'symbol', 'stamp']) {
+    const record = {
+      layoutId: 'model',
+      geometry: { type, position: { x: 0, y: -1.5 } }
+    }
+    assert.deepEqual(selectedPoint(record, 'model'), [0, -1.5])
+    assert.equal(selectedPoint(record, 'paper'), undefined)
+  }
+})
 
 test('rectangle keeps WCS precision and normalizes reverse corner order', () => {
   const record = {

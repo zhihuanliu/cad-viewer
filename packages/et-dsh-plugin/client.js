@@ -34,7 +34,7 @@ window.__ModuleLoader__.load({
         font: inherit;
       }
       .et-cad-draft-actions {
-        display: grid;
+        display: flex;
         margin-top: 7px;
       }
       .et-cad-draft-action {
@@ -43,10 +43,10 @@ window.__ModuleLoader__.load({
         align-items: center;
         justify-content: center;
         gap: 7px;
-        min-height: 36px;
-        padding: 5px 10px;
+        min-height: 32px;
+        padding: 5px 14px;
+        border-radius: 999px;
         border: 1px solid var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 20%, Canvas));
-        border-radius: var(--dsw-radius-md, 8px);
         background: transparent;
         color: var(--dsw-alias-label-primary, CanvasText);
         font: inherit;
@@ -102,18 +102,10 @@ window.__ModuleLoader__.load({
         box-shadow: 5px 5px 0 -1px currentColor;
       }
       .et-cad-action-icon[data-icon="deselect"]::before {
-        width: 14px;
-        height: 11px;
-        border: 1.5px solid currentColor;
-        border-radius: 3px;
-        position: relative;
-      }
-      .et-cad-action-icon[data-icon="deselect"]::after {
-        content: '';
-        position: absolute;
-        inset: 3px;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
         background: currentColor;
-        border-radius: 1px;
       }
       .et-cad-draft-action[aria-busy="true"] .et-cad-action-icon::before {
         width: 13px;
@@ -693,6 +685,14 @@ window.__ModuleLoader__.load({
               payload.bboxWcs = bounds
               detail = bounds.join(', ')
             } else if (
+              request.kind === 'point' &&
+              Array.isArray(message.pointWcs) &&
+              message.pointWcs.length === 2 &&
+              message.pointWcs.every(Number.isFinite)
+            ) {
+              payload.pointWcs = message.pointWcs
+              detail = message.pointWcs.join(', ')
+            } else if (
               request.kind === 'entities' &&
               Array.isArray(ids) &&
               ids.length > 0 &&
@@ -714,9 +714,12 @@ window.__ModuleLoader__.load({
               body: detail
             })
             setContextStatus(added ? 'contextAdded' : 'draftUnavailable')
+          } else if (message?.type === 'cad.pick-cancel') {
+            setArmed(false)
+            setContextStatus(null)
           } else if (
             message?.type === 'cad.pick-confirm' &&
-            (message.kind === 'rectangle' || message.kind === 'entities')
+            ['rectangle', 'entities', 'point'].includes(message.kind)
           ) {
             setArmed(false)
             addToChatRef.current?.(message.kind)
@@ -891,27 +894,18 @@ window.__ModuleLoader__.load({
                   armed
                     ? t('pickActiveFeedback', {
                         count: Math.min(
-                          cadContext.tooMany ? 200 : cadContext.entityCount,
+                          cadContext.hasBounds || cadContext.hasPoint
+                            ? 1
+                            : cadContext.tooMany
+                              ? 200
+                              : (cadContext.entityCount ?? 0),
                           200
                         )
                       })
                     : cadContext.paperSpace
                       ? t('modelSpaceOnly')
                       : t('pickHint')
-                ),
-                armed && cadContext.entityCount > 0
-                  ? h(
-                      'span',
-                      {
-                        className: 'et-cad-toolbar-badge',
-                        'aria-hidden': true
-                      },
-                      Math.min(
-                        cadContext.tooMany ? 200 : cadContext.entityCount,
-                        200
-                      )
-                    )
-                  : null
+                )
               )
             : null,
           contextStatus

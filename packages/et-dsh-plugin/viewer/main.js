@@ -1,5 +1,7 @@
 /** 初始化开源 CAD 界面，将 DSH 附件引用交给 CAD 文档管理器。 */
 import '../../cad-simple-viewer/src/i18n/index.ts'
+import './locale.js'
+import './viewer.css'
 
 import { i18n } from '@mlightcad/cad-editor/locale'
 import {
@@ -9,19 +11,22 @@ import {
   getMarkupStore
 } from '@mlightcad/cad-simple-viewer'
 import {
-  acdbHostApplicationServices,
   AcDbDatabaseConverterManager,
-  AcDbFileType
+  AcDbFileType,
+  acdbHostApplicationServices
 } from '@mlightcad/data-model'
 import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter'
 import ElementPlus from 'element-plus'
 import { createApp, h } from 'vue'
 
 import MlCadViewer from '../../cad-editor/src/component/MlCadViewer.vue'
-import { MAX_OBJECT_IDS, selectedBounds, selectedObjectIds } from './context.js'
-import './locale.js'
+import {
+  MAX_OBJECT_IDS,
+  selectedBounds,
+  selectedObjectIds,
+  selectedPoint
+} from './context.js'
 import { CadPickConfirmation } from './pick.js'
-import './viewer.css'
 
 const origin = window.location.origin
 const sessionId = new URLSearchParams(window.location.search).get('session')
@@ -58,25 +63,27 @@ function readContext(manager) {
     return { attachmentId, paperSpace: true }
   }
   const store = getMarkupStore()
-  const bboxWcs = selectedBounds(store.get(store.selectedId), layoutId)
+  const record = store.get(store.selectedId)
+  const bboxWcs = selectedBounds(record, layoutId)
+  const pointWcs = selectedPoint(record, layoutId)
   const ids = view.selectionSet.ids
   const tooMany = ids.length > MAX_OBJECT_IDS
   const objectIds = tooMany
     ? []
     : selectedObjectIds(ids, document.database.tables.blockTable, layoutId)
-  return { attachmentId, bboxWcs, objectIds, tooMany }
+  return { attachmentId, bboxWcs, pointWcs, objectIds, tooMany }
 }
 
 function publishContext() {
-  const { attachmentId, paperSpace, bboxWcs, objectIds, tooMany } = readContext(
-    AcApDocManager.instance
-  )
+  const { attachmentId, paperSpace, bboxWcs, pointWcs, objectIds, tooMany } =
+    readContext(AcApDocManager.instance)
   reply({
     type: 'cad.context-state',
     revision: ++revision,
     attachmentId,
     paperSpace,
     hasBounds: Boolean(bboxWcs),
+    hasPoint: Boolean(pointWcs),
     entityCount: objectIds?.length ?? 0,
     tooMany
   })
@@ -117,18 +124,21 @@ let confirmation
 function createPickConfirmation(manager) {
   if (confirmation) return
   confirmation = new CadPickConfirmation(manager.curView, {
-    onConfirm: kind => reply({ type: 'cad.pick-confirm', kind })
+    onConfirm: kind => reply({ type: 'cad.pick-confirm', kind }),
+    onCancel: () => reply({ type: 'cad.pick-cancel' })
   })
 }
 
 /** 在收到明确请求后按当前文档重新取值，避免用侧栏缓存的选集写草稿。 */
 function sendSnapshot(manager, request) {
   const { requestId, kind } = request
-  const { attachmentId, bboxWcs, objectIds } = readContext(manager)
+  const { attachmentId, bboxWcs, pointWcs, objectIds } = readContext(manager)
   const selection =
     kind === 'rectangle'
       ? bboxWcs && { bboxWcs }
-      : kind === 'entities' && objectIds?.length && { objectIds }
+      : kind === 'point'
+        ? pointWcs && { pointWcs }
+        : kind === 'entities' && objectIds?.length && { objectIds }
   const snapshot =
     request.revision === revision &&
     request.attachmentId === attachmentId &&
@@ -145,6 +155,8 @@ function sendSnapshot(manager, request) {
         }
       : { type: 'cad.context-stale', requestId }
   )
+  if (snapshot && confirmation?.pendingKind === kind)
+    confirmation.clearSelection()
 }
 
 /**

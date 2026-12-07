@@ -17,7 +17,7 @@ body,
   min-height: 40px;
   padding: 6px 8px 6px 12px;
   border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas);
-  border-radius: 8px;
+  border-radius: 14px;
   background: var(--dsw-alias-bg-base, Canvas);
   color: var(--dsw-alias-label-primary, CanvasText);
   box-shadow: 0 2px 12px rgb(0 0 0 / 18%);
@@ -39,7 +39,7 @@ body,
   color: #c2410c;
 }
 .et-dsh-pick-confirm button {
-  border-radius: 6px;
+  border-radius: 9px;
   border: 1px solid transparent;
   font: inherit;
   font-weight: 600;
@@ -48,14 +48,15 @@ body,
 }
 .et-dsh-pick-confirm button:disabled {
   cursor: default;
+  opacity: 0.5;
 }
 .et-dsh-pick-primary {
-  background: #e5edff;
+  background: CanvasText;
   border-color: #c6d6fa;
-  color: #294fa6;
+  color: Canvas;
 }
 .et-dsh-pick-primary:hover:not(:disabled) {
-  background: #d5e2ff;
+  background: color-mix(in srgb, CanvasText 85%, Canvas);
 }
 .et-dsh-pick-ghost {
   background: transparent;
