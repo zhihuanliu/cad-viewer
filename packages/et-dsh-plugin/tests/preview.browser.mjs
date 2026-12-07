@@ -91,18 +91,6 @@ try {
     ]
   })
   const page = await browser.newPage({ locale: 'en-US' })
-  const client = await readFile(
-    new URL('../client.js', import.meta.url),
-    'utf8'
-  )
-  const styles = client.match(/const panelStyles = `([\s\S]*?)`/)[1]
-  await page.setContent(`<style>${styles}</style>
-    <button class="et-cad-draft-action is-armed"><span class="et-cad-action-icon" data-icon="deselect"></span></button>
-    <main style="height:400px"></main>`)
-  assert.equal(
-    await page.evaluate(() => document.elementFromPoint(200, 200).tagName),
-    'MAIN'
-  )
   // 线条图纸不需要字体。固定资源清单，避免测试依赖字体 CDN。
   await page.route(
     'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/fonts/fonts.json',
@@ -209,6 +197,7 @@ try {
   await viewer
     .getByRole('button', { name: 'NoCallout(N)', exact: true })
     .click()
+  assert.equal(await viewer.locator('.et-dsh-pick-confirm').isVisible(), false)
   await page.mouse.click(right, bottom)
   await page.mouse.click(left, top)
   await page.mouse.click((left + right) / 2, top)
@@ -241,22 +230,6 @@ try {
   assert.ok(rectangle.bboxWcs[0] < rectangle.bboxWcs[2])
   assert.ok(rectangle.bboxWcs[1] < 0 && rectangle.bboxWcs[3] > 0)
 
-  // 进入“加入聊天”选取态（侧栏开关），画布出现确认条。
-  // 选中图元后确认条显示，点击“加入聊天”发出 cad.pick-confirm。
-  const clearSelection = () =>
-    page.evaluate(() => {
-      const frame = document.querySelector('iframe').contentWindow
-      frame.postMessage({ type: 'cad.pick-arm', armed: false }, location.origin)
-    })
-  await clearSelection()
-  await page.evaluate(() => {
-    document
-      .querySelector('iframe')
-      .contentWindow.postMessage(
-        { type: 'cad.pick-arm', armed: true },
-        location.origin
-      )
-  })
   const confirmBar = viewer.locator('.et-dsh-pick-confirm')
   // 清空当前图纸选择，再单选一条线。
   await page.keyboard.press('Escape')
@@ -316,14 +289,6 @@ try {
         .querySelector('iframe')
         .contentDocument.querySelector('.et-dsh-pick-confirm').hidden
   )
-  await page.evaluate(() => {
-    document
-      .querySelector('iframe')
-      .contentWindow.postMessage(
-        { type: 'cad.pick-arm', armed: true },
-        location.origin
-      )
-  })
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForFunction(
     () =>
@@ -337,6 +302,15 @@ try {
       document
         .querySelector('iframe')
         .contentDocument.querySelector('.et-dsh-pick-confirm').hidden
+  )
+
+  assert.equal(
+    await page.evaluate(
+      () =>
+        window.messages.filter(item => item.type === 'cad.context-state').at(-1)
+          .entityCount
+    ),
+    1
   )
 
   // 此 ID 故意不在 Host 附件索引中，验证未发送引用可以直接加载字节。

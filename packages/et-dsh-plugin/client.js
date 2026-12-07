@@ -33,97 +33,6 @@ window.__ModuleLoader__.load({
         color: inherit;
         font: inherit;
       }
-      .et-cad-draft-actions {
-        display: flex;
-        margin-top: 7px;
-      }
-      .et-cad-draft-action {
-        box-sizing: border-box;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 7px;
-        min-height: 32px;
-        padding: 5px 14px;
-        border-radius: 999px;
-        border: 1px solid var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 20%, Canvas));
-        background: transparent;
-        color: var(--dsw-alias-label-primary, CanvasText);
-        font: inherit;
-        font-weight: 600;
-        text-align: start;
-        overflow-wrap: anywhere;
-        cursor: pointer;
-        transition: background-color 120ms ease, border-color 120ms ease;
-      }
-      .et-cad-draft-action:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--dsw-alias-bg-hover, CanvasText) 7%, Canvas);
-        border-color: var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 20%, Canvas));
-      }
-      .et-cad-draft-action.is-armed {
-        color: var(--dsw-alias-accent-primary, #315fdb);
-        border-color: color-mix(in srgb, var(--dsw-alias-accent-primary, #315fdb) 52%, Canvas);
-        background: color-mix(in srgb, var(--dsw-alias-accent-primary, #315fdb) 8%, Canvas);
-      }
-      .et-cad-draft-action.is-armed:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--dsw-alias-accent-primary, #315fdb) 13%, Canvas);
-      }
-      .et-cad-draft-action:focus-visible, .et-cad-drawing-select:focus-visible {
-        outline: 2px solid var(--dsw-alias-accent-primary, #315fdb);
-        outline-offset: 2px;
-      }
-      .et-cad-draft-action:disabled:not([aria-busy="true"]) {
-        color: var(--dsw-alias-label-tertiary, color-mix(in srgb, CanvasText 55%, Canvas));
-        border-color: var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 12%, Canvas));
-        background: transparent;
-        cursor: default;
-      }
-      .et-cad-draft-action[aria-busy="true"] { cursor: progress; }
-      .et-cad-action-icon {
-        display: grid;
-        place-items: center;
-        width: 18px;
-        height: 18px;
-        flex: 0 0 18px;
-      }
-      .et-cad-action-icon::before {
-        content: '';
-        box-sizing: border-box;
-        width: 14px;
-        height: 11px;
-        border: 1.5px solid currentColor;
-        border-radius: 3px;
-      }
-      .et-cad-action-icon[data-icon="entities"]::before {
-        width: 8px;
-        height: 8px;
-        border-radius: 2px;
-        transform: translate(-3px, -3px);
-        box-shadow: 5px 5px 0 -1px currentColor;
-      }
-      .et-cad-action-icon[data-icon="deselect"]::before {
-        width: 10px;
-        height: 10px;
-        border-radius: 2px;
-        background: currentColor;
-      }
-      .et-cad-draft-action[aria-busy="true"] .et-cad-action-icon::before {
-        width: 13px;
-        height: 13px;
-        border-radius: 50%;
-        border-inline-end-color: transparent;
-        transform: none;
-        box-shadow: none;
-        animation: et-cad-action-spin 700ms linear infinite;
-      }
-      @keyframes et-cad-action-spin { to { transform: rotate(360deg); } }
-      @media (prefers-reduced-motion: reduce) {
-        .et-cad-draft-action,
-        .et-cad-draft-action[aria-busy="true"] .et-cad-action-icon::before {
-          transition: none;
-          animation: none;
-        }
-      }
       .et-cad-toolbar-note {
         display: flex;
         align-items: baseline;
@@ -464,7 +373,6 @@ window.__ModuleLoader__.load({
       const [cadContext, setCadContext] = useState(null)
       const [contextStatus, setContextStatus] = useState(null)
       const [automaticName, setAutomaticName] = useState(null)
-      const [armed, setArmed] = useState(false)
       const origin = window.location.origin
       const path = resourcePath(navigation.address, sessionId)
       const indexedId = path
@@ -490,8 +398,6 @@ window.__ModuleLoader__.load({
         status !== 'openFailed' &&
         status !== 'waitingForAttachment' &&
         status !== 'duplicateName'
-      const canArm = Boolean(sourceReady) && !pendingContext.current
-      const addingKind = pendingContext.current?.request.kind
       const openStatus =
         listFailed && !path
           ? 'listFailed'
@@ -527,8 +433,6 @@ window.__ModuleLoader__.load({
         latestContext.current = null
         setCadContext(null)
         setContextStatus(null)
-        setArmed(false)
-        sendFrame({ type: 'cad.pick-arm', armed: false })
         setStatus('opening')
         sendFrame(
           {
@@ -565,21 +469,10 @@ window.__ModuleLoader__.load({
       }
       addToChatRef.current = addToChat
 
-      /** 切换“加入聊天”选取态：开启后由画布内的确认条发起上传。 */
-      function toggleArm() {
-        const next = !armed
-        window.clearTimeout(contextTimeout.current)
-        pendingContext.current = null
-        setArmed(next)
-        setContextStatus(next ? 'pickArmed' : 'pickDisarm')
-        sendFrame({ type: 'cad.pick-arm', armed: next })
-      }
-
       useEffect(() => {
         // 新导航可能还在等附件进入索引，此时旧请求也已失效。
         pendingContext.current = null
         window.clearTimeout(contextTimeout.current)
-        setArmed(false)
         setContextStatus(null)
       }, [intent])
 
@@ -629,7 +522,7 @@ window.__ModuleLoader__.load({
             window.clearTimeout(timeout)
             setReady(true)
             setStatus(null)
-            // 补发等待中的选取态消息（打开请求不再补发）。
+            // 查看器就绪后补发等待中的上下文请求。
             const pending = queuedFrames.current.splice(0)
             for (const queued of pending) sendFrame(queued)
           } else if (message?.type === 'cad.context-state') {
@@ -714,14 +607,10 @@ window.__ModuleLoader__.load({
               body: detail
             })
             setContextStatus(added ? 'contextAdded' : 'draftUnavailable')
-          } else if (message?.type === 'cad.pick-cancel') {
-            setArmed(false)
-            setContextStatus(null)
           } else if (
             message?.type === 'cad.pick-confirm' &&
             ['rectangle', 'entities', 'point'].includes(message.kind)
           ) {
-            setArmed(false)
             addToChatRef.current?.(message.kind)
           } else if (message?.requestId === sequence.current) {
             if (message.type === 'cad.opened') setStatus(null)
@@ -795,27 +684,6 @@ window.__ModuleLoader__.load({
         }
       }, [attachments, ready, intent, path, name])
 
-      /** 单一“加入聊天”开关：开启后进入画布选取态，由确认条发起上传。 */
-      function renderChatAction() {
-        return h(
-          'button',
-          {
-            type: 'button',
-            className: 'et-cad-draft-action' + (armed ? ' is-armed' : ''),
-            'aria-pressed': armed,
-            'aria-busy': Boolean(addingKind),
-            disabled: (!canArm && !armed) || Boolean(addingKind),
-            onClick: toggleArm
-          },
-          h('span', {
-            className: 'et-cad-action-icon',
-            'aria-hidden': true,
-            'data-icon': armed ? 'deselect' : 'add'
-          }),
-          h('span', null, armed ? t('pickDisarm') : t('addToChat'))
-        )
-      }
-
       return h(
         'div',
         {
@@ -875,7 +743,6 @@ window.__ModuleLoader__.load({
                 t(openStatus)
               )
             : null,
-          h('div', { className: 'et-cad-draft-actions' }, renderChatAction()),
           active && !ambiguous
             ? h(
                 'div',
@@ -888,24 +755,7 @@ window.__ModuleLoader__.load({
                   },
                   active.name
                 ),
-                h(
-                  'span',
-                  { className: 'et-cad-toolbar-status' },
-                  armed
-                    ? t('pickActiveFeedback', {
-                        count: Math.min(
-                          cadContext.hasBounds || cadContext.hasPoint
-                            ? 1
-                            : cadContext.tooMany
-                              ? 200
-                              : (cadContext.entityCount ?? 0),
-                          200
-                        )
-                      })
-                    : cadContext.paperSpace
-                      ? t('modelSpaceOnly')
-                      : t('pickHint')
-                )
+                cadContext.paperSpace ? t('modelSpaceOnly') : null
               )
             : null,
           contextStatus

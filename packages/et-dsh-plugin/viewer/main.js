@@ -77,6 +77,7 @@ function readContext(manager) {
 function publishContext() {
   const { attachmentId, paperSpace, bboxWcs, pointWcs, objectIds, tooMany } =
     readContext(AcApDocManager.instance)
+  confirmation?.sync()
   reply({
     type: 'cad.context-state',
     revision: ++revision,
@@ -94,6 +95,9 @@ function observeContext(manager) {
   let unbind
   function bind() {
     unbind?.()
+    confirmation?.destroy()
+    confirmation = undefined
+    createPickConfirmation(manager)
     const events = manager.curView.selectionSet.events
     events.selectionAdded.addEventListener(publishContext)
     events.selectionRemoved.addEventListener(publishContext)
@@ -111,7 +115,7 @@ function observeContext(manager) {
     if (attachmentId) documents.delete(attachmentId)
     attachmentIds.delete(doc)
     publishContext()
-    confirmation?.setArmed(false)
+    confirmation?.hide()
   })
   acdbHostApplicationServices().layoutManager.events.layoutSwitched.addEventListener(
     publishContext
@@ -125,7 +129,8 @@ function createPickConfirmation(manager) {
   if (confirmation) return
   confirmation = new CadPickConfirmation(manager.curView, {
     onConfirm: kind => reply({ type: 'cad.pick-confirm', kind }),
-    onCancel: () => reply({ type: 'cad.pick-cancel' })
+    available: () =>
+      Boolean(sessionId && !opening && attachmentIds.has(manager.curDocument))
   })
 }
 
@@ -218,11 +223,6 @@ function onCreate() {
     const message = event.data
     if (sessionId && message?.type === 'cad.context-request') {
       sendSnapshot(manager, message)
-      return
-    }
-    if (sessionId && message?.type === 'cad.pick-arm') {
-      createPickConfirmation(manager)
-      confirmation.setArmed(Boolean(message.armed))
       return
     }
     if (

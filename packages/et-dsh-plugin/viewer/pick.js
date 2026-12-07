@@ -45,24 +45,22 @@ function interpolate(template, values) {
 }
 
 /**
- * 选取确认条：宿主侧进入“加入聊天”选取态后，在画布内浮动显示
- * 当前选中内容，等待用户确认加入或取消。
+ * 在 CAD 命令空闲时，为已有选区提供加入聊天的画布操作。
  */
 export class CadPickConfirmation {
   /**
    * @param {import('@mlightcad/cad-simple-viewer').AcTrView2d} view
    * @param {object} options
-   * @param {(kind: 'rectangle' | 'entities') => void} options.onConfirm
+   * @param {() => boolean} options.available 当前会话是否已打开可引用的图纸。
+   * @param {(kind: 'rectangle' | 'entities' | 'point') => void} options.onConfirm
    *   用户确认后发送的上下文类型。
    */
-  constructor(view, { onConfirm, onCancel }) {
-    /** @type {boolean} 宿主是否已进入选取态。 */
-    this.armed = false
+  constructor(view, { onConfirm, available }) {
+    this.available = available
     this.view = view
     this.onConfirm = onConfirm
-    this.onCancel = onCancel
     this.trackPointer = event => {
-      if (this.armed && !this.root.contains(event.target))
+      if (!this.root.contains(event.target))
         this.anchor = { x: event.clientX, y: event.clientY }
     }
     view.container.addEventListener('pointerdown', this.trackPointer, true)
@@ -83,13 +81,27 @@ export class CadPickConfirmation {
     this.cancelEl.className = 'et-dsh-pick-ghost'
     this.cancelEl.addEventListener('click', () => this.cancel())
     this.root.append(this.countEl, this.confirmEl, this.cancelEl)
+    // 浮条上的点击不能冒泡成 CAD 画布上的一次点选。
+    for (const type of [
+      'pointerdown',
+      'pointerup',
+      'mousedown',
+      'mouseup',
+      'click',
+      'dblclick'
+    ]) {
+      this.root.addEventListener(type, event => event.stopPropagation())
+    }
     view.container.appendChild(this.root)
+    this.onCommandStart = () => this.hide()
+    this.onCommandEnd = () => {
+      cancelAnimationFrame(this.refreshFrame)
+      this.refreshFrame = requestAnimationFrame(() => this.sync())
+    }
+    view.editor.events.commandWillStart.addEventListener(this.onCommandStart)
+    view.editor.events.commandEnded.addEventListener(this.onCommandEnd)
     this.boundSync = () => this.sync()
     view.events.viewChanged.addEventListener(this.boundSync)
-    const events = view.selectionSet.events
-    events.selectionAdded.addEventListener(this.boundSync)
-    events.selectionRemoved.addEventListener(this.boundSync)
-    this.unsubscribe = getMarkupStore().subscribe(this.boundSync)
   }
 
   t(key, params) {
@@ -98,9 +110,6 @@ export class CadPickConfirmation {
   }
 
   destroy() {
-    const events = this.view.selectionSet.events
-    events.selectionAdded.removeEventListener(this.boundSync)
-    events.selectionRemoved.removeEventListener(this.boundSync)
     this.view.container.removeEventListener(
       'pointerdown',
       this.trackPointer,
@@ -111,28 +120,33 @@ export class CadPickConfirmation {
       this.trackPointer,
       true
     )
-    this.unsubscribe?.()
+    this.view.editor.events.commandWillStart.removeEventListener(
+      this.onCommandStart
+    )
+    this.view.editor.events.commandEnded.removeEventListener(this.onCommandEnd)
+    cancelAnimationFrame(this.refreshFrame)
     this.view.events.viewChanged.removeEventListener(this.boundSync)
     this.view.container.removeChild(this.root)
   }
 
-  /** @param {boolean} armed 宿主切换选取态。 */
-  setArmed(armed) {
-    this.pendingKind = undefined
-    this.anchor = undefined
-    this.armed = armed
-    if (!armed) this.hide()
-    else this.sync()
-  }
-
   /** 按当前选择刷新文案并定位。 */
   sync() {
-    if (!this.armed) {
+    if (
+      !this.available() ||
+      AcApDocManager.instance.commandManager.activeCommand
+    ) {
       this.hide()
       return
     }
     const { count, screenBox, reason } = this.pickState()
-    if (!count) {
+    if (
+      this.dismissedKey !== undefined &&
+      this.selectionKey() !== this.dismissedKey
+    ) {
+      this.dismissedKey = undefined
+      this.pendingKind = undefined
+    }
+    if (!count || this.dismissedKey !== undefined) {
       this.hide()
       return
     }
@@ -192,19 +206,34 @@ export class CadPickConfirmation {
     }
   }
 
+  selectionKey() {
+    return JSON.stringify([
+      this.view.activeLayoutBtrId,
+      getMarkupStore().selectedId,
+      this.view.selectionSet.ids
+    ])
+  }
+
   confirm() {
     const { count, kind } = this.pickState()
-    if (!this.armed || !count || !kind) return
+    if (
+      this.root.hidden ||
+      !this.available() ||
+      AcApDocManager.instance.commandManager.activeCommand ||
+      !count ||
+      !kind
+    )
+      return
     // 宿主异步请求同一版本的快照，发送快照后才能清空选择。
-    this.setArmed(false)
+    this.cancel()
     this.pendingKind = kind
     this.onConfirm(kind)
   }
 
   cancel() {
-    this.setArmed(false)
-    this.clearSelection()
-    this.onCancel()
+    this.pendingKind = undefined
+    this.dismissedKey = this.selectionKey()
+    this.hide()
   }
 
   clearSelection() {

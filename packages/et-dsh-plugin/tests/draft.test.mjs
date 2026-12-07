@@ -157,27 +157,15 @@ test('sidebar preserves attachment identity and reads workspace references witho
       hasBounds: true
     })
 
-    // 单一“加入聊天”开关：开启选取态后由画布确认条驱动上传。
-    const actions = render()[2]
-    assert.equal(actions.props.className, 'et-cad-draft-actions')
-    assert.equal(actions.children.length, 1)
-    const arm = actions.children[0]
-    assert.equal(arm.props.type, 'button')
-    assert.equal(arm.props['aria-pressed'], false)
-    arm.props.onClick()
-    const armedButton = render()[2].children[0]
-    assert.equal(armedButton.props['aria-pressed'], true)
-    assert.equal(armedButton.props.className.includes('is-armed'), true)
-    assert.equal(frameMessages.at(-1).type, 'cad.pick-arm')
-    assert.equal(frameMessages.at(-1).armed, true)
+    assert.ok(
+      render().every(item => item?.props?.className !== 'et-cad-draft-actions')
+    )
     receive({ type: 'cad.pick-confirm', kind: 'rectangle' })
     const request = frameMessages.at(-1)
     assert.equal(request.type, 'cad.context-request')
     assert.equal(request.kind, 'rectangle')
     assert.equal(request.attachmentId, 'chosen')
     assert.equal(request.revision, 3)
-    // 确认后立即退出选取态，并等待画布快照回传。
-    assert.equal(render()[2].children[0].props['aria-pressed'], false)
     const response = {
       type: 'cad.context-snapshot',
       attachmentId: 'chosen',
@@ -243,9 +231,6 @@ test('sidebar preserves attachment identity and reads workspace references witho
       hasBounds: true
     })
     render()
-    render()[2].children[0].props.onClick()
-    assert.equal(frameMessages.at(-1).type, 'cad.pick-arm')
-    assert.equal(frameMessages.at(-1).armed, true)
     receive({ type: 'cad.pick-confirm', kind: 'rectangle' })
     const workspaceRequest = frameMessages.at(-1)
     assert.equal(workspaceRequest.type, 'cad.context-request')
@@ -276,7 +261,6 @@ test('sidebar preserves attachment identity and reads workspace references witho
     })
 
     // 上下文已切换到另一附件后，旧 revision 的响应不落草稿。
-    render()[2].children[0].props.onClick()
     receive({
       type: 'cad.context-state',
       revision: 4,
