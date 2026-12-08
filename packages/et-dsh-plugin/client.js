@@ -42,284 +42,224 @@ window.__ModuleLoader__.load({
         overflow-wrap: anywhere;
       }
       .et-cad-toolbar-note[data-tone="feedback"] { color: inherit; }
-      .et-cad-toolbar-status {
-        flex: 1;
-        min-width: 0;
-      }
       .et-cad-toolbar-source {
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
         font-weight: 600;
       }
-      .et-cad-toolbar-badge {
-        flex: 0 0 auto;
-        margin-inline-start: auto;
-        color: var(--dsw-alias-accent-primary, #315fdb);
-      }
     `
-    const statusKeys = [
-      'title',
-      'attachments',
-      'empty',
-      'loadingViewer',
-      'opening',
-      'openFailed',
-      'listFailed',
-      'viewerFailed',
-      'waitingForAttachment',
-      'description'
-    ]
-    const dictionaries = {
-      zh: [
-        'CAD 图纸',
-        '会话图纸',
-        '请在会话中上传 DWG 或 DXF 图纸。',
-        '正在启动 CAD 查看器…',
-        '正在打开图纸…',
-        '无法打开图纸，请重试。',
-        '无法读取会话图纸列表。',
-        '无法启动 CAD 查看器。',
-        '正在等待会话图纸…',
-        '使用 CAD 工具栏查看 DWG 和 DXF 图纸。'
-      ],
-      en: [
-        'CAD drawings',
-        'Session drawings',
-        'Upload a DWG or DXF drawing in the conversation.',
-        'Starting the CAD viewer…',
-        'Opening drawing…',
-        'Could not open the drawing. Try again.',
-        'Could not load the session drawings.',
-        'Could not start the CAD viewer.',
-        'Waiting for the session drawing…',
-        'Preview DWG and DXF drawings with the CAD toolbar.'
-      ],
-      ja: [
-        'CAD 図面',
-        'セッションの図面',
-        '会話に DWG または DXF 図面をアップロードしてください。',
-        'CAD ビューアーを起動しています…',
-        '図面を開いています…',
-        '図面を開けませんでした。もう一度お試しください。',
-        'セッションの図面一覧を取得できませんでした。',
-        'CAD ビューアーを起動できませんでした。',
-        'セッションの図面を待っています…',
-        'CAD ツールバーで DWG および DXF 図面をプレビューします。'
-      ],
-      ko: [
-        'CAD 도면',
-        '세션 도면',
-        '대화에 DWG 또는 DXF 도면을 업로드하세요.',
-        'CAD 뷰어를 시작하는 중…',
-        '도면을 여는 중…',
-        '도면을 열 수 없습니다. 다시 시도하세요.',
-        '세션 도면 목록을 불러올 수 없습니다.',
-        'CAD 뷰어를 시작할 수 없습니다.',
-        '세션 도면을 기다리는 중…',
-        'CAD 도구 모음으로 DWG 및 DXF 도면을 미리 봅니다.'
-      ],
-      tr: [
-        'CAD çizimleri',
-        'Oturum çizimleri',
-        'Sohbete bir DWG veya DXF çizimi yükleyin.',
-        'CAD görüntüleyici başlatılıyor…',
-        'Çizim açılıyor…',
-        'Çizim açılamadı. Tekrar deneyin.',
-        'Oturum çizimleri yüklenemedi.',
-        'CAD görüntüleyici başlatılamadı.',
-        'Oturum çizimi bekleniyor…',
-        'CAD araç çubuğuyla DWG ve DXF çizimlerini önizleyin.'
-      ],
-      cs: [
-        'Výkresy CAD',
-        'Výkresy relace',
-        'Nahrajte do konverzace výkres DWG nebo DXF.',
-        'Spouští se prohlížeč CAD…',
-        'Otevírá se výkres…',
-        'Výkres nelze otevřít. Zkuste to znovu.',
-        'Seznam výkresů relace nelze načíst.',
-        'Prohlížeč CAD nelze spustit.',
-        'Čeká se na výkres relace…',
-        'Náhled výkresů DWG a DXF s panelem nástrojů CAD.'
-      ],
-      ar: [
-        'رسومات CAD',
-        'رسومات الجلسة',
-        'حمّل رسمًا بتنسيق DWG أو DXF في المحادثة.',
-        'جارٍ تشغيل عارض CAD…',
-        'جارٍ فتح الرسم…',
-        'تعذر فتح الرسم. حاول مرة أخرى.',
-        'تعذر تحميل قائمة رسومات الجلسة.',
-        'تعذر تشغيل عارض CAD.',
-        'جارٍ انتظار رسم الجلسة…',
-        'عاين رسومات DWG وDXF باستخدام شريط أدوات CAD.'
-      ]
+    const messages = {
+      zh: {
+        title: 'CAD 图纸',
+        attachments: '会话图纸',
+        empty: '请在会话中上传 DWG 或 DXF 图纸。',
+        loadingViewer: '正在启动 CAD 查看器…',
+        opening: '正在打开图纸…',
+        openFailed: '无法打开图纸，请重试。',
+        listFailed: '无法读取会话图纸列表。',
+        viewerFailed: '无法启动 CAD 查看器。',
+        waitingForAttachment: '正在等待会话图纸…',
+        description: '使用 CAD 工具栏查看 DWG 和 DXF 图纸。',
+        duplicateName: '有同名图纸，请从列表选择原图。',
+        entityCount: '{count} 个图元',
+        modelSpaceOnly: '请切换到模型空间后添加。',
+        tooManyEntities: '所选图元超过 200 个，请缩小选区。',
+        addingContext: '正在添加到草稿…',
+        contextStale: '图纸或选区已变化，请重新选择。',
+        contextAdded: '已添加到当前会话草稿。',
+        draftUnavailable: '当前草稿暂时无法编辑，请稍后再试。'
+      },
+      en: {
+        title: 'CAD drawings',
+        attachments: 'Session drawings',
+        empty: 'Upload a DWG or DXF drawing in the conversation.',
+        loadingViewer: 'Starting the CAD viewer…',
+        opening: 'Opening drawing…',
+        openFailed: 'Could not open the drawing. Try again.',
+        listFailed: 'Could not load the session drawings.',
+        viewerFailed: 'Could not start the CAD viewer.',
+        waitingForAttachment: 'Waiting for the session drawing…',
+        description: 'Preview DWG and DXF drawings with the CAD toolbar.',
+        duplicateName:
+          'Several drawings share this name. Choose the source from the list.',
+        entityCount: '{count} objects',
+        modelSpaceOnly: 'Switch to Model space to add CAD context.',
+        tooManyEntities: 'Select 200 objects or fewer.',
+        addingContext: 'Adding to draft…',
+        contextStale: 'The drawing or selection changed. Select it again.',
+        contextAdded: 'Added to this conversation draft.',
+        draftUnavailable: 'The draft is unavailable for editing. Try again.'
+      },
+      ja: {
+        title: 'CAD 図面',
+        attachments: 'セッションの図面',
+        empty: '会話に DWG または DXF 図面をアップロードしてください。',
+        loadingViewer: 'CAD ビューアーを起動しています…',
+        opening: '図面を開いています…',
+        openFailed: '図面を開けませんでした。もう一度お試しください。',
+        listFailed: 'セッションの図面一覧を取得できませんでした。',
+        viewerFailed: 'CAD ビューアーを起動できませんでした。',
+        waitingForAttachment: 'セッションの図面を待っています…',
+        description: 'CAD ツールバーで DWG および DXF 図面をプレビューします。',
+        duplicateName:
+          '同名の図面があります。一覧から元の図面を選択してください。',
+        entityCount: '図形 {count} 個',
+        modelSpaceOnly: 'モデル空間に切り替えてから追加してください。',
+        tooManyEntities: '選択する図形を 200 個以下にしてください。',
+        addingContext: '下書きに追加しています…',
+        contextStale:
+          '図面または選択範囲が変更されました。もう一度選択してください。',
+        contextAdded: 'この会話の下書きに追加しました。',
+        draftUnavailable: '下書きを編集できません。もう一度お試しください。'
+      },
+      ko: {
+        title: 'CAD 도면',
+        attachments: '세션 도면',
+        empty: '대화에 DWG 또는 DXF 도면을 업로드하세요.',
+        loadingViewer: 'CAD 뷰어를 시작하는 중…',
+        opening: '도면을 여는 중…',
+        openFailed: '도면을 열 수 없습니다. 다시 시도하세요.',
+        listFailed: '세션 도면 목록을 불러올 수 없습니다.',
+        viewerFailed: 'CAD 뷰어를 시작할 수 없습니다.',
+        waitingForAttachment: '세션 도면을 기다리는 중…',
+        description: 'CAD 도구 모음으로 DWG 및 DXF 도면을 미리 봅니다.',
+        duplicateName:
+          '이름이 같은 도면이 있습니다. 목록에서 원본을 선택하세요.',
+        entityCount: '객체 {count}개',
+        modelSpaceOnly: '모형 공간으로 전환한 뒤 추가하세요.',
+        tooManyEntities: '객체를 200개 이하로 선택하세요.',
+        addingContext: '초안에 추가하는 중…',
+        contextStale: '도면 또는 선택 항목이 변경되었습니다. 다시 선택하세요.',
+        contextAdded: '이 대화의 초안에 추가했습니다.',
+        draftUnavailable: '초안을 편집할 수 없습니다. 다시 시도하세요.'
+      },
+      tr: {
+        title: 'CAD çizimleri',
+        attachments: 'Oturum çizimleri',
+        empty: 'Sohbete bir DWG veya DXF çizimi yükleyin.',
+        loadingViewer: 'CAD görüntüleyici başlatılıyor…',
+        opening: 'Çizim açılıyor…',
+        openFailed: 'Çizim açılamadı. Tekrar deneyin.',
+        listFailed: 'Oturum çizimleri yüklenemedi.',
+        viewerFailed: 'CAD görüntüleyici başlatılamadı.',
+        waitingForAttachment: 'Oturum çizimi bekleniyor…',
+        description: 'CAD araç çubuğuyla DWG ve DXF çizimlerini önizleyin.',
+        duplicateName:
+          'Aynı adlı birden fazla çizim var. Kaynağı listeden seçin.',
+        entityCount: '{count} nesne',
+        modelSpaceOnly: 'Eklemek için model alanına geçin.',
+        tooManyEntities: 'En fazla 200 nesne seçin.',
+        addingContext: 'Taslağa ekleniyor…',
+        contextStale: 'Çizim veya seçim değişti. Yeniden seçin.',
+        contextAdded: 'Bu sohbetin taslağına eklendi.',
+        draftUnavailable: 'Taslak düzenlenemiyor. Tekrar deneyin.'
+      },
+      cs: {
+        title: 'Výkresy CAD',
+        attachments: 'Výkresy relace',
+        empty: 'Nahrajte do konverzace výkres DWG nebo DXF.',
+        loadingViewer: 'Spouští se prohlížeč CAD…',
+        opening: 'Otevírá se výkres…',
+        openFailed: 'Výkres nelze otevřít. Zkuste to znovu.',
+        listFailed: 'Seznam výkresů relace nelze načíst.',
+        viewerFailed: 'Prohlížeč CAD nelze spustit.',
+        waitingForAttachment: 'Čeká se na výkres relace…',
+        description: 'Náhled výkresů DWG a DXF s panelem nástrojů CAD.',
+        duplicateName:
+          'Více výkresů má stejný název. Vyberte zdroj ze seznamu.',
+        entityCount: 'Počet objektů: {count}',
+        modelSpaceOnly: 'Před přidáním přepněte do modelového prostoru.',
+        tooManyEntities: 'Vyberte nejvýše 200 objektů.',
+        addingContext: 'Přidává se do konceptu…',
+        contextStale: 'Výkres nebo výběr se změnil. Vyberte ho znovu.',
+        contextAdded: 'Přidáno do konceptu této konverzace.',
+        draftUnavailable: 'Koncept nelze upravit. Zkuste to znovu.'
+      },
+      ar: {
+        title: 'رسومات CAD',
+        attachments: 'رسومات الجلسة',
+        empty: 'حمّل رسمًا بتنسيق DWG أو DXF في المحادثة.',
+        loadingViewer: 'جارٍ تشغيل عارض CAD…',
+        opening: 'جارٍ فتح الرسم…',
+        openFailed: 'تعذر فتح الرسم. حاول مرة أخرى.',
+        listFailed: 'تعذر تحميل قائمة رسومات الجلسة.',
+        viewerFailed: 'تعذر تشغيل عارض CAD.',
+        waitingForAttachment: 'جارٍ انتظار رسم الجلسة…',
+        description: 'عاين رسومات DWG وDXF باستخدام شريط أدوات CAD.',
+        duplicateName:
+          'تشترك عدة رسومات في الاسم نفسه. اختر الرسم المصدر من القائمة.',
+        entityCount: 'عدد العناصر: {count}',
+        modelSpaceOnly: 'انتقل إلى فضاء النموذج قبل الإضافة.',
+        tooManyEntities: 'حدد 200 عنصر أو أقل.',
+        addingContext: 'جارٍ الإضافة إلى المسودة…',
+        contextStale: 'تغيّر الرسم أو التحديد. أعد التحديد.',
+        contextAdded: 'تمت الإضافة إلى مسودة هذه المحادثة.',
+        draftUnavailable: 'لا يمكن تحرير المسودة الآن. حاول مجدداً.'
+      }
     }
-    const messages = Object.fromEntries(
-      Object.entries(dictionaries).map(([locale, values]) => [
-        locale,
-        Object.fromEntries(statusKeys.map((key, index) => [key, values[index]]))
-      ])
-    )
-    const contextKeys = [
-      'duplicateName',
-      'addToChat',
-      'addRectangle',
-      'addEntities',
-      'selectRectangle',
-      'selectEntities',
-      'entityCount',
-      'modelSpaceOnly',
-      'tooManyEntities',
-      'addingContext',
-      'contextStale',
-      'contextAdded',
-      'draftUnavailable',
-      'pickHint',
-      'pickArmed',
-      'pickDisarm',
-      'pickActiveFeedback'
-    ]
-    const contextCopy = {
-      zh: [
-        '有同名图纸，请从列表选择原图。',
-        '添加到聊天',
-        '添加矩形范围到聊天',
-        '添加 {count} 个图元到聊天',
-        '请点选一个矩形批注。',
-        '请在图纸中选取图元。',
-        '{count} 个图元',
-        '请切换到模型空间后添加。',
-        '所选图元超过 200 个，请缩小选区。',
-        '正在添加到草稿…',
-        '图纸或选区已变化，请重新选择。',
-        '已添加到当前会话草稿。',
-        '当前草稿暂时无法编辑，请稍后再试。',
-        '开启后在画布中选取矩形批注或图元，确认后加入聊天。',
-        '已开启选取，可在画布中选择。',
-        '已关闭选取。',
-        '已在画布中选取 {count} 项，准备加入聊天。'
-      ],
-      en: [
-        'Several drawings share this name. Choose the source from the list.',
-        'Add to chat',
-        'Add rectangular area to chat',
-        'Add objects to chat ({count})',
-        'Select a rectangle markup.',
-        'Select objects in the drawing.',
-        '{count} objects',
-        'Switch to Model space to add CAD context.',
-        'Select 200 objects or fewer.',
-        'Adding to draft…',
-        'The drawing or selection changed. Select it again.',
-        'Added to this conversation draft.',
-        'The draft is unavailable for editing. Try again.',
-        'While on, select a rectangle markup or objects in the canvas, then confirm to add them to chat.',
-        'Selection mode on. Pick in the canvas.',
-        'Selection mode off.',
-        'Picked {count} item(s) in the canvas, ready to add to chat.'
-      ],
-      ja: [
-        '同名の図面があります。一覧から元の図面を選択してください。',
-        'チャットに追加',
-        '矩形範囲をチャットに追加',
-        '図形 {count} 個をチャットに追加',
-        '矩形マークアップを選択してください。',
-        '図面上の図形を選択してください。',
-        '図形 {count} 個',
-        'モデル空間に切り替えてから追加してください。',
-        '選択する図形を 200 個以下にしてください。',
-        '下書きに追加しています…',
-        '図面または選択範囲が変更されました。もう一度選択してください。',
-        'この会話の下書きに追加しました。',
-        '下書きを編集できません。もう一度お試しください。',
-        'オンにすると、キャンバスで矩形マークアップまたは図形を選択し、確認してチャットに追加できます。',
-        '選択モードをオンにしました。キャンバスで選択してください。',
-        '選択モードをオフにしました。',
-        'キャンバスで {count} 件を選択しました。チャットに追加できます。'
-      ],
-      ko: [
-        '이름이 같은 도면이 있습니다. 목록에서 원본을 선택하세요.',
-        '채팅에 추가',
-        '직사각형 영역을 채팅에 추가',
-        '객체 {count}개를 채팅에 추가',
-        '직사각형 마크업을 선택하세요.',
-        '도면에서 객체를 선택하세요.',
-        '객체 {count}개',
-        '모형 공간으로 전환한 뒤 추가하세요.',
-        '객체를 200개 이하로 선택하세요.',
-        '초안에 추가하는 중…',
-        '도면 또는 선택 항목이 변경되었습니다. 다시 선택하세요.',
-        '이 대화의 초안에 추가했습니다.',
-        '초안을 편집할 수 없습니다. 다시 시도하세요.',
-        '켜면 캔버스에서 직사각형 마크업이나 객체를 선택하고 확인하여 채팅에 추가할 수 있습니다.',
-        '선택 모드가 켜졌습니다. 캔버스에서 선택하세요.',
-        '선택 모드가 꺼졌습니다.',
-        '캔버스에서 {count}개를 선택했습니다. 채팅에 추가할 수 있습니다.'
-      ],
-      tr: [
-        'Aynı adlı birden fazla çizim var. Kaynağı listeden seçin.',
-        'Sohbete ekle',
-        'Dikdörtgen alanı sohbete ekle',
-        '{count} nesneyi sohbete ekle',
-        'Bir dikdörtgen işaretlemesi seçin.',
-        'Çizimdeki nesneleri seçin.',
-        '{count} nesne',
-        'Eklemek için model alanına geçin.',
-        'En fazla 200 nesne seçin.',
-        'Taslağa ekleniyor…',
-        'Çizim veya seçim değişti. Yeniden seçin.',
-        'Bu sohbetin taslağına eklendi.',
-        'Taslak düzenlenemiyor. Tekrar deneyin.',
-        'Açıkken tuvalde bir dikdörtgen işaretlemesi veya nesne seçin, sonra sohbete eklemek için onaylayın.',
-        'Seçim modu açık. Tuvalde seçim yapın.',
-        'Seçim modu kapalı.',
-        'Tuvalde {count} öğe seçildi, sohbete eklenmeye hazır.'
-      ],
-      cs: [
-        'Více výkresů má stejný název. Vyberte zdroj ze seznamu.',
-        'Přidat do chatu',
-        'Přidat obdélníkovou oblast do chatu',
-        'Přidat objekty do chatu ({count})',
-        'Vyberte obdélníkovou poznámku.',
-        'Vyberte objekty ve výkresu.',
-        'Počet objektů: {count}',
-        'Před přidáním přepněte do modelového prostoru.',
-        'Vyberte nejvýše 200 objektů.',
-        'Přidává se do konceptu…',
-        'Výkres nebo výběr se změnil. Vyberte ho znovu.',
-        'Přidáno do konceptu této konverzace.',
-        'Koncept nelze upravit. Zkuste to znovu.',
-        'Když je režim zapnutý, vyberte na plátně obdélníkovou poznámku nebo objekty a potvrďte přidání do chatu.',
-        'Režim výběru zapnut. Vyberte objekt na plátně.',
-        'Režim výběru vypnut.',
-        'Na plátně je vybráno {count} položek připravených k přidání do chatu.'
-      ],
-      ar: [
-        'تشترك عدة رسومات في الاسم نفسه. اختر الرسم المصدر من القائمة.',
-        'إضافة إلى المحادثة',
-        'إضافة النطاق المستطيل إلى المحادثة',
-        'إضافة العناصر إلى المحادثة ({count})',
-        'حدد تعليماً مستطيلاً.',
-        'حدد عناصر في الرسم.',
-        'عدد العناصر: {count}',
-        'انتقل إلى فضاء النموذج قبل الإضافة.',
-        'حدد 200 عنصر أو أقل.',
-        'جارٍ الإضافة إلى المسودة…',
-        'تغيّر الرسم أو التحديد. أعد التحديد.',
-        'تمت الإضافة إلى مسودة هذه المحادثة.',
-        'لا يمكن تحرير المسودة الآن. حاول مجدداً.',
-        'عند التفعيل، حدد تعليماً مستطيلاً أو عناصر في اللوحة ثم أكّد لإضافتها إلى المحادثة.',
-        'وضع التحديد مفعّل. حدد في اللوحة.',
-        'تم إيقاف وضع التحديد.',
-        'تم تحديد {count} عنصر في اللوحة وجاهزة للإضافة إلى المحادثة.'
-      ]
-    }
-    for (const [locale, values] of Object.entries(contextCopy)) {
-      contextKeys.forEach((key, index) => {
-        messages[locale][key] = values[index]
+
+    /** 将已核对版本的快照写入草稿，返回侧栏应展示的状态键。 */
+    function insertSnapshotQuote({
+      sessionId,
+      source,
+      kind,
+      message,
+      inputActions,
+      t
+    }) {
+      const bounds = message.bboxWcs
+      const ids = message.objectIds
+      const payload = {
+        type: 'cad-context/v1',
+        source: {
+          sessionId,
+          ...(source.workspace ? {} : { attachmentId: source.attachmentId }),
+          name: source.name,
+          format: source.name.split('.').at(-1).toLowerCase(),
+          ...(source.path ? { path: source.path } : {})
+        },
+        space: 'model'
+      }
+      let detail
+      if (
+        kind === 'rectangle' &&
+        Array.isArray(bounds) &&
+        bounds.length === 4 &&
+        bounds.every(Number.isFinite) &&
+        bounds[0] < bounds[2] &&
+        bounds[1] < bounds[3]
+      ) {
+        payload.bboxWcs = bounds
+        detail = bounds.join(', ')
+      } else if (
+        kind === 'point' &&
+        Array.isArray(message.pointWcs) &&
+        message.pointWcs.length === 2 &&
+        message.pointWcs.every(Number.isFinite)
+      ) {
+        payload.pointWcs = message.pointWcs
+        detail = message.pointWcs.join(', ')
+      } else if (
+        kind === 'entities' &&
+        Array.isArray(ids) &&
+        ids.length > 0 &&
+        ids.length <= 200 &&
+        ids.every(id => typeof id === 'string' && id.length > 0)
+      ) {
+        payload.objectIds = ids
+        detail = t('entityCount', { count: ids.length })
+      } else if (kind === 'entities' && ids?.length > 200) {
+        return 'tooManyEntities'
+      } else {
+        return 'contextStale'
+      }
+      const added = inputActions?.insertQuote(JSON.stringify(payload), {
+        label: source.name,
+        title: source.path ?? `${source.name} · ${source.attachmentId}`,
+        body: detail
       })
+      return added ? 'contextAdded' : 'draftUnavailable'
     }
 
     function decode(value) {
@@ -420,7 +360,7 @@ window.__ModuleLoader__.load({
           }
         }
         if (message.type === 'cad.open') {
-          // 打开请求带二进制，未就绪时无法可靠补发，直接放弃（状态机会转 openFailed）。
+          // 打开请求带二进制，未就绪时无法可靠补发，交由下一次打开请求处理。
           return false
         }
         queuedFrames.current.push(message)
@@ -551,62 +491,16 @@ window.__ModuleLoader__.load({
               setContextStatus('contextStale')
               return
             }
-            const bounds = message.bboxWcs
-            const ids = message.objectIds
-            const payload = {
-              type: 'cad-context/v1',
-              source: {
+            setContextStatus(
+              insertSnapshotQuote({
                 sessionId,
-                ...(source.workspace
-                  ? {}
-                  : { attachmentId: source.attachmentId }),
-                name: source.name,
-                format: source.name.split('.').at(-1).toLowerCase(),
-                ...(source.path ? { path: source.path } : {})
-              },
-              space: 'model'
-            }
-            let detail
-            if (
-              request.kind === 'rectangle' &&
-              Array.isArray(bounds) &&
-              bounds.length === 4 &&
-              bounds.every(Number.isFinite) &&
-              bounds[0] < bounds[2] &&
-              bounds[1] < bounds[3]
-            ) {
-              payload.bboxWcs = bounds
-              detail = bounds.join(', ')
-            } else if (
-              request.kind === 'point' &&
-              Array.isArray(message.pointWcs) &&
-              message.pointWcs.length === 2 &&
-              message.pointWcs.every(Number.isFinite)
-            ) {
-              payload.pointWcs = message.pointWcs
-              detail = message.pointWcs.join(', ')
-            } else if (
-              request.kind === 'entities' &&
-              Array.isArray(ids) &&
-              ids.length > 0 &&
-              ids.length <= 200 &&
-              ids.every(id => typeof id === 'string' && id.length > 0)
-            ) {
-              payload.objectIds = ids
-              detail = t('entityCount', { count: ids.length })
-            } else if (request.kind === 'entities' && ids?.length > 200) {
-              setContextStatus('tooManyEntities')
-              return
-            } else {
-              setContextStatus('contextStale')
-              return
-            }
-            const added = inputActions?.insertQuote(JSON.stringify(payload), {
-              label: source.name,
-              title: source.path ?? `${source.name} · ${source.attachmentId}`,
-              body: detail
-            })
-            setContextStatus(added ? 'contextAdded' : 'draftUnavailable')
+                source,
+                kind: request.kind,
+                message,
+                inputActions,
+                t
+              })
+            )
           } else if (
             message?.type === 'cad.pick-confirm' &&
             ['rectangle', 'entities', 'point'].includes(message.kind)

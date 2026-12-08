@@ -96,8 +96,7 @@ function observeContext(manager) {
   function bind() {
     unbind?.()
     confirmation?.destroy()
-    confirmation = undefined
-    createPickConfirmation(manager)
+    confirmation = createPickConfirmation(manager)
     const events = manager.curView.selectionSet.events
     events.selectionAdded.addEventListener(publishContext)
     events.selectionRemoved.addEventListener(publishContext)
@@ -123,11 +122,10 @@ function observeContext(manager) {
   bind()
 }
 
-/** 画布内“选取 → 确认 → 加入聊天”交互的浮层，惰性创建一次。 */
+/** 确认浮条绑定当前视图的画布，文档激活时随视图更换。 */
 let confirmation
 function createPickConfirmation(manager) {
-  if (confirmation) return
-  confirmation = new CadPickConfirmation(manager.curView, {
+  return new CadPickConfirmation(manager.curView, {
     onConfirm: kind => reply({ type: 'cad.pick-confirm', kind }),
     available: () =>
       Boolean(sessionId && !opening && attachmentIds.has(manager.curDocument))
@@ -241,7 +239,6 @@ function onCreate() {
   })
   reply({ type: 'cad.ready' })
   observeContext(manager)
-  createPickConfirmation(manager)
 }
 
 createApp({

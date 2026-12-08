@@ -2,6 +2,8 @@
 
 在 DSH 聊天侧栏使用开源 MLightCAD 预览 DWG 和 DXF。查看器以 Review 模式打开图纸，提供开源编辑器的功能区、查看工具栏、图层与属性面板、状态栏，以及测量与批注工具。DWG 由 LibreDWG Worker 解析。
 
+从零开始开发请阅读[开发手册](./developer-manual.md)，其中有按操作顺序的源码走读、协议示例和排查步骤。
+
 ## 构建和安装
 
 在仓库根目录执行以下命令，生成 `viewer/dist/`。
@@ -10,7 +12,7 @@
 pnpm --filter @local/et-dsh-plugin build
 ```
 
-在 DSH 使用 `plugin_manager install_bundle` 安装构建后的插件目录 `packages/et-dsh-plugin`。已经以本地目录安装时，使用该插件条目的 `set_plugin` 刷新模块，随后重载 DSH 界面。包只分发独立查看器、CAD 数据和 DSH 入口文件。
+在 DSH 使用 `plugin_manager` 的 `install_bundle` 操作安装构建后的插件目录 `packages/et-dsh-plugin`。已从本地目录安装时，可在 DSH 创作者模式的聊天框中让助手将该插件条目先禁用、再启用。启用成功后刷新 DSH 网页，再点击图纸附件。可复制的操作指令见[开发手册第一节](./developer-manual.md)。
 
 ## 使用
 
@@ -21,24 +23,26 @@ pnpm --filter @local/et-dsh-plugin build
 
 ## 结构
 
-- `index.js` 索引会话附件，提供附件列表、图纸字节和 `/et-dsh/viewer/` 静态资源。
-- `client.js` 注册 DSH 侧栏，按会话给 iframe 发送附件 ID。查看器按原始文件名识别格式。
-- `viewer/` 从本仓库构建 `MlCadViewer`，并复用开源查看器的 Review 工具。会话附件按顺序打开，已经打开的图纸可直接切换。
+- `host/attachments.js` 按会话登记图纸。
+- `index.js` 提供附件列表、图纸字节和 `/et-dsh/viewer/` 静态资源。
+- `client.js` 注册 DSH 侧栏，给 iframe 发送会话附件 ID 或工作区文件字节。查看器按原始文件名识别格式。
+- `viewer/` 从本仓库构建 `MlCadViewer`，并复用开源查看器的 Review 工具。查看器串行打开文档，连续切换时优先处理最新请求，已经打开的图纸可直接切换。
 
-## 将矩形或图元加入聊天草稿
+## 将选区加入聊天草稿
 
 1. 打开会话图纸，在模型空间中直接点选批注、点选图元或框选多个图元。
 2. 空闲时，选区旁会显示「加入聊天」。测量、绘制批注等命令运行期间，浮条会隐藏。
 3. 点击「加入聊天」后，DSH 草稿会出现一条可删除的引用。点击「取消」会收起浮条并保留当前 CAD 选择，可继续查看属性。
-4. 确认摘要中的原图和矩形范围或图元数量，补充你的问题，再正常发送。批注引用发送其 WCS 包围盒，图元引用发送图元 ID 列表，不区分矩形与其他批注类型。
-4. 用 `dxf-subdrawing-splitter` 调试时，选择执行环境可访问的本地 DXF，添加矩形后发送「请用 dxf-subdrawing-splitter 切分框中的子图」。让模型沿用 Skill 的分析与确认流程，并核对 `split_manifest.json`、输出 DXF 和渲染预览。
+4. 确认摘要中的原图和范围、点坐标或图元数量，补充你的问题，再正常发送。有面积的批注发送 WCS 包围盒，文字、图章和符号发送插入点，图元发送 ID 列表。
+5. 用 `dxf-subdrawing-splitter` 调试时，选择执行环境可访问的本地 DXF，添加矩形后发送「请用 dxf-subdrawing-splitter 切分框中的子图」。让模型沿用 Skill 的分析与确认流程，并核对 `split_manifest.json`、输出 DXF 和渲染预览。
 
-引用正文为 `cad-context/v1` JSON，含会话附件身份、模型空间标记和选区数据。区域使用 `bboxWcs`，图元使用 `objectIds`，文字、图章和符号批注使用插入点 `pointWcs: [x, y]`。切图 Skill 接受 DXF 文件路径和 `--bbox="xmin,ymin,xmax,ymax"`，需要矩形坐标。点选非矩形批注（圆形、线、引线等）时发送其包围盒，与矩形保持一致。图元 ID 用于在同一份原图中查找。通过本地路径打开时，引用会带上原路径，调试期间请使用固定版本的文件。上传附件只携带附件引用，Skill 需要另行取得可读文件。DWG 可添加聊天引用，切图 Skill 的调试入口为 DXF。
+引用正文为 `cad-context/v1` JSON，含会话附件身份、模型空间标记和选区数据。区域使用 `bboxWcs`，图元使用 `objectIds`，文字、图章和符号批注使用插入点 `pointWcs: [x, y]`。切图 Skill 接受 DXF 文件路径和 `--bbox="xmin,ymin,xmax,ymax"`，需要矩形坐标。图元 ID 用于在同一份原图中查找。通过本地路径打开时，引用会带上原路径，调试期间请使用固定版本的文件。上传附件只携带附件引用，Skill 需要另行取得可读文件。DWG 可添加聊天引用，切图 Skill 的调试入口为 DXF。
 
 ## 验证
 
 ```sh
 pnpm --filter @local/et-dsh-plugin test
+pnpm --filter @local/et-dsh-plugin build
 pnpm --filter @local/et-dsh-plugin test:browser
 ```
 

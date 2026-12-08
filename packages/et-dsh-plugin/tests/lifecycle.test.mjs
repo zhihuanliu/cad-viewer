@@ -24,11 +24,16 @@ test('routes leave with the Cordis plugin scope and can be registered again', ()
     return () => cleanups.forEach(cleanup => cleanup())
   }
 
+  const expected = new Set([
+    'prefix:/et-dsh/viewer',
+    'prefix:/et-dsh/attachment',
+    'prefix:/et-dsh/attachments'
+  ])
   const unmount = mount()
-  assert.equal(routes.size, 4)
+  assert.deepEqual(routes, expected)
   unmount()
   assert.equal(routes.size, 0)
   const unmountAgain = mount()
-  assert.equal(routes.size, 4)
+  assert.deepEqual(routes, expected)
   unmountAgain()
 })
