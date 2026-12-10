@@ -1,0 +1,554 @@
+/** 工作区图纸登记、版本条件采用、幂等、恢复、对比与任务权限的单元测试。 */
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  VaultError,
+  addCandidate,
+  addTaskRef,
+  adoptCandidate,
+  compareVersions,
+  createTask,
+  getDrawing,
+  getTask,
+  getVersionFile,
+  listDrawings,
+  rebaseTask,
+  registerDrawing,
+  restoreVersion,
+  taskBrief,
+  validateDrawingBytes
+} from '../host/vault.js'
+
+const SMALL_DXF = `0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n`
+const V2_DXF = `0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOBJECT\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n`
+
+async function withHome(run) {
+  const home = await mkdtemp(join(tmpdir(), 'et-dsh-vault-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  try {
+    await run(home)
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    await rm(home, { recursive: true, force: true })
+  }
+}
+
+const readBytes = value => async () => Buffer.from(value)
+
+test('validateDrawingBytes accepts real-looking files and rejects garbage', () => {
+  assert.deepEqual(validateDrawingBytes('a.dxf', Buffer.from(SMALL_DXF)).ok, true)
+  assert.equal(validateDrawingBytes('a.dxf', Buffer.from('garbage')).ok, false)
+  assert.equal(validateDrawingBytes('a.dxf', Buffer.alloc(0)).ok, false)
+  assert.equal(validateDrawingBytes('a.png', Buffer.from(SMALL_DXF)).ok, false)
+  assert.equal(
+    validateDrawingBytes('a.dwg', Buffer.from('AC1015' + 'x'.repeat(20))).ok,
+    true
+  )
+  assert.equal(validateDrawingBytes('a.dwg', Buffer.from('short')).ok, false)
+})
+
+test('registering stores the original content as V1 and re-registration is a no-op', () =>
+  withHome(async () => {
+    const one = await registerDrawing({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    assert.equal(one.registered, true)
+    assert.equal(one.version, 1)
+    assert.equal(one.currentVersion, 1)
+
+    const again = await registerDrawing({
+      sessionId: 's2',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes('0\nSECOND CONTENT\n')
+    })
+    assert.equal(again.registered, false)
+    assert.equal(again.version, null)
+    const file = await getVersionFile(one.drawingId, 1)
+    assert.equal(file.bytes.toString(), SMALL_DXF)
+  }))
+
+test('same-name uploads with different attachment ids are different drawings', () =>
+  withHome(async () => {
+    const a = await registerDrawing({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const b = await registerDrawing({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a2' },
+      readBytes: readBytes(V2_DXF)
+    })
+    assert.notEqual(a.drawingId, b.drawingId)
+    assert.equal((await listDrawings()).length, 2)
+  }))
+
+test('registering from a path freezes V1 even when the original file is later overwritten', () =>
+  withHome(async () => {
+    const path = join(process.env.DSH_HOME, 'plans', 'site.dxf')
+    await mkdir(join(process.env.DSH_HOME, 'plans'), { recursive: true })
+    await writeFile(path, SMALL_DXF)
+    const registered = await registerDrawing({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { path },
+      readBytes: () => readFile(path)
+    })
+    await writeFile(path, '0\nOVERWRITTEN LATER\n')
+    const file = await getVersionFile(registered.drawingId, 1)
+    assert.equal(file.bytes.toString(), SMALL_DXF)
+  }))
+
+test('createTask binds the current version as baseline and registers V1 on first use', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF),
+      requirement: '参照盖板，替换框内对象，保留左侧。'
+    })
+    assert.equal(task.baselineVersion, 1)
+    assert.equal(task.drawingId.startsWith('d-'), true)
+    assert.equal(task.refs.length, 0)
+    assert.equal(task.drawing.currentVersion, 1)
+    assert.equal(task.currentRound, 1)
+
+    // 跨聊天基于同一张工作区图纸直接绑定，不重复登记。
+    const second = await createTask({
+      sessionId: 's2',
+      drawingId: task.drawingId
+    })
+    assert.equal(second.drawingId, task.drawingId)
+    assert.equal(second.baselineVersion, 1)
+  }))
+
+test('task refs carry purpose and are session-scoped', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const withRefs = await addTaskRef({
+      taskId: task.taskId,
+      sessionId: 's1',
+      purpose: 'preserve',
+      selection: { objectIds: ['p1', 'p2'] },
+      label: '门口气管'
+    })
+    assert.equal(withRefs.refs.length, 1)
+    assert.equal(withRefs.refs[0].refId, 'r-1')
+    await assert.rejects(
+      addTaskRef({
+        taskId: task.taskId,
+        sessionId: 'other',
+        purpose: 'target',
+        selection: { objectIds: ['x'] }
+      }),
+      error => error instanceof VaultError && error.code === 'forbidden'
+    )
+    await assert.rejects(
+      addTaskRef({
+        taskId: task.taskId,
+        sessionId: 's1',
+        purpose: 'surprise',
+        selection: { objectIds: ['x'] }
+      }),
+      error => error instanceof VaultError && error.code === 'invalid'
+    )
+    // 其他会话既不能读任务，任务列表也只返回本会话。
+    await assert.rejects(getTask(task.taskId + '!'), error =>
+      error instanceof VaultError && error.code === 'not-found'
+    )
+    await assert.rejects(
+      taskBrief(task.taskId, 'other'),
+      error => error instanceof VaultError && error.code === 'forbidden'
+    )
+    const { listTasks } = await import('../host/vault.js')
+    assert.equal((await listTasks('s1')).length, 1)
+    assert.equal((await listTasks('nobody')).length, 0)
+  }))
+
+test('candidates never advance the version pointer and later rounds are kept separate', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const first = await addCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      round: 1,
+      source: 'whole-dxf',
+      fileName: 'revised.dxf',
+      bytes: V2_DXF,
+      summary: '整图修订候选 A'
+    })
+    assert.equal(first.round, 1)
+    const second = await addCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      round: 2,
+      source: 'whole-dxf',
+      fileName: 'revised2.dxf',
+      bytes: V2_DXF,
+      summary: '第二轮候选 B'
+    })
+    assert.equal(second.round, 2)
+    const fresh = await getTask(task.taskId)
+    assert.equal(fresh.currentRound, 2)
+    assert.equal(fresh.rounds.length, 2)
+    assert.equal(fresh.rounds[0].candidates.length, 1)
+    assert.equal(fresh.rounds[1].candidates.length, 1)
+    const drawing = await getDrawing(task.drawingId)
+    assert.equal(drawing.currentVersion, 1, 'candidates must not consume versions')
+  }))
+
+test('adoption is conditional, idempotent, and stores the result file first', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const candidate = await addCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      round: 1,
+      source: 'whole-dxf',
+      fileName: 'site-revised.dxf',
+      bytes: V2_DXF,
+      summary: '替换盖板'
+    })
+    const adopted = await adoptCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      candidateId: candidate.candidateId
+    })
+    assert.equal(adopted.version, 2)
+    assert.equal(adopted.idempotent, false)
+    const drawing = await getDrawing(task.drawingId)
+    assert.equal(drawing.currentVersion, 2)
+    assert.equal(drawing.versions.length, 2)
+    assert.equal(drawing.versions[1].parentVersion, 1)
+    assert.equal(drawing.versions[1].sourceTaskId, task.taskId)
+
+    // 重复提交返回已经生成的版本，不重复改图。
+    const retry = await adoptCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      candidateId: candidate.candidateId
+    })
+    assert.equal(retry.version, 2)
+    assert.equal(retry.idempotent, true)
+    assert.equal((await getDrawing(task.drawingId)).currentVersion, 2)
+
+    // 版本内容可重现。
+    const file = await getVersionFile(task.drawingId, 2)
+    assert.equal(file.bytes.toString(), V2_DXF)
+  }))
+
+test('a stale baseline cannot be adopted and rebasing lets the redo proceed', () =>
+  withHome(async () => {
+    const taskA = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const taskB = await createTask({
+      sessionId: 's2',
+      drawingId: taskA.drawingId
+    })
+    const candidateA = await addCandidate({
+      taskId: taskA.taskId,
+      sessionId: 's1',
+      round: 1,
+      source: 'whole-dxf',
+      fileName: 'a-revised.dxf',
+      bytes: V2_DXF
+    })
+    await adoptCandidate({
+      taskId: taskA.taskId,
+      sessionId: 's1',
+      candidateId: candidateA.candidateId
+    })
+    // B 的底稿仍是 V1，当前已是 V2 → 冲突，并带出当前版本。
+    const candidateB = await addCandidate({
+      taskId: taskB.taskId,
+      sessionId: 's2',
+      round: 1,
+      source: 'whole-dxf',
+      fileName: 'b-revised.dxf',
+      bytes: V2_DXF
+    })
+    await assert.rejects(
+      adoptCandidate({
+        taskId: taskB.taskId,
+        sessionId: 's2',
+        candidateId: candidateB.candidateId
+      }),
+      error =>
+        error instanceof VaultError &&
+        error.code === 'conflict' &&
+        error.details.currentVersion === 2
+    )
+    // 基于 V4 重做：更新底稿后重做候选，再采用为下一版。
+    await rebaseTask({ taskId: taskB.taskId, sessionId: 's2', baselineVersion: 2 })
+    const redone = await addCandidate({
+      taskId: taskB.taskId,
+      sessionId: 's2',
+      round: 2,
+      source: 'whole-dxf',
+      fileName: 'b-v2.dxf',
+      bytes: V2_DXF
+    })
+    assert.equal(redone.baseVersion, 2)
+    const adopted = await adoptCandidate({
+      taskId: taskB.taskId,
+      sessionId: 's2',
+      candidateId: redone.candidateId
+    })
+    assert.equal(adopted.version, 3)
+  }))
+
+test('concurrent adoptions from the same baseline produce exactly one next version', () =>
+  withHome(async () => {
+    const taskA = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const taskB = await createTask({
+      sessionId: 's2',
+      drawingId: taskA.drawingId
+    })
+    const [candidateA, candidateB] = await Promise.all([
+      addCandidate({
+        taskId: taskA.taskId,
+        sessionId: 's1',
+        round: 1,
+        source: 'whole-dxf',
+        fileName: 'a.dxf',
+        bytes: V2_DXF
+      }),
+      addCandidate({
+        taskId: taskB.taskId,
+        sessionId: 's2',
+        round: 1,
+        source: 'whole-dxf',
+        fileName: 'b.dxf',
+        bytes: V2_DXF
+      })
+    ])
+    const results = await Promise.allSettled([
+      adoptCandidate({
+        taskId: taskA.taskId,
+        sessionId: 's1',
+        candidateId: candidateA.candidateId
+      }),
+      adoptCandidate({
+        taskId: taskB.taskId,
+        sessionId: 's2',
+        candidateId: candidateB.candidateId
+      })
+    ])
+    const fulfilled = results.filter(result => result.status === 'fulfilled')
+    const rejected = results.filter(result => result.status === 'rejected')
+    assert.equal(fulfilled.length, 1)
+    assert.equal(fulfilled[0].value.version, 2)
+    assert.equal(rejected.length, 1)
+    assert.equal(rejected[0].reason.code, 'conflict')
+    assert.equal((await getDrawing(taskA.drawingId)).currentVersion, 2)
+  }))
+
+test('structured candidates validate ops and preserve references from destructive edits', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    await addTaskRef({
+      taskId: task.taskId,
+      sessionId: 's1',
+      purpose: 'preserve',
+      selection: { objectIds: ['keep-1'] },
+      label: '左边保留块'
+    })
+    const badOps = [
+      {
+        groupId: 'g0',
+        intent: 'erase',
+        ops: [{ op: 'explode', objectIds: ['x'] }]
+      }
+    ]
+    await assert.rejects(
+      addCandidate({
+        taskId: task.taskId,
+        sessionId: 's1',
+        round: 1,
+        source: 'structured',
+        changes: badOps
+      }),
+      error => error instanceof VaultError && error.code === 'invalid'
+    )
+    const touchingPreserved = [
+      {
+        groupId: 'g1',
+        intent: 'replace',
+        ops: [{ op: 'erase', objectIds: ['keep-1', 'old-1'] }]
+      }
+    ]
+    const candidate = await addCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      round: 1,
+      source: 'structured',
+      changes: touchingPreserved
+    })
+    await assert.rejects(
+      adoptCandidate({
+        taskId: task.taskId,
+        sessionId: 's1',
+        candidateId: candidate.candidateId
+      }),
+      error =>
+        error instanceof VaultError &&
+        error.code === 'invalid' &&
+        error.message.includes('keep-1')
+    )
+    // 清理后通过：采用时传入查看器导出的字节。
+    const clean = await addCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      round: 2,
+      source: 'structured',
+      changes: [
+        {
+          groupId: 'g2',
+          intent: 'erase',
+          ops: [{ op: 'erase', objectIds: ['old-1'] }]
+        }
+      ],
+      summary: '删除旧对象'
+    })
+    const adopted = await adoptCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      candidateId: clean.candidateId,
+      acceptedChangeIds: ['g2'],
+      bytes: V2_DXF,
+      fileName: 'site-exported.dxf',
+      summary: '结构化改动采用'
+    })
+    assert.equal(adopted.version, 2)
+    const drawing = await getDrawing(task.drawingId)
+    assert.equal(drawing.versions[1].structuredChangeGroups.length, 1)
+    assert.equal(drawing.versions[1].summary, '结构化改动采用')
+    assert.equal(drawing.versions[1].fileName, 'site-exported.dxf')
+    assert.equal(adopted.deliveryPath.endsWith('2.dxf'), true)
+  }))
+
+test('restore creates a new version with the restored content and keeps later records', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const candidate = await addCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      round: 1,
+      source: 'whole-dxf',
+      fileName: 'v2.dxf',
+      bytes: V2_DXF
+    })
+    await adoptCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      candidateId: candidate.candidateId
+    })
+    const restored = await restoreVersion({
+      drawingId: task.drawingId,
+      sessionId: 's3',
+      version: 1
+    })
+    assert.equal(restored.version, 3)
+    assert.equal(restored.restoredFrom, 1)
+    const drawing = await getDrawing(task.drawingId)
+    assert.equal(drawing.currentVersion, 3)
+    assert.equal(drawing.versions.length, 3)
+    assert.equal(drawing.versions[2].restoredFrom, 1)
+    assert.equal(drawing.versions[2].parentVersion, 2)
+    const file = await getVersionFile(task.drawingId, 3)
+    assert.equal(file.bytes.toString(), SMALL_DXF)
+  }))
+
+test('compare surfaces structured diffs only when reliable data exists', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'site.dxf',
+      source: { attachmentId: 'a1' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const candidate = await addCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      round: 1,
+      source: 'structured',
+      changes: [
+        {
+          groupId: 'g1',
+          intent: 'move',
+          ops: [{ op: 'move', objectIds: ['e1'], dx: 10, dy: 0 }]
+        }
+      ]
+    })
+    await adoptCandidate({
+      taskId: task.taskId,
+      sessionId: 's1',
+      candidateId: candidate.candidateId,
+      bytes: V2_DXF,
+      fileName: 'moved.dxf'
+    })
+    const comparison = await compareVersions(task.drawingId, 1, 2)
+    assert.equal(comparison.from.version, 1)
+    assert.equal(comparison.to.version, 2)
+    assert.equal(comparison.structured.length, 1)
+    assert.equal(comparison.structured[0].groupId, 'g1')
+    await assert.rejects(
+      compareVersions(task.drawingId, 2, 9),
+      error => error instanceof VaultError && error.code === 'invalid'
+    )
+    const brief = await taskBrief(task.taskId, 's1')
+    assert.equal(brief.type, 'cad-task-brief/v1')
+    assert.equal(brief.target.baselineVersion, 1)
+    assert.equal(brief.candidates.length, 1)
+    await assert.rejects(
+      taskBrief(task.taskId, 'stranger'),
+      error => error instanceof VaultError && error.code === 'forbidden'
+    )
+  }))

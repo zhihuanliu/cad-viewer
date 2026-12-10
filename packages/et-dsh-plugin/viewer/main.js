@@ -182,7 +182,7 @@ async function openPending() {
           if (!bytes) {
             download = new AbortController()
             const response = await fetch(
-              `/et-dsh/attachment/${encodeURIComponent(sessionId)}/${encodeURIComponent(attachmentId)}`,
+              `../attachment/${encodeURIComponent(sessionId)}/${encodeURIComponent(attachmentId)}`,
               { signal: download.signal }
             )
             if (!response.ok) throw new Error(`HTTP ${response.status}`)

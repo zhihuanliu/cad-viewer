@@ -1,5 +1,6 @@
 /** 在浏览器内验证 DSH 静态路由、DWG/DXF 打开协议和工具栏。 */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -105,6 +106,26 @@ try {
     if (message.type() === 'error') console.error(message.text())
   })
   await page.goto(`http://127.0.0.1:${server.address().port}`)
+  const localBytes = await readFile(drawings[0].path)
+  const expectedId =
+    'sha256:' + createHash('sha256').update(localBytes).digest('hex')
+  const localId = await page.evaluate(
+    data =>
+      new Promise((resolve, reject) => {
+        const worker = new Worker('/et-dsh/viewer/draft-file.js')
+        worker.onerror = event => {
+          worker.terminate()
+          reject(new Error(event.message))
+        }
+        worker.onmessage = ({ data: result }) => {
+          worker.terminate()
+          resolve(result.attachmentId)
+        }
+        worker.postMessage(new File([Uint8Array.from(data)], 'pending.dxf'))
+      }),
+    [...localBytes]
+  )
+  assert.equal(localId, expectedId)
   await page.waitForFunction(() =>
     window.messages.some(message => message.type === 'cad.ready')
   )

@@ -84,6 +84,15 @@ const dwgDist = join(
 )
 const mtextDist = dirname(fromDemo.resolve('@mlightcad/mtext-renderer'))
 await Promise.all([
+  copyFile(join(root, 'draft-file.js'), join(root, 'dist/draft-file.js')),
+  copyFile(
+    join(root, 'vendor/fast-sha256/sha256.js'),
+    join(root, 'dist/fast-sha256.js')
+  ),
+  copyFile(
+    join(root, 'vendor/fast-sha256/LICENSE'),
+    join(root, 'dist/fast-sha256-LICENSE.txt')
+  ),
   ...[LIBREDWG_PARSER_WORKER_FILE, LIBREDWG_PARSER_WASM_FILE].map(file =>
     copyFile(join(dwgDist, file), join(assets, file))
   ),

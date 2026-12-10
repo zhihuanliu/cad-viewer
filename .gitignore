@@ -62,3 +62,11 @@ Thumbs.db
 # Local open-time paint benches
 *.ts.bench-bak
 .bench-out/
+.zcode
+.changeset
+.workbuddy
+pnpm-store
+.agents/
+docs
+release/
+.claude

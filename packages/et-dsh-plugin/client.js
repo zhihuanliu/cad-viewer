@@ -6,6 +6,9 @@ window.__ModuleLoader__.load({
     const TAB_KIND = 'et-cad'
     const TAB_ID = '@local/et-dsh-plugin/et-cad-viewer'
     const NS = 'etDsh'
+    const routeRoot = window.location.pathname?.startsWith('/dsh/')
+      ? '/dsh/et-dsh'
+      : '/et-dsh'
     const FILE_PREFIX = 'dsh-resource://file/session/'
     const drawingName = /\.(dwg|dxf)$/i
     // 样式随 DSH 插槽加载，继承宿主主题，并限制在插件自己的侧栏内。
@@ -293,6 +296,7 @@ window.__ModuleLoader__.load({
       sessionId,
       navigation,
       inputActions,
+      draftFile,
       readWorkspaceFile,
       t
     }) {
@@ -305,7 +309,7 @@ window.__ModuleLoader__.load({
       const addToChatRef = useRef(null)
       const indexedAttachments = useRef([])
       const workspaceRead = useRef(null)
-      const workspaceDrawings = useRef(new Map())
+      const localDrawings = useRef(new Map())
       const [attachments, setAttachments] = useState([])
       const [ready, setReady] = useState(false)
       const [status, setStatus] = useState('loadingViewer')
@@ -326,7 +330,7 @@ window.__ModuleLoader__.load({
         ? navigation.address
         : (navigation.params?.requestId ?? name)
       const active =
-        workspaceDrawings.current.get(cadContext?.attachmentId) ??
+        localDrawings.current.get(cadContext?.attachmentId) ??
         attachments.find(item => item.attachmentId === cadContext?.attachmentId)
       const ambiguous =
         automaticName &&
@@ -339,7 +343,7 @@ window.__ModuleLoader__.load({
         status !== 'waitingForAttachment' &&
         status !== 'duplicateName'
       const openStatus =
-        listFailed && !path
+        listFailed && !path && !navigation.params?.draftId
           ? 'listFailed'
           : ambiguous
             ? 'duplicateName'
@@ -368,6 +372,9 @@ window.__ModuleLoader__.load({
       }
 
       function open(attachment, bytes) {
+        if (bytes)
+          localDrawings.current.set(attachment.attachmentId, attachment)
+        else localDrawings.current.delete(attachment.attachmentId)
         window.clearTimeout(contextTimeout.current)
         pendingContext.current = null
         latestContext.current = null
@@ -422,7 +429,7 @@ window.__ModuleLoader__.load({
         async function refresh() {
           try {
             const response = await fetch(
-              `/et-dsh/attachments/${encodeURIComponent(sessionId)}`,
+              `${routeRoot}/attachments/${encodeURIComponent(sessionId)}`,
               { signal: controller.signal, cache: 'no-store' }
             )
             if (!response.ok) throw new Error()
@@ -520,6 +527,53 @@ window.__ModuleLoader__.load({
       }, [origin, inputActions, sessionId, t])
 
       useEffect(() => {
+        if (!ready || !navigation.params?.draftId || handled.current === intent)
+          return
+        if (!draftFile) {
+          setStatus('openFailed')
+          return
+        }
+        setAutomaticName(null)
+        setStatus('opening')
+        const controller = new AbortController()
+        workspaceRead.current = controller
+        let worker
+        try {
+          // 在工作线程按 DSH 的文件字节规则计算 ID，不占用聊天界面的主线程。
+          worker = new Worker(routeRoot + '/viewer/draft-file.js')
+          controller.signal.addEventListener(
+            'abort',
+            () => worker.terminate(),
+            { once: true }
+          )
+          worker.onmessage = ({ data }) => {
+            if (controller.signal.aborted) return
+            controller.abort()
+            if (!data.bytes) {
+              setStatus('openFailed')
+              return
+            }
+            handled.current = intent
+            const drawing = {
+              name: draftFile.name,
+              attachmentId: data.attachmentId
+            }
+            open(drawing, data.bytes)
+          }
+          worker.onerror = () => {
+            if (controller.signal.aborted) return
+            controller.abort()
+            setStatus('openFailed')
+          }
+          worker.postMessage(draftFile)
+        } catch {
+          controller.abort()
+          setStatus('openFailed')
+        }
+        return () => controller.abort()
+      }, [ready, draftFile, navigation.params?.draftId, intent])
+
+      useEffect(() => {
         if (!ready || !path || handled.current === intent) return
         // 聊天记录沿用会话中已登记的原图，草稿中的新路径才需要读取工作区。
         if (indexedId) {
@@ -548,7 +602,6 @@ window.__ModuleLoader__.load({
               path: absolutePath
             }
             handled.current = intent
-            workspaceDrawings.current.set(drawing.attachmentId, drawing)
             open(drawing, bytes)
           } catch (error) {
             if (!controller.signal.aborted) {
@@ -666,7 +719,7 @@ window.__ModuleLoader__.load({
         ),
         h('iframe', {
           ref: frame,
-          src: `/et-dsh/viewer/?session=${encodeURIComponent(sessionId)}`,
+          src: `${routeRoot}/viewer/?session=${encodeURIComponent(sessionId)}`,
           title: t('title'),
           allowFullScreen: true,
           style: {
@@ -687,6 +740,7 @@ window.__ModuleLoader__.load({
         locale: { required: true },
         sidebarRightTabs: { required: true },
         sidebarRight: { required: true },
+        conversation: { required: false },
         remote: { required: false },
         'remote.workspaceFiles': { required: false }
       },
@@ -747,6 +801,15 @@ window.__ModuleLoader__.load({
         }
         const body = props => {
           const { tab } = props.useTabInfo()
+          const params = tab.navigation?.params
+          const draftId = params?.draftId
+          const ownsDraft = props.useInput?.(
+            state => !!draftId && state?.attachmentIds.includes(draftId)
+          )
+          const draftFile =
+            ownsDraft && params.sessionId === props.sessionId
+              ? ctx.conversation?.resolveDraftAttachments?.([draftId])[0]?.file
+              : undefined
           return props.sessionId
             ? h(DrawingPanel, {
                 key: props.sessionId,
@@ -756,6 +819,7 @@ window.__ModuleLoader__.load({
                   address: tab.navigation?.address ?? tab.contentId
                 },
                 inputActions: props.inputActions,
+                draftFile,
                 readWorkspaceFile,
                 t
               })
@@ -805,6 +869,63 @@ window.__ModuleLoader__.load({
               )
             ),
           'et-dsh-plugin: CAD title'
+        )
+
+        // 与宿主附件栏共享同一会话的有序草稿，保留上传、重试、移除等原生行为。
+        let draftRequest = 0
+        /** 在会话输入框内绑定图纸卡片，按附件栏顺序区分同名文件。 */
+        function DraftClickBridge({ useInput, sessionId }) {
+          const marker = useRef(null)
+          const ids = useInput(state => state?.attachmentIds)
+          useEffect(() => {
+            const composer = marker.current?.closest('[data-composer-card]')
+            if (!composer || !ids?.length) return
+            function click(event) {
+              const target = event.target
+              if (!target?.closest || target.closest('button')) return
+              const card = target.closest('div[title]')
+              const rail = card?.closest('[role="group"]')
+              if (
+                !rail ||
+                !rail.closest('[data-slot="conversation.input.attachments"]') ||
+                card.parentElement?.parentElement !== rail ||
+                !drawingName.test(card.title)
+              )
+                return
+              const items = ctx.conversation?.resolveDraftAttachments?.(ids)
+              if (!items || items.length !== rail.children.length) return
+              const index = Array.prototype.indexOf.call(
+                rail.children,
+                card.parentElement
+              )
+              const attachment = items[index]
+              if (
+                attachment?.kind !== 'file' ||
+                attachment.file.name !== card.title
+              )
+                return
+              ctx.sidebarRight.openTab(TAB_KIND, {
+                params: {
+                  draftId: attachment.id,
+                  sessionId,
+                  requestId: 'draft-' + ++draftRequest
+                }
+              })
+            }
+            composer.addEventListener('click', click)
+            return () => composer.removeEventListener('click', click)
+          }, [ids, sessionId])
+          return h('span', { ref: marker, hidden: true })
+        }
+        ctx.effect(
+          () =>
+            ctx.slots.inject('conversation.input.left', () =>
+              ctx.slots.register(
+                { name: 'conversation.input.left', id: TAB_ID },
+                DraftClickBridge
+              )
+            ),
+          'et-dsh-plugin: pending drawing attachment'
         )
 
         ctx.effect(() => {

@@ -1,5 +1,6 @@
 /** 在 DSH 插槽与草稿接口的边界验证 CAD 引用的传递。 */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
@@ -13,6 +14,8 @@ test('sidebar preserves attachment identity and reads workspace references witho
   const frameMessages = []
   const quotes = []
   const workspaceReads = []
+  const draftFile = { name: 'same.dxf' }
+  const contentId = 'sha256:' + 'ab'.repeat(32)
   const sources = [
     { attachmentId: 'older', name: 'same.dxf' },
     { attachmentId: 'chosen', name: 'same.dxf', path: 'C:\\drawings\\same.dxf' }
@@ -82,12 +85,29 @@ test('sidebar preserves attachment identity and reads workspace references witho
       window: hostWindow,
       document: { addEventListener() {}, removeEventListener() {} },
       AbortController,
+      Worker: class {
+        postMessage(file) {
+          assert.equal(file, draftFile)
+          queueMicrotask(() =>
+            this.onmessage({
+              data: {
+                bytes: Uint8Array.of(7, 8).buffer,
+                attachmentId: contentId
+              }
+            })
+          )
+        }
+        terminate() {}
+      },
       fetch: async () => ({ ok: true, json: async () => sources })
     })
     plugin.apply({
       effect: apply => apply(),
       locale: { register() {}, bind: () => key => key },
       sidebarRightTabs: { register() {} },
+      conversation: {
+        resolveDraftAttachments: () => [{ id: 'draft-1', file: draftFile }]
+      },
       remote: {
         workspaceFiles: {
           async readBytes(sessionId, path, { range }, signal) {
@@ -271,8 +291,167 @@ test('sidebar preserves attachment identity and reads workspace references witho
     assert.equal(frameMessages.at(-1).type, 'cad.context-request')
     receive({ ...response, requestId: frameMessages.at(-1).requestId })
     assert.equal(quotes.length, 2)
+
+    // 草稿 ID 始终属于输入框；发给模型的引用携带 DSH 的内容 ID。
+    const draftProps = ids =>
+      slots.get('sidebar.right.pane.tab')({
+        sessionId: 's',
+        inputActions: panel.props.inputActions,
+        useInput: select => select({ attachmentIds: ids }),
+        useTabInfo: () => ({
+          tab: {
+            navigation: {
+              params: {
+                draftId: 'draft-1',
+                sessionId: 's',
+                requestId: 'draft-click'
+              }
+            }
+          }
+        })
+      }).props
+    panel.props = draftProps(['draft-1'])
+    render()
+    await new Promise(resolve => setImmediate(resolve))
+    const localOpen = frameMessages.at(-1)
+    assert.equal(localOpen.attachmentId, contentId)
+    assert.deepEqual([...new Uint8Array(localOpen.bytes)], [7, 8])
+    receive({ type: 'cad.opened', requestId: localOpen.requestId })
+    receive({
+      type: 'cad.context-state',
+      attachmentId: contentId,
+      revision: 8,
+      entityCount: 1
+    })
+    render()
+    receive({ type: 'cad.pick-confirm', kind: 'entities' })
+    receive({
+      type: 'cad.context-snapshot',
+      attachmentId: contentId,
+      revision: 8,
+      requestId: frameMessages.at(-1).requestId,
+      objectIds: ['1A']
+    })
+    panel.props = draftProps([])
+    render()
+    assert.equal(quotes.length, 3)
+    const localQuote = JSON.parse(quotes.at(-1).text)
+    assert.equal(localQuote.source.attachmentId, contentId)
+    assert.deepEqual(localQuote.objectIds, ['1A'])
   } finally {
     hooks.forEach(hook => hook.dispose?.())
     timers.forEach(clearTimeout)
+  }
+})
+test('draft attachment clicks select the exact File from the scoped composer rail', async () => {
+  const slots = new Map()
+  const opened = []
+  const callbacks = new Map()
+  let plugin
+  let effect
+  const composer = {
+    addEventListener: (key, fn) => callbacks.set(key, fn),
+    removeEventListener: key => callbacks.delete(key)
+  }
+  const marker = { current: { closest: () => composer } }
+  const react = {
+    createElement: (type, props) => ({ type, props }),
+    useRef: () => marker,
+    useEffect: fn => {
+      effect = fn
+    }
+  }
+  runInNewContext(
+    await readFile(new URL('../client.js', import.meta.url), 'utf8'),
+    {
+      window: {
+        location: {},
+        __ModuleLoader__: {
+          load: ({ factory }) => {
+            plugin = factory(() => react)
+          }
+        }
+      },
+      document: { addEventListener() {} }
+    }
+  )
+  const items = ['first', 'second'].map(id => ({
+    id,
+    kind: 'file',
+    file: { name: 'same.dxf' }
+  }))
+  plugin.apply({
+    locale: { register() {}, bind: () => key => key },
+    effect: fn => fn(),
+    sidebarRightTabs: { register() {} },
+    sidebarRight: {
+      openTab: (_, navigation) => opened.push(navigation.params)
+    },
+    conversation: {
+      resolveDraftAttachments: ids =>
+        items.filter(item => ids.includes(item.id))
+    },
+    slots: {
+      inject: (_, fn) => fn(),
+      register: ({ name }, component) => slots.set(name, component)
+    }
+  })
+  const ids = items.map(item => item.id)
+  slots.get('conversation.input.left')({
+    sessionId: 's',
+    useInput: pick => pick({ attachmentIds: ids })
+  })
+  const dispose = effect()
+  const card = { title: 'same.dxf' }
+  const rail = {
+    children: [],
+    closest: selector =>
+      selector === '[data-slot="conversation.input.attachments"]'
+  }
+  const item = { parentElement: rail }
+  rail.children = [{}, item]
+  card.parentElement = item
+  card.closest = () => rail
+  let button = false
+  const target = {
+    closest: selector => (selector === 'button' ? (button ? {} : null) : card)
+  }
+  callbacks.get('click')({ target })
+  assert.equal(opened[0].draftId, 'second')
+  button = true
+  callbacks.get('click')({ target })
+  assert.equal(opened.length, 1)
+  dispose()
+  assert.equal(callbacks.size, 0)
+})
+
+test('HTTP worker hashes the original file bytes without Web Crypto', async () => {
+  const worker = await readFile(
+    new URL('../viewer/draft-file.js', import.meta.url),
+    'utf8'
+  )
+  const fallback = await readFile(
+    new URL('../viewer/vendor/fast-sha256/sha256.js', import.meta.url),
+    'utf8'
+  )
+  let result
+  const scope = {
+    postMessage: value => {
+      result = value
+    },
+    importScripts: path => {
+      assert.equal(path, './fast-sha256.js')
+      runInNewContext(fallback, scope)
+    }
+  }
+  scope.self = scope
+  runInNewContext(worker, scope)
+  for (const content of ['floor A', 'floor B']) {
+    await scope.onmessage({ data: new File([content], 'same.dxf') })
+    assert.equal(
+      result.attachmentId,
+      'sha256:' + createHash('sha256').update(content).digest('hex')
+    )
+    assert.equal(Buffer.from(result.bytes).toString(), content)
   }
 })

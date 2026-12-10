@@ -1,0 +1,365 @@
+/**
+ * 图纸身份、任务与版本管理的 HTTP 路由。
+ *
+ * 全部走 JSON 请求/响应；字节通过 base64 或 host 可读路径传递。
+ * 任务相关内容按来源会话鉴权，已采用版本与恢复按工作区可见。
+ */
+import { authorize, readScopedFile,workspaceOf } from './access.js'
+import { extname } from 'node:path'
+
+import {
+  VaultError,
+  publicDrawing,
+  inWorkspace,importLegacyWorkspace,
+  addCandidate,
+  addTaskRef,
+  adoptCandidate,
+  compareVersions,
+  createTask,
+  getDrawing,
+  getTask,
+  getVersionFile,
+  getCandidateFile,
+  listDrawings,
+  listTasks,
+  rebaseTask,
+  restoreVersion,
+  taskBrief
+} from './vault.js'
+import { readAttachmentIndex } from './attachments.js'
+import { generateStructuredCandidate } from './test-extension.js'
+
+const MAX_BODY_BYTES = 160 * 1024 * 1024
+
+function json(status, body) {
+  return new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' }
+  })
+}
+
+function methodOf(request) {
+  return (request.method ?? 'GET').toUpperCase()
+}
+
+function errorResponse(error) {
+  if (error instanceof VaultError) {
+    const status =
+      error.code === 'conflict'
+        ? 409
+        : error.code === 'forbidden'
+          ? 403
+          : error.code === 'not-found'
+            ? 404
+            : error.code === 'size-limit'
+              ? 413
+              : 400
+    const body = { error: error.code, message: error.message }
+    if (error.details !== undefined) body.details = error.details
+    return json(status, body)
+  }
+  console.warn('[et-dsh] api error', error)
+  return json(500, { error: 'internal' })
+}
+
+async function readBody(request) {
+  const contentLength = Number(request.headers.get('content-length') ?? 0)
+  if (contentLength > MAX_BODY_BYTES) {
+    throw new VaultError('size-limit', 'request body too large')
+  }
+  const chunks = []
+  let total = 0
+  for await (const chunk of request.body) {
+    total += chunk.byteLength
+    if (total > MAX_BODY_BYTES) {
+      throw new VaultError('size-limit', 'request body too large')
+    }
+    chunks.push(chunk)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8')
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new VaultError('invalid', 'request body must be JSON')
+  }
+}
+
+function decodeField(field) {
+  return typeof field === 'string' ? field.trim() : ''
+}
+
+/**
+ * 会话附件或本地路径的字节读取器：附件走 DSH 附件流，路径直接读盘。
+ */
+function bytesReaderFor(ctx, sessionId, source, peer, signal) {
+  return async () => {
+    if (source?.path) return readScopedFile(ctx,peer,sessionId,source.path,signal)
+    if (source?.attachmentId) {
+      const index = await readAttachmentIndex(sessionId)
+      const ref = index.find(entry => entry.attachmentId === source.attachmentId)
+      if (!ref) throw new VaultError('not-found', 'attachment not found for session')
+      if (ref.path) return readScopedFile(ctx,peer,sessionId,ref.path,signal)
+      const chunks = []
+      for await (const chunk of ctx.attachments.readFileStream(ref)) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      }
+      return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
+    }
+    throw new VaultError('invalid', 'task source needs attachmentId or path')
+  }
+}
+
+function drawingNameFromBody(body, source) {
+  const name = decodeField(body?.name)
+  if (name) return name
+  const pathName = source?.path?.split(/[\\/]/).filter(Boolean).pop()
+  if (pathName) return pathName
+  throw new VaultError('invalid', 'drawing name required')
+}
+
+function isPathSegments(pathname, prefix) {
+  return pathname === prefix || pathname.startsWith(prefix + '/')
+}
+
+/** 注册全部 JSON API 路由，覆盖前缀注册与 Cordis 注销。 */
+export function registerApiRoutes(ctx) {
+  for (const {kind,path,resource} of apiRoutes(ctx)) {
+    const dispatch = async (request,peer) => {
+      try {
+        const url = new URL(request.url)
+        const writing = request.method === 'POST'
+        if (writing && request.headers.get('origin') && new URL(request.headers.get('origin')).host !== request.headers.get('host')) return json(403,{error:'forbidden'})
+        const payload = writing ? await readBody(request) : undefined
+        const sessionId = payload?.sessionId ?? url.searchParams.get('session') ?? request.headers.get('x-cad-session')
+        const scope = await authorize(ctx,peer,sessionId,writing)
+        return await inWorkspace(scope.workspaceId,async()=>{await importLegacyWorkspace(scope.workspaceId,id=>workspaceOf(ctx,id));return resource(request,peer,payload)})
+      } catch(error) {return errorResponse(error)}
+    }
+    const handler = async (req,res,peer) => {
+      try {
+        const request = new Request(new URL(req.url,'http://localhost'),{
+          method:req.method, headers:req.headers,
+          ...(req.method==='POST'?{body:req,duplex:'half'}:{})
+        })
+        const result = await dispatch(request,peer)
+        res.writeHead(result.status,Object.fromEntries(result.headers))
+        res.end(Buffer.from(await result.arrayBuffer()))
+      } catch {res.writeHead(500);res.end()}
+    }
+    ctx.effect(()=>ctx.webServer.register({kind,path,handler}), 'et-dsh-plugin: '+path)
+  }
+}
+
+function apiRoutes(ctx) {
+  return [
+    {
+      kind: 'prefix',
+      path: '/et-dsh/drawings',
+      resource: async (request, _peer, payload) => {
+        try {
+          const method = methodOf(request)
+          const pathname = new URL(request.url, 'http://localhost').pathname
+          if (!isPathSegments(pathname, '/et-dsh/drawings'))
+            return json(404, { error: 'not-found' })
+          const segments = pathname.split('/').filter(Boolean) // et-dsh, drawings, id?, sub?, ...
+          if (segments.length === 2) {
+            if (method !== 'GET') return json(405, { error: 'method' })
+            const drawings = await listDrawings()
+            return json(200, { drawings })
+          }
+          const drawingId = decodeURIComponent(segments[2])
+          if (segments.length === 3) {
+            if (method !== 'GET') return json(405, { error: 'method' })
+            const drawing = await getDrawing(drawingId)
+            if (!drawing) return json(404, { error: 'not-found' })
+            return json(200, { drawing: publicDrawing(drawing) })
+          }
+          if (segments[3] === 'versions') {
+            if (method !== 'GET' && method !== 'HEAD')
+              return json(405, { error: 'method' })
+            const version = Number(segments[4])
+            if (!Number.isInteger(version) || version < 1)
+              return json(400, { error: 'invalid' })
+            const file = await getVersionFile(drawingId, version)
+            if (!file) return json(404, { error: 'not-found' })
+            return new Response(method === 'HEAD' ? null : file.bytes, {
+              status: 200,
+              headers: {
+                'Content-Type':
+                  extname(file.fileName) === '.dwg'
+                    ? 'application/acad'
+                    : 'application/dxf',
+                'Content-Length': String(file.bytes.byteLength),
+                'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(file.fileName)}`
+              }
+            })
+          }
+          if (segments[3] === 'compare') {
+            if (method !== 'GET') return json(405, { error: 'method' })
+            const url = new URL(request.url, 'http://localhost')
+            const comparison = await compareVersions(
+              drawingId,
+              Number(url.searchParams.get('from')),
+              Number(url.searchParams.get('to'))
+            )
+            return json(200, { comparison })
+          }
+          if (segments[3] === 'restore') {
+            if (method !== 'POST') return json(405, { error: 'method' })
+            const body = payload
+            const version = await restoreVersion({
+              drawingId,
+              sessionId: decodeField(body?.sessionId),
+              version: Number(body?.version),
+              taskId: decodeField(body?.taskId) || null,
+              summary: decodeField(body?.summary) || null
+            })
+            return json(200, { version })
+          }
+          return json(404, { error: 'not-found' })
+        } catch (error) {
+          return errorResponse(error)
+        }
+      }
+    },
+    {
+      kind: 'prefix',
+      path: '/et-dsh/tasks',
+      resource: async (request, peer, payload) => {
+        try {
+          const method = methodOf(request)
+          const url = new URL(request.url, 'http://localhost')
+          const pathname = url.pathname
+          if (!isPathSegments(pathname, '/et-dsh/tasks'))
+            return json(404, { error: 'not-found' })
+          const segments = pathname.split('/').filter(Boolean)
+          if (segments.length === 2) {
+            if (method === 'GET') {
+              const sessionId = decodeField(url.searchParams.get('session'))
+              if (!sessionId) return json(400, { error: 'invalid' })
+              const tasks = await listTasks(sessionId)
+              return json(200, { tasks })
+            }
+            if (method === 'POST') {
+              const body = payload
+              const sessionId = decodeField(body?.sessionId)
+              if (!sessionId) return json(400, { error: 'invalid' })
+              const source = body?.source
+              const name = body.drawingId ? "" : drawingNameFromBody(body, source)
+              const task = await createTask({
+                sessionId,
+                name,
+                source: body?.drawingId ? null : source,
+                drawingId: decodeField(body?.drawingId) || null,
+                readBytes: bytesReaderFor(ctx, sessionId, source,peer,request.signal),
+                requirement: decodeField(body?.requirement),
+                refs: body?.refs
+              })
+              return json(200, { task })
+            }
+            return json(405, { error: 'method' })
+          }
+          const taskId = decodeURIComponent(segments[2])
+          const sessionId = decodeField(url.searchParams.get('session'))
+          if (segments.length === 3) {
+            if (method !== 'GET') return json(405, { error: 'method' })
+            if (!sessionId) return json(400, { error: 'invalid' })
+            const task = await getTask(taskId)
+            if (!task) return json(404, { error: 'not-found' })
+            if (task.sessionId !== sessionId)
+              return json(403, { error: 'forbidden' })
+            return json(200, { task })
+          }
+          if(segments[3]==='candidates' && segments[5]==='file' && method==='GET') {
+            return new Response(await getCandidateFile(taskId,sessionId,segments[4]), {headers:{'Content-Type':'application/dxf','Cache-Control':'no-store'}})
+          }
+          if (segments[3] === 'brief') {
+            if (method !== 'GET') return json(405, { error: 'method' })
+            if (!sessionId) return json(400, { error: 'invalid' })
+            return json(200, { brief: await taskBrief(taskId, sessionId) })
+          }
+          if (segments[3] === 'refs') {
+            if (method !== 'POST') return json(405, { error: 'method' })
+            const body = payload
+            const task = await addTaskRef({
+              taskId,
+              sessionId: decodeField(body?.sessionId),
+              purpose: decodeField(body?.purpose),
+              selection: body?.selection,
+              sourceAttachmentId: decodeField(body?.sourceAttachmentId),
+              label: decodeField(body?.label)
+            })
+            return json(200, { task })
+          }
+          if (segments[3] === 'rebase') {
+            if (method !== 'POST') return json(405, { error: 'method' })
+            const body = payload
+            const task = await rebaseTask({
+              taskId,
+              sessionId: decodeField(body?.sessionId),
+              baselineVersion: Number(body?.baselineVersion)
+            })
+            return json(200, { task })
+          }
+          if (segments[3] === 'rounds' && segments[5] === 'candidates') {
+            if (method !== 'POST') return json(405, { error: 'method' })
+            const body = payload
+            const round = Number(segments[4])
+            let bytes
+            if (typeof body?.bytes === 'string' && body.bytes) {
+              bytes = Buffer.from(body.bytes, 'base64')
+            }
+            if (!Number.isSafeInteger(body.baseVersion) || body.baseVersion < 1) throw new VaultError("invalid","baseVersion required")
+            const candidate = await addCandidate({
+              baseVersion: body.baseVersion,
+              taskId,
+              sessionId: decodeField(body?.sessionId),
+              round,
+              source: decodeField(body?.source),
+              changes: body?.changes,
+              fileName: decodeField(body?.fileName),
+              bytes,
+              summary: decodeField(body?.summary),
+              extensionId: decodeField(body?.extensionId)
+            })
+            return json(200, { candidate })
+          }
+          if (segments[3] === 'adopt') {
+            if (method !== 'POST') return json(405, { error: 'method' })
+            const body = payload
+            let bytes
+            if (typeof body?.bytes === 'string' && body.bytes) {
+              bytes = Buffer.from(body.bytes, 'base64')
+            }
+            const version = await adoptCandidate({
+              taskId,
+              sessionId: decodeField(body?.sessionId),
+              candidateId: decodeField(body?.candidateId),
+              acceptedChangeIds: body?.acceptedChangeIds,
+              bytes,
+              fileName: decodeField(body?.fileName),
+              summary: decodeField(body?.summary),
+              adoptionKey: decodeField(body?.adoptionKey)
+            })
+            return json(200, { version })
+          }
+          if (segments[3] === 'ext' && segments[4] === 'generate') {
+            if (method !== 'POST') return json(405, { error: 'method' })
+            const body = payload
+            const round = Number(body?.round)
+            const candidate = await generateStructuredCandidate({
+              taskId,
+              sessionId: decodeField(body?.sessionId),
+              kind: decodeField(body?.kind),
+              round: Number.isInteger(round) ? round : undefined
+            })
+            return json(200, { candidate })
+          }
+          return json(404, { error: 'not-found' })
+        } catch (error) {
+          return errorResponse(error)
+        }
+      }
+    }
+  ]
+}
