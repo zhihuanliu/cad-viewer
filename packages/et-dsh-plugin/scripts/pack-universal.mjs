@@ -6,35 +6,31 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
-  writeFileSync
+  statSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const installRoot = join(root, 'dist/package')
+const manifestPath = join(installRoot, 'package.json')
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 const archiveName = `local-et-dsh-plugin-${manifest.version}-universal.tgz`
 const staging = mkdtempSync(join(tmpdir(), 'et-dsh-pack-'))
 
 try {
   const packageDir = join(staging, 'package')
   mkdirSync(packageDir)
-  for (const file of globSync(manifest.files, { cwd: root })) {
-    const source = join(root, file)
+  for (const file of globSync(manifest.files, { cwd: installRoot })) {
+    const source = join(installRoot, file)
     if (!statSync(source).isFile()) continue
     const output = join(packageDir, file)
     mkdirSync(dirname(output), { recursive: true })
     copyFileSync(source, output)
   }
 
-  // Flash 根据 build 脚本决定是否重编译。交付包只提供已构建的 Viewer。
-  delete manifest.scripts
-  writeFileSync(
-    join(packageDir, 'package.json'),
-    JSON.stringify(manifest, null, 2) + '\n'
-  )
+  copyFileSync(manifestPath, join(packageDir, 'package.json'))
 
   const archive = join(staging, archiveName)
   execFileSync('tar', ['-czf', archive, '-C', staging, 'package'], {

@@ -1,6 +1,6 @@
 /** 持久化会话图纸索引,供附件列表与字节路由共用。 */
-import { createHash } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -44,15 +44,25 @@ async function readJsonOrEmpty(filePath: string): Promise<FileAttachmentRef[]> {
   try {
     const raw = await readFile(filePath, 'utf8')
     const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as FileAttachmentRef[]) : []
-  } catch {
-    return []
+    if (!Array.isArray(parsed)) throw new Error('Invalid attachment index')
+    return parsed as FileAttachmentRef[]
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
   }
 }
 
-async function writeJson(filePath: string, value: unknown) {
+async function writeIndex(filePath: string, refs: FileAttachmentRef[]) {
   await mkdir(dirname(filePath), { recursive: true })
-  await writeFile(filePath, JSON.stringify(value, null, 2), 'utf8')
+  const temporaryPath = `${filePath}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporaryPath, JSON.stringify(refs, null, 2), 'utf8')
+    // 路由可能在登记过程中读取索引，替换前保留完整的旧文件。
+    await rename(temporaryPath, filePath)
+  } catch (error) {
+    await rm(temporaryPath, { force: true }).catch(() => undefined)
+    throw error
+  }
 }
 
 /** 返回该会话已登记的图纸引用。尚无索引时返回空数组。 */
@@ -117,7 +127,7 @@ async function mergeAttachments(sessionId: string, refs: FileAttachmentRef[]) {
     existing.push(ref)
     seen.add(ref.attachmentId)
   }
-  await writeJson(attachmentIndexPath(sessionId), existing)
+  await writeIndex(attachmentIndexPath(sessionId), existing)
   void debugLog(
     `attachment index written session=${sessionId} count=${existing.length}`
   )
@@ -150,5 +160,6 @@ export function observeAttachments(ctx: DshHostContext) {
       if (attachmentWrites.get(session.id) === write)
         attachmentWrites.delete(session.id)
     })
+    return write
   })
 }

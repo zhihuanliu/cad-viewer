@@ -284,13 +284,40 @@ async function readJson(
 ): Promise<Record<string, unknown> | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(filePath, 'utf8'))
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, unknown>)
-      : null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      throw invalid('Invalid stored JSON record')
+    return parsed as Record<string, unknown>
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
+}
+
+/** 检查读写流程必需的字段，保留历史记录中的其他字段。 */
+async function readDrawing(filePath: string): Promise<Drawing | null> {
+  const record = await readJson(filePath)
+  if (!record) return null
+  if (
+    typeof record.drawingId !== 'string' ||
+    typeof record.currentVersion !== 'number' ||
+    !Array.isArray(record.versions)
+  )
+    throw invalid('Invalid stored drawing')
+  return record as unknown as Drawing
+}
+
+/** 在读取时拦截缺少任务归属或轮次的记录。 */
+async function readTask(filePath: string): Promise<Task | null> {
+  const record = await readJson(filePath)
+  if (!record) return null
+  if (
+    typeof record.taskId !== 'string' ||
+    typeof record.sessionId !== 'string' ||
+    typeof record.drawingId !== 'string' ||
+    !Array.isArray(record.rounds)
+  )
+    throw invalid('Invalid stored task')
+  return record as unknown as Task
 }
 
 async function writeJsonAtomically(filePath: string, value: unknown) {
@@ -389,9 +416,7 @@ export async function importLegacyWorkspace(
       return members.get(sessionId)!
     }
     for (const name of await entries('drawings')) {
-      const drawing = (await readJson(
-        join(legacy, 'drawings', name)
-      )) as unknown as Drawing | null
+      const drawing = await readDrawing(join(legacy, 'drawings', name))
       if (
         !drawing?.versions?.length ||
         !(
@@ -415,14 +440,12 @@ export async function importLegacyWorkspace(
       await writeJsonAtomically(drawingFilePath(id), drawing)
     }
     for (const name of await entries('tasks')) {
-      const task = (await readJson(
-        join(legacy, 'tasks', name)
-      )) as unknown as Task | null
+      const task = await readTask(join(legacy, 'tasks', name))
       if (
         !task ||
         !(await owns(task.sessionId)) ||
         !(await getDrawing(task.drawingId)) ||
-        (await readJson(taskFilePath(task.taskId)))
+        (await readTask(taskFilePath(task.taskId)))
       )
         continue
       for (const round of task.rounds) {
@@ -485,9 +508,7 @@ export function registerDrawing({
   if (!identity) throw invalid('drawing source identity required')
   const drawingId = drawingIdOf(identity)
   return withMutationLock(`drawing:${drawingId}`, async () => {
-    const existing = (await readJson(
-      drawingFilePath(drawingId)
-    )) as unknown as Drawing | null
+    const existing = await getDrawing(drawingId)
     if (existing) {
       return {
         drawingId,
@@ -545,7 +566,7 @@ export function registerDrawing({
 }
 
 export function getDrawing(drawingId: string): Promise<Drawing | null> {
-  return readJson(drawingFilePath(drawingId)) as Promise<Drawing | null>
+  return readDrawing(drawingFilePath(drawingId))
 }
 
 export async function listDrawings() {
@@ -558,8 +579,8 @@ export async function listDrawings() {
   }
   const drawings = []
   for (const entry of entries) {
-    const drawing = await readJson(join(dir, entry))
-    if (drawing) drawings.push(publicDrawing(drawing as unknown as Drawing))
+    const drawing = await readDrawing(join(dir, entry))
+    if (drawing) drawings.push(publicDrawing(drawing))
   }
   return drawings.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
 }
@@ -694,11 +715,10 @@ function appendRef(task: Task, ref: TaskRefInput) {
   task.updatedAt = new Date().toISOString()
 }
 
-function readTaskOrThrow(taskId: string): Promise<Task> {
-  return readJson(taskFilePath(taskId)).then(task => {
-    if (!task) throw notFound(`task ${taskId}`)
-    return task as unknown as Task
-  })
+async function readTaskOrThrow(taskId: string): Promise<Task> {
+  const task = await readTask(taskFilePath(taskId))
+  if (!task) throw notFound(`task ${taskId}`)
+  return task
 }
 
 function mutateTask<T>(
@@ -727,9 +747,8 @@ export async function listTasks(sessionId: string) {
   }
   const tasks = []
   for (const entry of entries) {
-    const task = await readJson(join(dir, entry))
-    if ((task as Task | null)?.sessionId === sessionId)
-      tasks.push(taskSummary(true)(task as unknown as Task))
+    const task = await readTask(join(dir, entry))
+    if (task?.sessionId === sessionId) tasks.push(taskSummary(true)(task))
   }
   return tasks.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
 }
@@ -764,7 +783,7 @@ export async function getCandidateFile(
   sessionId: string,
   id: string
 ) {
-  const task = (await getTask(taskId)) as unknown as Task
+  const task = await readTaskOrThrow(taskId)
   if (task.sessionId !== sessionId) throw forbidden('private candidate')
   const candidate = task.rounds
     .flatMap(item => item.candidates)

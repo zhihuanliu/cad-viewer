@@ -1,5 +1,13 @@
 /** 构建插件内的独立 CAD 页面，并将解析器资源部署到同一来源。 */
-import { copyFile, mkdir } from 'node:fs/promises'
+import {
+  copyFile,
+  glob,
+  mkdir,
+  readFile,
+  rename,
+  stat,
+  writeFile
+} from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,6 +20,9 @@ import {
 } from '../../../tools/worker-assets.mjs'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
+const pluginRoot = fileURLToPath(new URL('../', import.meta.url))
+const installRoot = join(pluginRoot, 'dist/package')
+const viewerOutput = join(installRoot, 'viewer/dist')
 const packages = fileURLToPath(new URL('../../', import.meta.url))
 const fromDemo = createRequire(join(packages, 'cad-editor-demo/package.json'))
 const { default: vue } = await import(
@@ -66,6 +77,8 @@ await build({
     ]
   },
   build: {
+    outDir: viewerOutput,
+    emptyOutDir: true,
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
       // 上游会捕获可选插件的动态导入失败。预览包只带内建的 CAD 工具，
@@ -76,7 +89,7 @@ await build({
   }
 })
 
-const assets = join(root, 'dist/assets')
+const assets = join(viewerOutput, 'assets')
 await mkdir(assets, { recursive: true })
 const dwgDist = join(
   dirname(fromDemo.resolve('@mlightcad/libredwg-converter')),
@@ -84,14 +97,13 @@ const dwgDist = join(
 )
 const mtextDist = dirname(fromDemo.resolve('@mlightcad/mtext-renderer'))
 await Promise.all([
-  copyFile(join(root, 'draft-file.js'), join(root, 'dist/draft-file.js')),
   copyFile(
     join(root, 'vendor/fast-sha256/sha256.js'),
-    join(root, 'dist/fast-sha256.js')
+    join(viewerOutput, 'fast-sha256.js')
   ),
   copyFile(
     join(root, 'vendor/fast-sha256/LICENSE'),
-    join(root, 'dist/fast-sha256-LICENSE.txt')
+    join(viewerOutput, 'fast-sha256-LICENSE.txt')
   ),
   ...[LIBREDWG_PARSER_WORKER_FILE, LIBREDWG_PARSER_WASM_FILE].map(file =>
     copyFile(join(dwgDist, file), join(assets, file))
@@ -101,3 +113,41 @@ await Promise.all([
     join(assets, MTEXT_RENDERER_WORKER_FILE)
   )
 ])
+
+const manifest = JSON.parse(
+  await readFile(join(pluginRoot, 'package.json'), 'utf8')
+)
+manifest.files = manifest.files.map(file =>
+  file.replace(/^dist\/package\//, '')
+)
+for (const [name, file] of Object.entries(manifest.exports)) {
+  manifest.exports[name] = file.replace(/^\.\/dist\/package\//, './')
+}
+
+// 安装目录与归档共享同一布局。Flash 看到 build 脚本会尝试重编译预构建包。
+delete manifest.scripts
+for await (const file of glob(
+  [
+    'cordis.patch.yml',
+    'static/cad-data/**',
+    'locale/*.json',
+    'docs/*.md',
+    'icon.svg'
+  ],
+  { cwd: pluginRoot }
+)) {
+  const sourceFile = join(pluginRoot, file)
+  if (!(await stat(sourceFile)).isFile()) continue
+  const destination = join(installRoot, file)
+  await mkdir(dirname(destination), { recursive: true })
+  await copyFile(sourceFile, destination)
+}
+await writeFile(
+  join(installRoot, 'package.json'),
+  JSON.stringify(manifest, null, 2) + '\n'
+)
+// 将经典 Worker 放到 Host 的静态资源目录，安装目录只保留这一份。
+await rename(
+  join(installRoot, 'viewer/draft-file.js'),
+  join(viewerOutput, 'draft-file.js')
+)

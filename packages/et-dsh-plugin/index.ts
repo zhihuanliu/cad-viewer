@@ -159,12 +159,14 @@ export function apply(ctx: DshHostContext) {
       } catch {
         return new Response('bad request', { status: 400 })
       }
-      // 附件必须属于该会话(在索引中查找),避免跨会话引用。
-      const index = await readAttachmentIndex(sessionId)
-      const ref = index.find(entry => entry.attachmentId === attachmentId)
-      if (!ref)
-        return new Response('attachment not found for session', { status: 404 })
       try {
+        // 附件必须在当前会话的索引中登记。
+        const index = await readAttachmentIndex(sessionId)
+        const ref = index.find(entry => entry.attachmentId === attachmentId)
+        if (!ref)
+          return new Response('attachment not found for session', {
+            status: 404
+          })
         const chunks: Buffer[] = []
         if (ref.path) {
           chunks.push(await readFile(ref.path))
@@ -207,11 +209,16 @@ export function apply(ctx: DshHostContext) {
       }
       const sessionId = pathname.split('/').filter(Boolean)[2]
       if (!sessionId) return new Response('bad request', { status: 400 })
-      const list: FileAttachmentRef[] = await readAttachmentIndex(sessionId)
-      return new Response(JSON.stringify(list), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json; charset=utf-8' }
-      })
+      try {
+        const list: FileAttachmentRef[] = await readAttachmentIndex(sessionId)
+        return new Response(JSON.stringify(list), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' }
+        })
+      } catch (error) {
+        console.warn('[et-dsh] attachment index read failed', error)
+        return new Response('attachment index read failed', { status: 500 })
+      }
     }
   })
 }

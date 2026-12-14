@@ -7,7 +7,7 @@
     "allowImportingTsExtensions": false,
     "isolatedModules": false,
     "noEmit": false,
-    "outDir": ".",
+    "outDir": "./dist/package",
     "declaration": false,
     "sourceMap": false,
     "verbatimModuleSyntax": false

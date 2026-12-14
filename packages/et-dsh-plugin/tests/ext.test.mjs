@@ -10,8 +10,8 @@ import {
   adoptCandidate,
   createTask,
   getTask
-} from '../host/vault.js'
-import { generateStructuredCandidate } from '../host/test-extension.js'
+} from '../dist/package/host/vault.js'
+import { generateStructuredCandidate } from '../dist/package/host/test-extension.js'
 
 const SMALL_DXF = `0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n`
 const V2_DXF = `0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOBJECT\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n`

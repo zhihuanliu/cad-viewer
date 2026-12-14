@@ -15,13 +15,15 @@ import {
   getDrawing,
   getTask,
   getVersionFile,
+  importLegacyWorkspace,
+  inWorkspace,
   listDrawings,
   rebaseTask,
   registerDrawing,
   restoreVersion,
   taskBrief,
   validateDrawingBytes
-} from '../host/vault.js'
+} from '../dist/package/host/vault.js'
 
 const SMALL_DXF = `0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n`
 const V2_DXF = `0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOBJECT\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n`
@@ -40,6 +42,44 @@ async function withHome(run) {
 }
 
 const readBytes = value => async () => Buffer.from(value)
+
+test('stored records reject missing collections and remain intact', () =>
+  withHome(async home => {
+    const drawingDir = join(home, 'et-cad', 'drawings')
+    const taskDir = join(home, 'et-cad', 'tasks')
+    await mkdir(drawingDir, { recursive: true })
+    await mkdir(taskDir, { recursive: true })
+    const drawingId = 'd-0123456789abcdef0123'
+    const taskId = 't-0123456789ab'
+    const drawingFile = join(drawingDir, `${drawingId}.json`)
+    const taskFile = join(taskDir, `${taskId}.json`)
+    const drawing = JSON.stringify({ drawingId, currentVersion: 1 })
+    const task = JSON.stringify({ taskId, sessionId: 's1', drawingId })
+    await writeFile(drawingFile, drawing)
+    await writeFile(taskFile, task)
+    await assert.rejects(getDrawing(drawingId), /Invalid stored drawing/)
+    await assert.rejects(getTask(taskId), /Invalid stored task/)
+    assert.equal(await readFile(drawingFile, 'utf8'), drawing)
+    assert.equal(await readFile(taskFile, 'utf8'), task)
+  }))
+
+test('legacy drawings and tasks remain readable after workspace import', () =>
+  withHome(async () => {
+    const task = await createTask({
+      sessionId: 's1',
+      name: 'legacy.dxf',
+      source: { attachmentId: 'legacy' },
+      readBytes: readBytes(SMALL_DXF),
+      requirement: '保留历史任务'
+    })
+    await inWorkspace('workspace-1', async () => {
+      await importLegacyWorkspace('workspace-1', async sessionId =>
+        sessionId === 's1' ? 'workspace-1' : null
+      )
+      assert.equal((await getDrawing(task.drawingId)).currentVersion, 1)
+      assert.equal((await getTask(task.taskId)).requirement, '保留历史任务')
+    })
+  }))
 
 test('validateDrawingBytes accepts real-looking files and rejects garbage', () => {
   assert.deepEqual(validateDrawingBytes('a.dxf', Buffer.from(SMALL_DXF)).ok, true)
@@ -178,7 +218,7 @@ test('task refs carry purpose and are session-scoped', () =>
       taskBrief(task.taskId, 'other'),
       error => error instanceof VaultError && error.code === 'forbidden'
     )
-    const { listTasks } = await import('../host/vault.js')
+    const { listTasks } = await import('../dist/package/host/vault.js')
     assert.equal((await listTasks('s1')).length, 1)
     assert.equal((await listTasks('nobody')).length, 0)
   }))

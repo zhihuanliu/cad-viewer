@@ -4,10 +4,14 @@
  */
 
 /** 图元几何的 {min, max} 角点形状(data-model geometricExtents)。 */
+type Point2d = { x: number; y: number }
+
 export interface ExtentsBox {
-  min: { x: number; y: number }
-  max: { x: number; y: number }
+  min: Point2d
+  max: Point2d
 }
+
+type EntityExtents = ExtentsBox | { minPoint: Point2d; maxPoint: Point2d }
 
 /**
  * 由模型空间图元 ID 计算 WCS 轴对齐包围盒。
@@ -17,14 +21,9 @@ export interface ExtentsBox {
 export function entityBounds(
   ids: string[],
   blockTable: {
-    getEntityById: (id: string) =>
-      | {
-          geometricExtents?: ExtentsBox & {
-            minPoint?: { x: number; y: number }
-            maxPoint?: { x: number; y: number }
-          }
-        }
-      | undefined
+    getEntityById: (
+      id: string
+    ) => { geometricExtents?: EntityExtents } | undefined
   }
 ): ExtentsBox | undefined {
   let box: ExtentsBox | undefined
@@ -32,11 +31,11 @@ export function entityBounds(
     const entity = blockTable.getEntityById(id)
     const extents = entity?.geometricExtents
     // 实体包围盒角点同时可能是 {min,max} 或 {minPoint,maxPoint},两种形状都收。
-    const min = extents?.min ?? extents?.minPoint
-    const max = extents?.max ?? extents?.maxPoint
-    if (!min || !max || !Number.isFinite(min.x) || !Number.isFinite(max.y)) {
+    if (!extents) continue
+    const min = 'min' in extents ? extents.min : extents.minPoint
+    const max = 'max' in extents ? extents.max : extents.maxPoint
+    if (!min || !max || ![min.x, min.y, max.x, max.y].every(Number.isFinite))
       continue
-    }
     box = box
       ? {
           min: {

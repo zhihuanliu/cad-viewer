@@ -10,7 +10,7 @@ import { chromium } from 'playwright'
 
 const home = await mkdtemp(join(tmpdir(), 'et-dsh-preview-'))
 process.env.DSH_HOME = home
-const { apply } = await import('../index.js')
+const { apply } = await import('../dist/package/index.js')
 const sessionId = 'preview'
 const drawings = [
   {

@@ -6,6 +6,10 @@
  */
 
 /** 本文件用到的 React 钩子最小面(DMSH 宿主提供 react 运行时)。 */
+// 类型查询会在编译时擦除，侧栏仍能作为宿主的普通脚本加载。
+type FrameRequest = import('./frame-requests.js').FrameRequest
+type ContextRequest = import('./frame-requests.js').ContextRequest
+
 interface ReactLike {
   createElement: (
     type: unknown,
@@ -432,7 +436,7 @@ interface DshModuleLoader {
       const handled = useRef<string | undefined>(undefined)
       const latestContext = useRef<CadMessage | null>(null)
       const pendingContext = useRef<{
-        request: { requestId: number; revision?: number; kind: string }
+        request: ContextRequest
         source: Drawing
         automaticName?: string
       } | null>(null)
@@ -482,8 +486,8 @@ interface DshModuleLoader {
             : status
 
       /** 向查看器 iframe 发消息。iframe 未就绪时挂起到队列,cad.ready 后补发,避免裸 postMessage 抛错。 */
-      const queuedFrames = useRef<CadMessage[]>([])
-      function sendFrame(message: CadMessage, transfer?: Transferable[]) {
+      const queuedFrames = useRef<ContextRequest[]>([])
+      function sendFrame(message: FrameRequest, transfer?: Transferable[]) {
         const contentWindow = frame.current?.contentWindow
         if (contentWindow) {
           try {
@@ -530,12 +534,19 @@ interface DshModuleLoader {
           setContextStatus('draftUnavailable')
           return
         }
-        if (!sourceReady || pendingContext.current) return
-        const request = {
+        const revision = cadContext?.revision
+        if (
+          !sourceReady ||
+          !active ||
+          revision === undefined ||
+          pendingContext.current
+        )
+          return
+        const request: ContextRequest = {
           type: 'cad.context-request',
           requestId: ++sequence.current,
-          attachmentId: active!.attachmentId,
-          revision: cadContext!.revision,
+          attachmentId: active.attachmentId,
+          revision,
           kind
         }
         pendingContext.current = {

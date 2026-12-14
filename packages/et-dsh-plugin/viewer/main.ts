@@ -21,6 +21,11 @@ import ElementPlus from 'element-plus'
 import { createApp, h } from 'vue'
 
 import MlCadViewer from '../../cad-editor/src/component/MlCadViewer.vue'
+import type {
+  ContextRequest,
+  FrameRequest,
+  OpenDrawingRequest
+} from '../frame-requests.js'
 import {
   MAX_OBJECT_IDS,
   selectedBounds,
@@ -57,18 +62,37 @@ interface CadContext {
   tooMany?: boolean
 }
 
-/** 侧栏发给查看器的打开/上下文请求。 */
-interface OpenRequest {
-  type: string
-  requestId?: number
-  attachmentId?: string
-  name?: string
-  bytes?: ArrayBuffer
-  kind?: string
-  revision?: number
+/** 核对消息字段，避免把不完整的请求送进 CAD 命令。 */
+function isFrameRequest(value: unknown): value is FrameRequest {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('type' in value) ||
+    !('requestId' in value) ||
+    typeof value.requestId !== 'number' ||
+    !('attachmentId' in value) ||
+    typeof value.attachmentId !== 'string'
+  )
+    return false
+  if (value.type === 'cad.context-request')
+    return (
+      'revision' in value &&
+      typeof value.revision === 'number' &&
+      'kind' in value &&
+      typeof value.kind === 'string'
+    )
+  return (
+    value.type === 'cad.open' &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    /\.(dwg|dxf)$/i.test(value.name) &&
+    (!('bytes' in value) ||
+      value.bytes === undefined ||
+      value.bytes instanceof ArrayBuffer)
+  )
 }
 
-let pending: OpenRequest | undefined
+let pending: OpenDrawingRequest | undefined
 let opening = false
 let download: AbortController | undefined
 const documents = new Map<string, AcApDocument>()
@@ -155,7 +179,7 @@ function createPickConfirmation(manager: AcApDocManager) {
 }
 
 /** 在收到明确请求后按当前文档重新取值,避免用侧栏缓存的选集写草稿。 */
-function sendSnapshot(manager: AcApDocManager, request: OpenRequest) {
+function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
   const { requestId, kind } = request
   const { attachmentId, bboxWcs, pointWcs, objectIds } = readContext(manager)
   const selection =
@@ -197,14 +221,14 @@ async function openPending() {
     while (pending) {
       const { attachmentId, name, requestId, bytes: suppliedBytes } = pending
       pending = undefined
-      const doc = documents.get(attachmentId!)
+      const doc = documents.get(attachmentId)
       try {
         if (!doc || !(await manager.activateDocument(doc))) {
           let bytes = suppliedBytes
           if (!bytes) {
             download = new AbortController()
             const response = await fetch(
-              `../attachment/${encodeURIComponent(sessionId!)}/${encodeURIComponent(attachmentId!)}`,
+              `../attachment/${encodeURIComponent(sessionId!)}/${encodeURIComponent(attachmentId)}`,
               { signal: download.signal }
             )
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -214,11 +238,11 @@ async function openPending() {
           if (pending) continue
           // 附件 URL 末段是 ID,格式识别需要原始文件名。
           const options = await manager.resolveOpenDocumentDefaults()
-          if (!(await manager.openDocument(name!, bytes, options))) {
+          if (!(await manager.openDocument(name, bytes, options))) {
             throw new Error('CAD document could not be opened')
           }
-          documents.set(attachmentId!, manager.curDocument)
-          attachmentIds.set(manager.curDocument, attachmentId!)
+          documents.set(attachmentId, manager.curDocument)
+          attachmentIds.set(manager.curDocument, attachmentId)
         }
         reply({ type: 'cad.opened', requestId })
       } catch (error) {
@@ -240,21 +264,12 @@ function onCreate() {
   const manager = AcApDocManager.instance
   window.addEventListener('message', event => {
     if (event.origin !== origin || event.source !== window.parent) return
-    const message = event.data as OpenRequest
-    if (sessionId && message?.type === 'cad.context-request') {
+    const message: unknown = event.data
+    if (!sessionId || !isFrameRequest(message)) return
+    if (message.type === 'cad.context-request') {
       sendSnapshot(manager, message)
       return
     }
-    if (
-      !sessionId ||
-      message?.type !== 'cad.open' ||
-      typeof message.attachmentId !== 'string' ||
-      typeof message.name !== 'string' ||
-      (message.bytes !== undefined &&
-        !(message.bytes instanceof ArrayBuffer)) ||
-      !/\.(dwg|dxf)$/i.test(message.name)
-    )
-      return
     pending = message
     download?.abort()
     void openPending()

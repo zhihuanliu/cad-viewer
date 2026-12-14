@@ -9,7 +9,7 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
   process.env.DSH_HOME = home
   const drawing = join(home, 'drawing.dwg')
   await writeFile(drawing, Buffer.from('DWG fixture'))
-  const { apply } = await import('../index.js?local-path-test')
+  const { apply } = await import('../dist/package/index.js?local-path-test')
   const routes = new Map()
   let onEvent
   apply({
@@ -74,4 +74,31 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
   const response = await routes.get('/et-dsh/attachment').resource(request)
   assert.equal(response.status, 200)
   assert.equal(await response.text(), 'DWG fixture')
+
+  const previousIndex = await readFile(indexFile, 'utf8')
+  const event = {
+    type: 'user/message',
+    data: {
+      source: { kind: 'user' },
+      content: [
+        { type: 'file', attachment: { attachmentId: 'new', name: 'new.dxf' } }
+      ]
+    }
+  }
+  const list = () =>
+    routes.get('/et-dsh/attachments').resource(
+      new Request('http://localhost/et-dsh/attachments/session-test')
+    )
+  for (const invalidIndex of ['{"incomplete":', '{}']) {
+    await writeFile(indexFile, invalidIndex)
+    await onEvent({ id: 'session-test' }, event)
+    assert.equal(await readFile(indexFile, 'utf8'), invalidIndex)
+    assert.equal((await list()).status, 500)
+  }
+  await writeFile(indexFile, previousIndex)
+  await onEvent({ id: 'session-test' }, event)
+  assert.deepEqual(
+    (await (await list()).json()).map(ref => ref.attachmentId),
+    [...refs.map(ref => ref.attachmentId), 'new']
+  )
 })

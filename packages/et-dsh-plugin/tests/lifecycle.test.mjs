@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { apply } from '../index.js'
+import { apply } from '../dist/package/index.js'
 
 test('routes leave with the Cordis plugin scope and can be registered again', () => {
   const routes = new Set()

@@ -258,7 +258,7 @@ export function applyChangeGroup(db: AcDbDatabase, group: ChangeGroup) {
 }
 
 /**
- * 按给定的已接受组 ID 顺序应用结构化改动。
+ * 按原始改动顺序应用结构化改动，已接受组 ID 只用于筛选。
  */
 export function applyChanges(
   db: AcDbDatabase,

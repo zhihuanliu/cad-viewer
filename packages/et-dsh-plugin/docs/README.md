@@ -18,17 +18,17 @@ pnpm --filter @local/et-dsh-plugin pack:universal
 
 | 入口 | 安装时使用的位置 |
 | --- | --- |
-| DSH 桌面版 | 使用本机解包后的插件目录，也可以引用已构建的源码目录。 |
+| DSH 桌面版 | 使用本机解包后的插件目录，也可以引用本地构建生成的 `dist/package`。 |
 | DSH 网页版 | 在运行 DSH Host 的机器上解包，在「插件 → 添加插件」的安装输入框填写该目录的绝对路径。容器部署填写容器内可见的路径。默认解包会产生 `package/`，此时路径写到 `package/`；使用上面的去首层命令则填写目标目录。 |
 | 万悟 Flash | 解包到版本目录，核对 `plugins.business`，重新构建开发环境。详见[Flash 集成与验收](./flash-integration.md)。 |
 
-本地源码开发时，可以单独生成 `viewer/dist/`：
+本地源码开发时，运行构建生成完整的安装目录：
 
 ```sh
 pnpm --filter @local/et-dsh-plugin build
 ```
 
-在 DSH 使用 `plugin_manager` 的 `install_bundle` 操作安装构建后的插件目录 `packages/et-dsh-plugin`。已从本地目录安装时，可在 DSH 创作者模式的聊天框中让助手将该插件条目先禁用、再启用。启用成功后刷新 DSH 网页，再点击图纸附件。可复制的操作指令见[开发手册第一节](./developer-manual.md)。
+在 DSH 使用 `plugin_manager` 的 `install_bundle` 操作安装 `packages/et-dsh-plugin/dist/package`。如果此插件此前直接从 `packages/et-dsh-plugin` 安装，请将安装位置更新为构建目录。此后重新构建时，可禁用再启用插件使 DSH 重载构建产物。启用后刷新 DSH 网页，再点击图纸附件。
 
 ## 使用
 

@@ -21,7 +21,7 @@ import {
   AcGePoint2d
 } from '@mlightcad/data-model'
 
-import { generateStructuredCandidate } from '../host/test-extension.js'
+import { generateStructuredCandidate } from '../dist/package/host/test-extension.js'
 import {
   addTaskRef,
   adoptCandidate,
@@ -30,7 +30,7 @@ import {
   getVersionFile,
   registerDrawing,
   restoreVersion
-} from '../host/vault.js'
+} from '../dist/package/host/vault.js'
 import { applyChanges, exportDxfBytes } from '../viewer/changes.ts'
 
 const LOG = []

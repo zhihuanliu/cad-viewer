@@ -15,6 +15,7 @@ import {
   ensureLayer,
   exportDxfBytes
 } from '../viewer/changes.ts'
+import { entityBounds } from '../viewer/task.ts'
 
 function makeDatabase() {
   const db = new AcDbDatabase()
@@ -114,6 +115,29 @@ test('accepted-group filtering applies only chosen groups', () => {
   const box = lineCoords(db, id)
   assert.equal(box.minX, 7)
   assert.equal(box.maxX, 17)
+})
+
+test('accepted groups keep their original execution order', () => {
+  const { db } = makeDatabase()
+  const changes = ['first', 'second'].map(groupId => ({ groupId, ops: [] }))
+  assert.deepEqual(applyChanges(db, changes, ['second', 'first']).applied, [
+    'first',
+    'second'
+  ])
+})
+
+test('entity bounds merge both formats and ignore invalid coordinates', () => {
+  const extents = {
+    first: { min: { x: 0, y: 0 }, max: { x: 2, y: 2 } },
+    second: { minPoint: { x: 1, y: 1 }, maxPoint: { x: 5, y: 3 } },
+    invalid: { min: { x: 0, y: NaN }, max: { x: 20, y: 20 } }
+  }
+  assert.deepEqual(
+    entityBounds(Object.keys(extents), {
+      getEntityById: id => ({ geometricExtents: extents[id] })
+    }),
+    { min: { x: 0, y: 0 }, max: { x: 5, y: 3 } }
+  )
 })
 
 test('a failing group reports an error and does not stop later independent groups', () => {

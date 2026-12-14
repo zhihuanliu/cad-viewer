@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm'
 
 test('sidebar preserves attachment identity and reads workspace references without sending', async () => {
   const source = await readFile(
-    new URL('../client.js', import.meta.url),
+    new URL('../dist/package/client.js', import.meta.url),
     'utf8'
   )
   const origin = 'http://dsh.test'
@@ -362,7 +362,7 @@ test('draft attachment clicks select the exact File from the scoped composer rai
     }
   }
   runInNewContext(
-    await readFile(new URL('../client.js', import.meta.url), 'utf8'),
+    await readFile(new URL('../dist/package/client.js', import.meta.url), 'utf8'),
     {
       window: {
         location: {},
@@ -427,7 +427,7 @@ test('draft attachment clicks select the exact File from the scoped composer rai
 
 test('HTTP worker hashes the original file bytes without Web Crypto', async () => {
   const worker = await readFile(
-    new URL('../viewer/draft-file.js', import.meta.url),
+    new URL('../dist/package/viewer/draft-file.js', import.meta.url),
     'utf8'
   )
   const fallback = await readFile(

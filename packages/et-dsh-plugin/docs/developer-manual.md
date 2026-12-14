@@ -17,7 +17,7 @@ pnpm --filter @local/et-dsh-plugin test:browser
 
 `--filter` 通过包名选择工作区项目。第一组测试可直接运行。浏览器测试会启动临时 HTTP 服务，从构建目录加载页面，因此要先构建。测试使用 Playwright 的 Chromium，如果使用本机 Chrome 或 Edge，可将环境变量 `ET_DSH_TEST_BROWSER` 设为浏览器可执行文件的完整路径。
 
-首次安装时，在 DSH 中让助手使用 `plugin_manager` 的 `install_bundle` 操作安装 `packages/et-dsh-plugin` 的绝对路径。
+首次安装时，在 DSH 中让助手使用 `plugin_manager` 的 `install_bundle` 操作安装 `packages/et-dsh-plugin/dist/package` 的绝对路径。安装过源码根目录的本地插件需更新到这个构建目录。
 
 **已从本地目录安装，修改代码后如何生效？**
 

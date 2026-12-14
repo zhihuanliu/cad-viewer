@@ -13,17 +13,17 @@
     "test:browser": "node tests/preview.browser.mjs"
   },
   "exports": {
-    ".": "./index.js",
-    "./client": "./client.js",
+    ".": "./dist/package/index.js",
+    "./client": "./dist/package/client.js",
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
-    "host/*.js",
-    "client.js",
+    "dist/package/index.js",
+    "dist/package/host/*.js",
+    "dist/package/client.js",
     "cordis.patch.yml",
-    "viewer/dist/**",
-    "static/cad-data/**",
+    "dist/package/viewer/dist/**",
+    "dist/package/static/cad-data/**",
     "locale/*.json",
     "docs/*.md",
     "icon.svg"
