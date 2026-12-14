@@ -281,7 +281,8 @@ function onCreate() {
 createApp({
   render: () =>
     h(MlCadViewer, {
-      baseUrl: 'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/',
+      // 使用绝对同源地址，让文字渲染 Worker 也能定位到插件路由。
+      baseUrl: new URL('./cad-data/', window.location.href).href,
       mode,
       useMainThreadDraw: false,
       onCreate

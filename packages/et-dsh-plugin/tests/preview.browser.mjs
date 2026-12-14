@@ -1,10 +1,12 @@
 /** 在浏览器内验证 DSH 静态路由、DWG/DXF 打开协议和工具栏。 */
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 
 import { chromium } from 'playwright'
 
@@ -92,20 +94,28 @@ try {
     ]
   })
   const page = await browser.newPage({ locale: 'en-US' })
-  // 线条图纸不需要字体。固定资源清单，避免测试依赖字体 CDN。
-  await page.route(
-    'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/fonts/fonts.json',
-    route =>
-      route.fulfill({
-        json: [],
-        headers: { 'Access-Control-Allow-Origin': '*' }
-      })
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const fontsUrl = `${origin}/et-dsh/viewer/cad-data/fonts/`
+  const externalRequests = []
+  await page.route(/^https?:\/\//, route => {
+    const url = route.request().url()
+    if (new URL(url).origin === origin) return route.continue()
+    externalRequests.push(url)
+    return route.abort()
+  })
+  const catalogResponse = await page.request.get(`${fontsUrl}fonts.json`)
+  assert.ok(catalogResponse.ok())
+  const [font] = await catalogResponse.json()
+  const fontResponse = await page.request.get(
+    new URL(encodeURIComponent(font.file), fontsUrl).href
   )
+  assert.ok(fontResponse.ok())
+  assert.ok((await fontResponse.body()).length > 0)
   page.on('pageerror', error => console.error(error))
   page.on('console', message => {
     if (message.type() === 'error') console.error(message.text())
   })
-  await page.goto(`http://127.0.0.1:${server.address().port}`)
+  await page.goto(origin)
   const localBytes = await readFile(drawings[0].path)
   const expectedId =
     'sha256:' + createHash('sha256').update(localBytes).digest('hex')
@@ -361,6 +371,7 @@ try {
     ),
     'cad.opened'
   )
+  assert.deepEqual(externalRequests, [])
   console.log(
     'Opened DXF, DWG, and an unindexed workspace drawing, and exercised the pick confirmation bar.'
   )

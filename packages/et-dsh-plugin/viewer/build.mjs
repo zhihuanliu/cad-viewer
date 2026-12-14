@@ -11,6 +11,7 @@ import {
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
 import { build } from 'vite'
 
 import {
@@ -23,6 +24,50 @@ const root = fileURLToPath(new URL('.', import.meta.url))
 const pluginRoot = fileURLToPath(new URL('../', import.meta.url))
 const installRoot = join(pluginRoot, 'dist/package')
 const viewerOutput = join(installRoot, 'viewer/dist')
+const fontsRoot = join(pluginRoot, 'static/cad-data/fonts')
+const fontCatalog = JSON.parse(
+  await readFile(join(fontsRoot, 'fonts.json'), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    throw new Error(
+      'Missing static/cad-data/fonts/fonts.json. See static/cad-data/README.md.'
+    )
+  })
+)
+if (!Array.isArray(fontCatalog) || fontCatalog.length === 0) {
+  throw new Error('The offline CAD font catalog must be a non-empty array.')
+}
+// CJK 字体会按需加载分片，只有整字体文件可用还不足以支持离线预览。
+const fontFiles = fontCatalog.flatMap(({ file, sliced }) =>
+  sliced
+    ? [
+        file,
+        sliced.manifest,
+        ...Array.from({ length: sliced.count }, (_, index) =>
+          sliced.slices.replace('{nn}', String(index).padStart(2, '0'))
+        )
+      ]
+    : [file]
+)
+await Promise.all(
+  fontFiles.map(async file => {
+    if (
+      typeof file !== 'string' ||
+      !file ||
+      file.includes('..') ||
+      /[\\:%?#]/.test(file) ||
+      file.startsWith('/')
+    ) {
+      throw new Error(`Invalid filename in CAD font catalog: ${file}`)
+    }
+    const info = await stat(join(fontsRoot, file)).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      throw new Error(`Missing offline CAD font: ${file}`)
+    })
+    if (!info.isFile() || info.size === 0) {
+      throw new Error(`Invalid offline CAD font: ${file}`)
+    }
+  })
+)
 const packages = fileURLToPath(new URL('../../', import.meta.url))
 const fromDemo = createRequire(join(packages, 'cad-editor-demo/package.json'))
 const { default: vue } = await import(
