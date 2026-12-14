@@ -44,9 +44,9 @@ pnpm --filter @local/et-dsh-plugin test:browser
 
 | 环境                      | 入口                                                                   | 持有的数据与能力                                                |
 | ------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------- |
-| DSH Host（Node.js）       | [index.js](../index.js)、[host/attachments.js](../host/attachments.js) | 能访问磁盘、接收会话事件、调用附件服务，并通过 HTTP 返回资源    |
-| DSH Client（侧栏，React） | [client.js](../client.js)                                              | 知道当前会话、用户点击的附件或文件地址，以及当前草稿的插入接口  |
-| Viewer（iframe 内，Vue）  | [viewer/main.js](../viewer/main.js)                                    | 持有 CAD 文档、画布、选择集和批注，能把用户的选择转换为图纸坐标 |
+| DSH Host（Node.js）       | [index.ts](../index.ts)、[host/attachments.ts](../host/attachments.ts) | 能访问磁盘、接收会话事件、调用附件服务，并通过 HTTP 返回资源    |
+| DSH Client（侧栏，React） | [client.ts](../client.ts)                                              | 知道当前会话、用户点击的附件或文件地址，以及当前草稿的插入接口  |
+| Viewer（iframe 内，Vue）  | [viewer/main.ts](../viewer/main.ts)                                    | 持有 CAD 文档、画布、选择集和批注，能把用户的选择转换为图纸坐标 |
 
 iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。侧栏用 React 渲染下拉框，子页面用 Vue 挂载 `MlCadViewer`。两端通过 `postMessage` 发送普通数据。两端分别核对消息来源的窗口和 origin（协议、主机、端口），同一 DSH 页面里其他 iframe 的消息也会被过滤。
 
@@ -88,7 +88,7 @@ iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。
 
 **工作区读取**。浏览器通过 `readWorkspaceFile` 调用 `ctx.remote.workspaceFiles.readBytes`。大文件可能分多次返回：`offset` 表示这块从文件的第几个字节开始，`version` 标识读取的文件版本，`eof` 表示最后一块。有总长度时预分配 `Uint8Array`，没有时先保存各块，读完再合并。比如已收到 4096 字节，下一块就必须从 4096 开始且版本一致；中途变更、空块无进展或最终长度错误都会使打开失败。
 
-**待发送上传附件**。[client.js](../client.js) 在 `conversation.input.left` 插槽内监听当前输入框，按卡片位置和当前草稿的附件顺序定位文件，点击移除或重试按钮仍由宿主处理。[draft-file.js](../viewer/draft-file.js) 在工作线程里读取原始字节并计算 SHA-256。支持 Web Crypto 时使用浏览器实现，普通 HTTP 环境可使用包内的 `fast-sha256.js`。引用写入内容 ID，浏览器的草稿 ID 只在定位本次添加的文件时使用。
+**待发送上传附件**。[client.ts](../client.ts) 在 `conversation.input.left` 插槽内监听当前输入框，按卡片位置和当前草稿的附件顺序定位文件，点击移除或重试按钮仍由宿主处理。[draft-file.js](../viewer/draft-file.ts) 在工作线程里读取原始字节并计算 SHA-256。支持 Web Crypto 时使用浏览器实现，普通 HTTP 环境可使用包内的 `fast-sha256.js`。引用写入内容 ID，浏览器的草稿 ID 只在定位本次添加的文件时使用。
 
 **传递与解析**。待发送上传附件和工作区直读都通过 `postMessage` 将 `ArrayBuffer` 转给 iframe。已发送的索引附件只传 ID 和原文件名，由 iframe 按需读取字节。三种入口均保留原文件名，供查看器按扩展名识别格式。
 
@@ -98,7 +98,7 @@ iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。
 
 ## 5. 怎样把画布上的选择说清楚
 
-先区分四个概念，再阅读 [viewer/context.js](../viewer/context.js)。
+先区分四个概念，再阅读 [viewer/context.ts](../viewer/context.ts)。
 
 - **图元**是 DWG/DXF 数据库里的对象，例如一段线。选择集包含对象 ID，这些 ID 必须结合原图解释。**批注**是审阅时加的标记，例如云线框、图章；查看器通过批注存储读取其几何形状。
 - **布局**决定当前显示哪组对象。模型空间承载绘图几何，图纸空间用于出图排版。块表记录（BTR）是数据库中容纳一组对象的记录。这里比较当前布局的 BTR ID 与模型空间 BTR ID，并通过图元的 `ownerId` 验证归属。
@@ -111,7 +111,7 @@ iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。
 | 文字、图章、符号批注 | `pointWcs`  | 取插入点的两个有限坐标，零和负数均有效                                             |
 | 模型空间图元         | `objectIds` | 原始选择超过 200 个时提示缩小范围；限额内再过滤临时 ID、无法解析的 ID 和布局外对象 |
 
-[viewer/pick.js](../viewer/pick.js) 管理画布确认条。可用批注优先于图元。活动命令期间隐藏确认条，防止测量或绘制过程中的临时选择进入草稿。点取消时记住当前选区并保留 CAD 选择；改变选择后可再次确认。点确认时先请求快照，Viewer 发出有效快照后才清理相应选择。
+[viewer/pick.ts](../viewer/pick.ts) 管理画布确认条。可用批注优先于图元。活动命令期间隐藏确认条，防止测量或绘制过程中的临时选择进入草稿。点取消时记住当前选区并保留 CAD 选择；改变选择后可再次确认。点确认时先请求快照，Viewer 发出有效快照后才清理相应选择。
 
 ## 6. 从“加入聊天”到草稿，逐条读协议
 
@@ -163,10 +163,10 @@ sequenceDiagram
 
 | 想修改的行为           | 从哪里开始                                                                    | 如何验证                                                          |
 | ---------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 识别新消息中的图纸引用 | `host/attachments.js` 的 `drawingRefs`                                        | 在本地路径测试中增加真实形状的消息块，查列表与读取结果            |
-| 改变选区的几何规则     | `viewer/context.js`，同时检查 `pickState`、`readContext` 和 Client 的快照校验 | 先用纯函数测试写出预期，再用浏览器实际选择                        |
-| 修改侧栏状态或草稿文案 | `client.js` 的 `messages` | 在 DSH 中分别切换中文和英文，检查状态与提示 |
-| 修改画布确认条         | `viewer/pick.js`、`viewer/viewer.css`、`viewer/locale.js`                     | 重建后测试确认、取消、切图和活动命令                              |
+| 识别新消息中的图纸引用 | `host/attachments.ts` 的 `drawingRefs`                                        | 在本地路径测试中增加真实形状的消息块，查列表与读取结果            |
+| 改变选区的几何规则     | `viewer/context.ts`，同时检查 `pickState`、`readContext` 和 Client 的快照校验 | 先用纯函数测试写出预期，再用浏览器实际选择                        |
+| 修改侧栏状态或草稿文案 | `client.ts` 的 `messages` | 在 DSH 中分别切换中文和英文，检查状态与提示 |
+| 修改画布确认条         | `viewer/pick.ts`、`viewer/viewer.css`、`viewer/locale.ts`                     | 重建后测试确认、取消、切图和活动命令                              |
 | 修改安装信息           | `package.json`、`cordis.patch.yml`、`locale/*.json`                           | 检查分发文件清单，在 DSH 重载后检查插件、Tab 和插槽是否各出现一次 |
 
 ## 8. 用测试和可观察的现象排查
@@ -179,7 +179,7 @@ sequenceDiagram
 | [draft.test.mjs](../tests/draft.test.mjs)           | Node VM，模拟 React hooks 和宿主插槽      | 同名歧义、工作区直读、迟到消息和草稿插入是否按约定处理？ |
 | [preview.browser.mjs](../tests/preview.browser.mjs) | 临时 HTTP Host、真实 Chromium 与 CAD 页面 | DXF/DWG、文档切换、真实选区、确认和取消能否串起来？      |
 
-**画布出现但没有图纸**。先检查 `cad.ready`。待发送上传卡片检查 `viewer/draft-file.js` 加载和本地文件读取；桌面工作区路径引用检查会话权限和分块读取；已发送附件检查索引匹配和单图字节请求。图纸打开成功时 Viewer 发出 `cad.opened`。
+**画布出现但没有图纸**。先检查 `cad.ready`。待发送上传卡片检查 `/et-dsh/viewer/draft-file.js` 加载和本地文件读取；桌面工作区路径引用检查会话权限和分块读取；已发送附件检查索引匹配和单图字节请求。图纸打开成功时 Viewer 发出 `cad.opened`。
 
 **DXF 可以打开，DWG 失败**。在 iframe 的 Network 中检查 `libredwg-parser-worker.js` 与 `libredwg-web.wasm` 的实际 URL、状态码与响应类型。构建或安装遗漏其中一项时，入口 HTML 仍可能正常展示。
 

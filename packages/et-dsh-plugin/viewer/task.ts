@@ -1,0 +1,92 @@
+/**
+ * 任务相关画布逻辑:任务绑定、带用途引用定位、结构化改动的几何换算。
+ * 纯函数部分可在 Node 中单测。
+ */
+
+/** 图元几何的 {min, max} 角点形状(data-model geometricExtents)。 */
+export interface ExtentsBox {
+  min: { x: number; y: number }
+  max: { x: number; y: number }
+}
+
+/**
+ * 由模型空间图元 ID 计算 WCS 轴对齐包围盒。
+ * 这里只依赖 blockTable.getEntityById 返回的 geometricExtents({min, max} 角点),
+ * 以便浏览器外的单元测试用记录模拟。
+ */
+export function entityBounds(
+  ids: string[],
+  blockTable: {
+    getEntityById: (id: string) =>
+      | {
+          geometricExtents?: ExtentsBox & {
+            minPoint?: { x: number; y: number }
+            maxPoint?: { x: number; y: number }
+          }
+        }
+      | undefined
+  }
+): ExtentsBox | undefined {
+  let box: ExtentsBox | undefined
+  for (const id of ids) {
+    const entity = blockTable.getEntityById(id)
+    const extents = entity?.geometricExtents
+    // 实体包围盒角点同时可能是 {min,max} 或 {minPoint,maxPoint},两种形状都收。
+    const min = extents?.min ?? extents?.minPoint
+    const max = extents?.max ?? extents?.maxPoint
+    if (!min || !max || !Number.isFinite(min.x) || !Number.isFinite(max.y)) {
+      continue
+    }
+    box = box
+      ? {
+          min: {
+            x: Math.min(box.min.x, min.x),
+            y: Math.min(box.min.y, min.y)
+          },
+          max: {
+            x: Math.max(box.max.x, max.x),
+            y: Math.max(box.max.y, max.y)
+          }
+        }
+      : { min: { x: min.x, y: min.y }, max: { x: max.x, y: max.y } }
+  }
+  if (!box || !(box.min.x < box.max.x && box.min.y < box.max.y))
+    return undefined
+  return box
+}
+
+/** cad-context/v1 选区:bboxWcs | pointWcs | objectIds。 */
+export interface ContextSelection {
+  bboxWcs?: number[]
+  pointWcs?: number[]
+  objectIds?: string[]
+}
+
+/**
+ * 把引用选区换算成可缩放的包围盒;单点退化为小方框。
+ */
+export function referenceBounds(
+  selection: ContextSelection | undefined,
+  blockTable: Parameters<typeof entityBounds>[1]
+): ExtentsBox | undefined {
+  if (!selection) return undefined
+  if (Array.isArray(selection.bboxWcs) && selection.bboxWcs.length === 4) {
+    const [minX, minY, maxX, maxY] = selection.bboxWcs
+    if (minX < maxX && minY < maxY)
+      return { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } }
+  }
+  if (Array.isArray(selection.pointWcs) && selection.pointWcs.length === 2) {
+    const [x, y] = selection.pointWcs
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      const pad = 1
+      return {
+        min: { x: x - pad, y: y - pad },
+        max: { x: x + pad, y: y + pad }
+      }
+    }
+  }
+  if (Array.isArray(selection.objectIds) && selection.objectIds.length) {
+    return entityBounds(selection.objectIds, blockTable)
+  }
+  return undefined
+}

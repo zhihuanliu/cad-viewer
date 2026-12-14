@@ -1,0 +1,25 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "moduleDetection": "legacy",
+    "allowImportingTsExtensions": false,
+    "isolatedModules": false,
+    "noEmit": false,
+    "outDir": ".",
+    "declaration": false,
+    "sourceMap": false,
+    "verbatimModuleSyntax": false
+  },
+  "include": [
+    "index.ts",
+    "client.ts",
+    "host/**/*.ts",
+    "viewer/draft-file.ts"
+  ],
+  "exclude": [
+    "viewer/main.ts",
+    "viewer/env.d.ts"
+  ]
+}

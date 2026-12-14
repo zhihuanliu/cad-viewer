@@ -1,19 +1,24 @@
 /**
- * ET 图纸交互插件（Host 侧）。
+ * ET 图纸交互插件(Host 侧)。
  *
- * 职责：
- * 1. 订阅会话事件，收集用户上传的 DWG/DXF 附件引用（FileAttachmentRef），
+ * 职责:
+ * 1. 订阅会话事件,收集用户上传的 DWG/DXF 附件引用(FileAttachmentRef),
  *    按会话索引并落盘到 $DSH_HOME/et-cad/attachments/<sessionId>.json。
- * 2. 注册 webServer 资源路由（全部为 prefix 匹配，参数从 pathname 自行解析）：
- *    - /et-dsh/viewer/*   ：开源 CAD 查看器及插件自带的图纸资源。
- *    - /et-dsh/attachment/<sessionId>/<attachmentId> ：附件字节流（经 ctx.attachments）。
- *    - /et-dsh/attachments/<sessionId>   ：会话附件引用列表（供客户端侧栏渲染）。
+ * 2. 注册 webServer 资源路由(全部为 prefix 匹配,参数从 pathname 自行解析):
+ *    - /et-dsh/viewer/*   :开源 CAD 查看器及插件自带的图纸资源。
+ *    - /et-dsh/attachment/<sessionId>/<attachmentId> :附件字节流(经 ctx.attachments)。
+ *    - /et-dsh/attachments/<sessionId>   :会话附件引用列表(供客户端侧栏渲染)。
  */
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { observeAttachments, readAttachmentIndex } from './host/attachments.js'
+import type {
+  DshHostContext,
+  FileAttachmentRef,
+  ServerRouteRegistration
+} from './host/types.js'
 
 export const inject = ['attachments', 'webServer']
 
@@ -23,7 +28,7 @@ const CAD_DATA_ROOT = fileURLToPath(
   new URL('./static/cad-data/', import.meta.url)
 )
 
-const MIME = {
+const MIME: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -47,20 +52,20 @@ const MIME = {
   '.map': 'application/json; charset=utf-8'
 }
 
-function contentTypeFor(filePath) {
+function contentTypeFor(filePath: string) {
   return MIME[extname(filePath).toLowerCase()] ?? 'application/octet-stream'
 }
 
-function pathnameOf(request) {
+function pathnameOf(request: Request) {
   return new URL(request.url || '/', 'http://localhost').pathname
 }
 
-function methodOf(request) {
+function methodOf(request: Request) {
   return (request.method ?? 'GET').toUpperCase()
 }
 
 /** 从查看器构建目录或 CAD 数据目录返回资源。 */
-async function serveStatic(request, urlPath) {
+async function serveStatic(request: Request, urlPath: string) {
   const method = methodOf(request)
   if (method !== 'GET' && method !== 'HEAD') {
     return new Response('method not allowed', { status: 405 })
@@ -72,7 +77,7 @@ async function serveStatic(request, urlPath) {
     })
   }
   const rel = urlPath.slice(VIEWER_PREFIX.length + 1)
-  let decodedRel
+  let decodedRel: string
   try {
     decodedRel = decodeURIComponent(rel || 'index.html')
   } catch {
@@ -93,7 +98,7 @@ async function serveStatic(request, urlPath) {
     return new Response('not found', { status: 404 })
   }
   const body = method === 'HEAD' ? null : await readFile(filePath)
-  return new Response(body, {
+  return new Response(body as unknown as BodyInit, {
     status: 200,
     headers: {
       'Content-Type': contentTypeFor(filePath),
@@ -103,8 +108,8 @@ async function serveStatic(request, urlPath) {
   })
 }
 
-function registerRoute(ctx, route) {
-  // 让 Cordis 调用注销函数，避免重载后同一路由注册两次。
+function registerRoute(ctx: DshHostContext, route: ServerRouteRegistration) {
+  // 让 Cordis 调用注销函数,避免重载后同一路由注册两次。
   ctx.effect(
     () => ctx.webServer.register(route),
     `et-dsh-plugin: ${route.path}`
@@ -112,11 +117,11 @@ function registerRoute(ctx, route) {
 }
 
 /** 挂载会话监听器和图纸资源路由。 */
-export function apply(ctx) {
+export function apply(ctx: DshHostContext) {
   observeAttachments(ctx)
 
-  // DSH 按前缀匹配，插件仍需区分相邻路由段。
-  const matchesPrefixSegment = (pathname, prefix) =>
+  // DSH 按前缀匹配,插件仍需区分相邻路由段。
+  const matchesPrefixSegment = (pathname: string, prefix: string) =>
     pathname === prefix || pathname.startsWith(prefix + '/')
 
   registerRoute(ctx, {
@@ -131,7 +136,7 @@ export function apply(ctx) {
     }
   })
 
-  // 附件字节流（/et-dsh/attachment/<sessionId>/<attachmentId>）
+  // 附件字节流(/et-dsh/attachment/<sessionId>/<attachmentId>)
   registerRoute(ctx, {
     kind: 'prefix',
     path: '/et-dsh/attachment',
@@ -146,20 +151,21 @@ export function apply(ctx) {
       }
       const parts = pathname.split('/').filter(Boolean) // ['et-dsh','attachment',sid,aid]
       if (parts.length < 4) return new Response('bad request', { status: 400 })
-      let sessionId, attachmentId
+      let sessionId: string
+      let attachmentId: string
       try {
         sessionId = decodeURIComponent(parts[2])
         attachmentId = decodeURIComponent(parts[3])
       } catch {
         return new Response('bad request', { status: 400 })
       }
-      // 附件必须属于该会话（在索引中查找），避免跨会话引用。
+      // 附件必须属于该会话(在索引中查找),避免跨会话引用。
       const index = await readAttachmentIndex(sessionId)
       const ref = index.find(entry => entry.attachmentId === attachmentId)
       if (!ref)
         return new Response('attachment not found for session', { status: 404 })
       try {
-        const chunks = []
+        const chunks: Buffer[] = []
         if (ref.path) {
           chunks.push(await readFile(ref.path))
         } else {
@@ -168,14 +174,17 @@ export function apply(ctx) {
           }
         }
         const body = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
-        return new Response(method === 'HEAD' ? null : body, {
-          status: 200,
-          headers: {
-            'Content-Type': contentTypeFor(ref.name),
-            'Content-Length': String(ref.bytes ?? body.byteLength),
-            'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(ref.name)}`
+        return new Response(
+          method === 'HEAD' ? null : (body as unknown as BodyInit),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': contentTypeFor(ref.name),
+              'Content-Length': String(ref.bytes ?? body.byteLength),
+              'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(ref.name)}`
+            }
           }
-        })
+        )
       } catch (error) {
         console.warn('[et-dsh] attachment read failed', error)
         return new Response('attachment read failed', { status: 500 })
@@ -183,7 +192,7 @@ export function apply(ctx) {
     }
   })
 
-  // 会话附件引用列表（GET）
+  // 会话附件引用列表(GET)
   registerRoute(ctx, {
     kind: 'prefix',
     path: '/et-dsh/attachments',
@@ -198,7 +207,7 @@ export function apply(ctx) {
       }
       const sessionId = pathname.split('/').filter(Boolean)[2]
       if (!sessionId) return new Response('bad request', { status: 400 })
-      const list = await readAttachmentIndex(sessionId)
+      const list: FileAttachmentRef[] = await readAttachmentIndex(sessionId)
       return new Response(JSON.stringify(list), {
         status: 200,
         headers: { 'Content-Type': 'application/json; charset=utf-8' }

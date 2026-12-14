@@ -14,7 +14,7 @@ import {
   applyChanges,
   ensureLayer,
   exportDxfBytes
-} from '../viewer/changes.js'
+} from '../viewer/changes.ts'
 
 function makeDatabase() {
   const db = new AcDbDatabase()
@@ -35,7 +35,7 @@ function lineCoords(db, id) {
 }
 
 test('add ops create entities on the chosen layer', () => {
-  const { db, modelSpace } = makeDatabase()
+  const { db } = makeDatabase()
   const result = applyChangeGroup(db, {
     groupId: 'g1',
     intent: 'add',

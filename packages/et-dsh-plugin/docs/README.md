@@ -38,9 +38,9 @@ pnpm --filter @local/et-dsh-plugin build
 
 ## 结构
 
-- `host/attachments.js` 按会话登记图纸。
-- `index.js` 提供附件列表、图纸字节和 `/et-dsh/viewer/` 静态资源。
-- `client.js` 注册侧栏和输入框点击处理。待发送附件由 `viewer/draft-file.js` 在本地读取并生成内容 ID；侧栏把上传草稿或工作区文件的字节传给 iframe。已发送附件可按会话索引读取。
+- `host/attachments.ts` 按会话登记图纸。
+- `index.ts` 提供附件列表、图纸字节和 `/et-dsh/viewer/` 静态资源。
+- `client.ts` 注册侧栏和输入框点击处理。待发送附件由 `viewer/draft-file.ts` 在本地读取并生成内容 ID；侧栏把上传草稿或工作区文件的字节传给 iframe。已发送附件可按会话索引读取。
 - `viewer/` 从本仓库构建 `MlCadViewer`，并复用开源查看器的 Review 工具。查看器串行打开文档，连续切换时优先处理最新请求，已经打开的图纸可直接切换。
 
 ## 将选区加入聊天草稿
@@ -57,6 +57,7 @@ pnpm --filter @local/et-dsh-plugin build
 ## 验证
 
 ```sh
+pnpm --filter @local/et-dsh-plugin typecheck
 pnpm --filter @local/et-dsh-plugin test
 pnpm --filter @local/et-dsh-plugin build
 pnpm --filter @local/et-dsh-plugin test:browser

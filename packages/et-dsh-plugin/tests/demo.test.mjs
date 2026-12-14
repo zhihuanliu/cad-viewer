@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { test } from 'node:test'
 
 import {
@@ -20,17 +21,17 @@ import {
   AcGePoint2d
 } from '@mlightcad/data-model'
 
+import { generateStructuredCandidate } from '../host/test-extension.js'
 import {
-  adoptCandidate,
   addTaskRef,
+  adoptCandidate,
   compareVersions,
   createTask,
   getVersionFile,
   registerDrawing,
   restoreVersion
 } from '../host/vault.js'
-import { generateStructuredCandidate } from '../host/test-extension.js'
-import { applyChanges, exportDxfBytes } from '../viewer/changes.js'
+import { applyChanges, exportDxfBytes } from '../viewer/changes.ts'
 
 const LOG = []
 
@@ -166,10 +167,10 @@ test('端侧盖板替换与布灯演示（数值可核对）', () =>
       kind: 'cover-replace'
     })
     const group = candidate.changes[0]
-    say(`[3] 测试扩展 cover-replace 返回结构化候选：`)
+    say('[3] 测试扩展 cover-replace 返回结构化候选：')
     say(`    改动组 ${group.groupId}（intent=${group.intent}）：`)
     say(`      删除实体：${group.ops.find(op => op.op === 'erase').objectIds.join(', ')}`)
-    say(`      插入盖板矩形：corner1=(0.5,0.5) corner2=(9.5,3.5)，图层 COVER`)
+    say('      插入盖板矩形：corner1=(0.5,0.5) corner2=(9.5,3.5)，图层 COVER')
     say('')
 
     // 4. 工作副本执行：预览用隔离副本，保留对象不动。
@@ -180,7 +181,7 @@ test('端侧盖板替换与布灯演示（数值可核对）', () =>
       [group.groupId]
     )
     assert.deepEqual(applied.applied, [group.groupId])
-    say(`[4] 在底稿的隔离工作副本上执行改动（预览/导出用，不影响 V1）：`)
+    say('[4] 在底稿的隔离工作副本上执行改动（预览/导出用，不影响 V1）：')
     say(`    删除后 target1: ${entitySummary(work.db, target1) === null ? '已删除 ✓' : entitySummary(work.db, target1)}`)
     say(`    删除后 target2: ${entitySummary(work.db, target2) === null ? '已删除 ✓' : entitySummary(work.db, target2)}`)
     const keepAfter = entitySummary(work.db, keep)
@@ -213,7 +214,7 @@ test('端侧盖板替换与布灯演示（数值可核对）', () =>
     const v2 = await getVersionFile(task.drawingId, 2)
     const v2Text = new TextDecoder().decode(v2.bytes)
     assert.ok(v2Text.includes('COVER'))
-    say(`    V2 文件可重开：包含 COVER 图层与新增盖板矩形 ✓`)
+    say('    V2 文件可重开：包含 COVER 图层与新增盖板矩形 ✓')
     say('')
 
     // 6. 版本对比与恢复。
@@ -232,7 +233,7 @@ test('端侧盖板替换与布灯演示（数值可核对）', () =>
     const v3Text = new TextDecoder().decode(v3.bytes)
     assert.ok(v3Text.includes('TARGET'))
     assert.ok(!v3Text.includes('COVER'))
-    say(`    从 V1 恢复为 V3（当前采用指针 → V3），V2 记录保留 ✓`)
+    say('    从 V1 恢复为 V3（当前采用指针 → V3），V2 记录保留 ✓')
     say('')
 
     // 7. 第二个示例：布灯（区域新增 + 保留区域跳过）。
@@ -265,7 +266,7 @@ test('端侧盖板替换与布灯演示（数值可核对）', () =>
       kind: 'light-placement'
     })
     const lightOps = lights.changes[0].ops
-    say(`[7] 示例二 light-placement：区域 (20,0)~(40,10)，保留区域 (29,4)~(31,6)`)
+    say('[7] 示例二 light-placement：区域 (20,0)~(40,10)，保留区域 (29,4)~(31,6)')
     say(`    生成灯位共 ${lightOps.length} 盏（图层 LIGHT，r=0.5，等距 1.4）：`)
     const samples = lightOps.slice(0, 3)
     for (const op of samples) {
@@ -289,7 +290,7 @@ test('端侧盖板替换与布灯演示（数值可核对）', () =>
       fileName: 'panel-lights.dxf'
     })
     assert.equal(adopted2.version, 4)
-    say(`    采用为 V4；V3 记录保留 ✓`)
+    say('    采用为 V4；V3 记录保留 ✓')
     say('')
     say('===== 演示结束：全部断言通过，数值如上可核对 =====')
   }))

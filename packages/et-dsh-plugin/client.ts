@@ -1,8 +1,41 @@
-/** 把 DSH 会话附件交给侧栏内的开源 CAD 查看器。 */
-window.__ModuleLoader__.load({
+/**
+ * 把 DSH 会话附件交给侧栏内的开源 CAD 查看器。
+ *
+ * DSH 客户端以独立脚本加载本文件(window.__ModuleLoader__.load),
+ * 因此保持无 import/export 的脚本形态,依赖在 factory(require) 中获得。
+ */
+
+/** 本文件用到的 React 钩子最小面(DMSH 宿主提供 react 运行时)。 */
+interface ReactLike {
+  createElement: (
+    type: unknown,
+    props?: Record<string, unknown> | null,
+    ...children: unknown[]
+  ) => unknown
+  useEffect: (effect: () => void | (() => void), deps?: unknown[]) => void
+  useRef: <T>(initial: T) => { current: T }
+  useState: <T>(initial: T) => [T, (next: T | ((prev: T) => T)) => void]
+}
+
+/** DSH 客户端模块加载器。 */
+interface DshModuleLoader {
+  load(entry: {
+    id: string
+    factory: (require: (id: string) => unknown) => unknown
+  }): void
+}
+
+;(
+  window as unknown as { __ModuleLoader__: DshModuleLoader }
+).__ModuleLoader__.load({
   id: '@local/et-dsh-plugin',
-  factory(require) {
-    const { createElement: h, useEffect, useRef, useState } = require('react')
+  factory(require: (id: string) => unknown) {
+    const {
+      createElement: h,
+      useEffect,
+      useRef,
+      useState
+    } = require('react') as ReactLike
     const TAB_KIND = 'et-cad'
     const TAB_ID = '@local/et-dsh-plugin/et-cad-viewer'
     const NS = 'etDsh'
@@ -11,9 +44,9 @@ window.__ModuleLoader__.load({
       : '/et-dsh'
     const FILE_PREFIX = 'dsh-resource://file/session/'
     const drawingName = /\.(dwg|dxf)$/i
-    // 样式随 DSH 插槽加载，继承宿主主题，并限制在插件自己的侧栏内。
-    // 使用宿主主题变量（--dsw-alias-*）而非大面积品牌色：宿主右侧栏面板本身是
-    // 浅蓝渐变背景，满宽亮蓝按钮会把“点击瞬间”渲染成一片蓝色，观感突兀。
+    // 样式随 DSH 插槽加载,继承宿主主题,并限制在插件自己的侧栏内。
+    // 使用宿主主题变量(--dsw-alias-*)而非大面积品牌色:宿主右侧栏面板本身是
+    // 浅蓝渐变背景,满宽亮蓝按钮会把“点击瞬间”渲染成一片蓝色,观感突兀。
     const panelStyles = `
       .et-cad-draft-toolbar {
         padding: 10px 12px 9px;
@@ -52,7 +85,8 @@ window.__ModuleLoader__.load({
         font-weight: 600;
       }
     `
-    const messages = {
+    /** 侧栏文案(与 DSH 一样按 7 个语言文件补全)。 */
+    const messages: Record<string, Record<string, string>> = {
       zh: {
         title: 'CAD 图纸',
         attachments: '会话图纸',
@@ -202,7 +236,66 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 将已核对版本的快照写入草稿，返回侧栏应展示的状态键。 */
+    /** 会话附件引用(与 Host 索引一致)。 */
+    interface AttachmentItem extends Drawing {
+      bytes?: number
+    }
+
+    /** 查看器 iframe 发回的上下文状态。 */
+    interface CadMessage {
+      type?: string
+      requestId?: number
+      attachmentId?: string
+      name?: string
+      bytes?: ArrayBuffer
+      kind?: string
+      revision?: number
+      bboxWcs?: number[]
+      pointWcs?: number[]
+      objectIds?: string[]
+      paperSpace?: boolean
+      hasBounds?: boolean
+      hasPoint?: boolean
+      entityCount?: number
+      tooMany?: boolean
+    }
+
+    /** 侧栏面板收到的导航信息。 */
+    interface Navigation {
+      contentId?: string
+      navigation?: {
+        address?: string
+        params?: {
+          name?: string
+          requestId?: string
+          draftId?: string
+          sessionId?: string
+        }
+      }
+    }
+
+    /** 传给 DrawingPanel 的扁平导航(含回退后的 address)。 */
+    interface PanelNavigation {
+      address?: string
+      params?: {
+        name?: string
+        requestId?: string
+        draftId?: string
+        sessionId?: string
+      }
+    }
+
+    /** 已打开/待打开的本地图纸(draft 或工作区引用)。 */
+    interface Drawing {
+      attachmentId: string
+      name: string
+      path?: string
+      workspace?: boolean
+    }
+
+    /**
+     * 将已核对版本的快照写入草稿,返回侧栏应展示的状态键。
+     */
     function insertSnapshotQuote({
       sessionId,
       source,
@@ -210,21 +303,30 @@ window.__ModuleLoader__.load({
       message,
       inputActions,
       t
-    }) {
+    }: {
+      sessionId: string
+      source: Drawing
+      kind: string
+      message: CadMessage
+      inputActions?: {
+        insertQuote: (text: string, summary?: unknown) => boolean
+      }
+      t: (key: string, params?: Record<string, unknown>) => string
+    }): string {
       const bounds = message.bboxWcs
       const ids = message.objectIds
-      const payload = {
+      const payload: Record<string, unknown> = {
         type: 'cad-context/v1',
         source: {
           sessionId,
           ...(source.workspace ? {} : { attachmentId: source.attachmentId }),
           name: source.name,
-          format: source.name.split('.').at(-1).toLowerCase(),
+          format: source.name.split('.').at(-1)!.toLowerCase(),
           ...(source.path ? { path: source.path } : {})
         },
         space: 'model'
       }
-      let detail
+      let detail: string
       if (
         kind === 'rectangle' &&
         Array.isArray(bounds) &&
@@ -252,7 +354,7 @@ window.__ModuleLoader__.load({
       ) {
         payload.objectIds = ids
         detail = t('entityCount', { count: ids.length })
-      } else if (kind === 'entities' && ids?.length > 200) {
+      } else if (kind === 'entities' && (ids?.length ?? 0) > 200) {
         return 'tooManyEntities'
       } else {
         return 'contextStale'
@@ -265,7 +367,7 @@ window.__ModuleLoader__.load({
       return added ? 'contextAdded' : 'draftUnavailable'
     }
 
-    function decode(value) {
+    function decode(value: string) {
       try {
         return decodeURIComponent(value)
       } catch {
@@ -273,7 +375,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function resourcePath(address, sessionId) {
+    function resourcePath(address: string | undefined, sessionId: string) {
       if (!address?.startsWith(FILE_PREFIX)) return null
       const [scope, ...parts] = address
         .split(/[?#]/, 1)[0]
@@ -288,9 +390,34 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** 草稿写入接口(缺省时“加入聊天”按钮不可用)。 */
+    interface InputActions {
+      insertQuote: (text: string, summary?: unknown) => boolean
+      submit?: () => void
+    }
+
+    interface PanelProps {
+      sessionId: string
+      navigation: PanelNavigation
+      inputActions?: InputActions
+      draftFile?: { name: string }
+      readWorkspaceFile?: (
+        sessionId: string,
+        path: string,
+        signal: AbortSignal
+      ) => Promise<{
+        absolutePath: string
+        version: string
+        bytes: ArrayBuffer
+      }>
+      t: (key: string, params?: Record<string, unknown>) => string
+      useTabInfo?: () => { tab: Navigation }
+      useInput?: <T>(select: (state: unknown) => T) => T
+    }
+
     /**
-     * 每个会话使用独立 iframe，附件索引稍晚落盘时继续等待，再打开对应图纸。
-     * 聊天卡片无法区分同名附件时，要求用户从侧栏明确选择来源。
+     * 每个会话使用独立 iframe,附件索引稍晚落盘时继续等待,再打开对应图纸。
+     * 聊天卡片无法区分同名附件时,要求用户从侧栏明确选择来源。
      */
     function DrawingPanel({
       sessionId,
@@ -299,24 +426,28 @@ window.__ModuleLoader__.load({
       draftFile,
       readWorkspaceFile,
       t
-    }) {
-      const frame = useRef(null)
+    }: PanelProps) {
+      const frame = useRef<HTMLIFrameElement | null>(null)
       const sequence = useRef(0)
-      const handled = useRef(null)
-      const latestContext = useRef(null)
-      const pendingContext = useRef(null)
-      const contextTimeout = useRef(null)
-      const addToChatRef = useRef(null)
-      const indexedAttachments = useRef([])
-      const workspaceRead = useRef(null)
-      const localDrawings = useRef(new Map())
-      const [attachments, setAttachments] = useState([])
+      const handled = useRef<string | undefined>(undefined)
+      const latestContext = useRef<CadMessage | null>(null)
+      const pendingContext = useRef<{
+        request: { requestId: number; revision?: number; kind: string }
+        source: Drawing
+        automaticName?: string
+      } | null>(null)
+      const contextTimeout = useRef<number | undefined>(undefined)
+      const addToChatRef = useRef<((kind: string) => void) | null>(null)
+      const indexedAttachments = useRef<AttachmentItem[]>([])
+      const workspaceRead = useRef<AbortController | null>(null)
+      const localDrawings = useRef(new Map<string, Drawing>())
+      const [attachments, setAttachments] = useState<AttachmentItem[]>([])
       const [ready, setReady] = useState(false)
-      const [status, setStatus] = useState('loadingViewer')
+      const [status, setStatus] = useState<string | null>('loadingViewer')
       const [listFailed, setListFailed] = useState(false)
-      const [cadContext, setCadContext] = useState(null)
-      const [contextStatus, setContextStatus] = useState(null)
-      const [automaticName, setAutomaticName] = useState(null)
+      const [cadContext, setCadContext] = useState<CadMessage | null>(null)
+      const [contextStatus, setContextStatus] = useState<string | null>(null)
+      const [automaticName, setAutomaticName] = useState<string | null>(null)
       const origin = window.location.origin
       const path = resourcePath(navigation.address, sessionId)
       const indexedId = path
@@ -330,13 +461,14 @@ window.__ModuleLoader__.load({
         ? navigation.address
         : (navigation.params?.requestId ?? name)
       const active =
-        localDrawings.current.get(cadContext?.attachmentId) ??
+        localDrawings.current.get(cadContext?.attachmentId ?? '') ??
         attachments.find(item => item.attachmentId === cadContext?.attachmentId)
       const ambiguous =
-        automaticName &&
-        attachments.filter(item => item.name === automaticName).length > 1
+        (automaticName !== null &&
+          attachments.filter(item => item.name === automaticName).length > 1) ||
+        false
       const sourceReady =
-        active &&
+        !!active &&
         !ambiguous &&
         status !== 'opening' &&
         status !== 'openFailed' &&
@@ -349,9 +481,9 @@ window.__ModuleLoader__.load({
             ? 'duplicateName'
             : status
 
-      /** 向查看器 iframe 发消息。iframe 未就绪时挂起到队列，cad.ready 后补发，避免裸 postMessage 抛错。 */
-      const queuedFrames = useRef([])
-      function sendFrame(message, transfer) {
+      /** 向查看器 iframe 发消息。iframe 未就绪时挂起到队列,cad.ready 后补发,避免裸 postMessage 抛错。 */
+      const queuedFrames = useRef<CadMessage[]>([])
+      function sendFrame(message: CadMessage, transfer?: Transferable[]) {
         const contentWindow = frame.current?.contentWindow
         if (contentWindow) {
           try {
@@ -360,18 +492,18 @@ window.__ModuleLoader__.load({
             else contentWindow.postMessage(message, origin)
             return true
           } catch {
-            // 跨源异常（如查看器尚未完成加载），落入队列等待 cad.ready。
+            // 跨源异常(如查看器尚未完成加载),落入队列等待 cad.ready。
           }
         }
         if (message.type === 'cad.open') {
-          // 打开请求带二进制，未就绪时无法可靠补发，交由下一次打开请求处理。
+          // 打开请求带二进制,未就绪时无法可靠补发,交由下一次打开请求处理。
           return false
         }
         queuedFrames.current.push(message)
         return false
       }
 
-      function open(attachment, bytes) {
+      function open(attachment: Drawing, bytes?: ArrayBuffer) {
         if (bytes)
           localDrawings.current.set(attachment.attachmentId, attachment)
         else localDrawings.current.delete(attachment.attachmentId)
@@ -393,7 +525,7 @@ window.__ModuleLoader__.load({
         )
       }
 
-      function addToChat(kind) {
+      function addToChat(kind: string) {
         if (!inputActions?.insertQuote) {
           setContextStatus('draftUnavailable')
           return
@@ -402,11 +534,15 @@ window.__ModuleLoader__.load({
         const request = {
           type: 'cad.context-request',
           requestId: ++sequence.current,
-          attachmentId: active.attachmentId,
-          revision: cadContext.revision,
+          attachmentId: active!.attachmentId,
+          revision: cadContext!.revision,
           kind
         }
-        pendingContext.current = { request, source: active, automaticName }
+        pendingContext.current = {
+          request,
+          source: active,
+          automaticName: automaticName ?? undefined
+        }
         setContextStatus('addingContext')
         contextTimeout.current = window.setTimeout(() => {
           pendingContext.current = null
@@ -417,7 +553,7 @@ window.__ModuleLoader__.load({
       addToChatRef.current = addToChat
 
       useEffect(() => {
-        // 新导航可能还在等附件进入索引，此时旧请求也已失效。
+        // 新导航可能还在等附件进入索引,此时旧请求也已失效。
         pendingContext.current = null
         window.clearTimeout(contextTimeout.current)
         setContextStatus(null)
@@ -425,7 +561,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         const controller = new AbortController()
-        let timer
+        let timer: number | undefined
         async function refresh() {
           try {
             const response = await fetch(
@@ -433,7 +569,7 @@ window.__ModuleLoader__.load({
               { signal: controller.signal, cache: 'no-store' }
             )
             if (!response.ok) throw new Error()
-            const items = await response.json()
+            const items = (await response.json()) as AttachmentItem[]
             if (!controller.signal.aborted) {
               indexedAttachments.current = items
               setAttachments(items)
@@ -458,13 +594,13 @@ window.__ModuleLoader__.load({
           () => setStatus('viewerFailed'),
           20000
         )
-        function onMessage(event) {
+        function onMessage(event: MessageEvent) {
           if (
             event.source !== frame.current?.contentWindow ||
             event.origin !== origin
           )
             return
-          const message = event.data
+          const message = event.data as CadMessage
           if (message?.type === 'cad.ready') {
             window.clearTimeout(timeout)
             setReady(true)
@@ -510,9 +646,9 @@ window.__ModuleLoader__.load({
             )
           } else if (
             message?.type === 'cad.pick-confirm' &&
-            ['rectangle', 'entities', 'point'].includes(message.kind)
+            ['rectangle', 'entities', 'point'].includes(message.kind ?? '')
           ) {
-            addToChatRef.current?.(message.kind)
+            addToChatRef.current?.(message.kind!)
           } else if (message?.requestId === sequence.current) {
             if (message.type === 'cad.opened') setStatus(null)
             if (message.type === 'cad.open-failed') setStatus('openFailed')
@@ -537,16 +673,18 @@ window.__ModuleLoader__.load({
         setStatus('opening')
         const controller = new AbortController()
         workspaceRead.current = controller
-        let worker
+        let worker: Worker | undefined
         try {
-          // 在工作线程按 DSH 的文件字节规则计算 ID，不占用聊天界面的主线程。
+          // 在工作线程按 DSH 的文件字节规则计算 ID,不占用聊天界面的主线程。
           worker = new Worker(routeRoot + '/viewer/draft-file.js')
           controller.signal.addEventListener(
             'abort',
-            () => worker.terminate(),
+            () => worker?.terminate(),
             { once: true }
           )
-          worker.onmessage = ({ data }) => {
+          worker.onmessage = ({
+            data
+          }: MessageEvent<{ bytes?: ArrayBuffer; attachmentId?: string }>) => {
             if (controller.signal.aborted) return
             controller.abort()
             if (!data.bytes) {
@@ -554,9 +692,9 @@ window.__ModuleLoader__.load({
               return
             }
             handled.current = intent
-            const drawing = {
+            const drawing: Drawing = {
               name: draftFile.name,
-              attachmentId: data.attachmentId
+              attachmentId: data.attachmentId ?? ''
             }
             open(drawing, data.bytes)
           }
@@ -575,30 +713,33 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!ready || !path || handled.current === intent) return
-        // 聊天记录沿用会话中已登记的原图，草稿中的新路径才需要读取工作区。
+        // 聊天记录沿用会话中已登记的原图,草稿中的新路径才需要读取工作区。
         if (indexedId) {
           handled.current = intent
           setAutomaticName(null)
-          open({ attachmentId: indexedId, name: path.split(/[\\/]/).at(-1) })
+          open({
+            attachmentId: indexedId,
+            name: path.split(/[\\/]/).at(-1) ?? path
+          })
           return
         }
         const controller = new AbortController()
         workspaceRead.current = controller
         setStatus('opening')
         setAutomaticName(null)
-        async function openReference() {
+        const openReference = async () => {
           try {
-            // 文件引用在草稿中已带路径，走 DSH 原有的会话授权，无需等消息落盘。
-            const { absolutePath, version, bytes } = await readWorkspaceFile(
+            // 文件引用在草稿中已带路径,走 DSH 原有的会话授权,无需等消息落盘。
+            const { absolutePath, version, bytes } = await readWorkspaceFile!(
               sessionId,
               path,
               controller.signal
             )
             if (controller.signal.aborted) return
-            const drawing = {
+            const drawing: Drawing = {
               attachmentId: `workspace:${JSON.stringify([absolutePath, version])}`,
               workspace: true,
-              name: path.split(/[\\/]/).at(-1),
+              name: path.split(/[\\/]/).at(-1) ?? path,
               path: absolutePath
             }
             handled.current = intent
@@ -655,7 +796,7 @@ window.__ModuleLoader__.load({
                       ? ''
                       : (active?.attachmentId ?? ''),
                   className: 'et-cad-drawing-select',
-                  onChange: event => {
+                  onChange: (event: { target: { value: string } }) => {
                     const attachment = attachments.find(
                       item => item.attachmentId === event.target.value
                     )
@@ -702,7 +843,7 @@ window.__ModuleLoader__.load({
                   },
                   active.name
                 ),
-                cadContext.paperSpace ? t('modelSpaceOnly') : null
+                cadContext!.paperSpace ? t('modelSpaceOnly') : null
               )
             : null,
           contextStatus
@@ -744,27 +885,84 @@ window.__ModuleLoader__.load({
         remote: { required: false },
         'remote.workspaceFiles': { required: false }
       },
-      apply(ctx) {
+      apply(ctx: {
+        effect: <T>(callback: () => T, name?: string) => T
+        locale: {
+          register: (
+            ns: string,
+            messages: Record<string, Record<string, string>>
+          ) => void
+          bind: (ns: string) => (key: string) => string
+        }
+        sidebarRightTabs: {
+          register: (entry: unknown) => unknown
+        }
+        sidebarRight: {
+          openTab: (
+            kind: string,
+            navigation: { params: Record<string, string> }
+          ) => void
+        }
+        conversation?: {
+          resolveDraftAttachments?: (ids: string[]) => Array<{
+            id: string
+            kind?: string
+            file: { name: string }
+          }>
+        }
+        remote?: {
+          workspaceFiles?: {
+            readBytes: (
+              sessionId: string,
+              path: string,
+              options: { range: { offset: number } },
+              signal?: AbortSignal
+            ) => Promise<{
+              ok: boolean
+              error?: unknown
+              value?: {
+                bytes?: number
+                version?: string
+                offset?: number
+                eof?: boolean
+                data: Uint8Array
+                absolutePath?: string
+              }
+            }>
+          }
+        }
+        slots: {
+          inject: (name: string, register: () => unknown) => unknown
+          register: (
+            entry: { name: string; key?: string; id?: string },
+            component?: unknown
+          ) => unknown
+        }
+      }) {
         ctx.effect(
           () => ctx.locale.register(NS, messages),
           'et-dsh-plugin: dictionaries'
         )
         const t = ctx.locale.bind(NS)
-        /** 按宿主配置的窗口读图，避免整文件上限，并拒绝拼接不同版本。 */
-        async function readWorkspaceFile(sessionId, path, signal) {
-          let bytes
-          let version
-          const chunks = []
+        /** 按宿主配置的窗口读图,避免整文件上限,并拒绝拼接不同版本。 */
+        async function readWorkspaceFile(
+          sessionId: string,
+          path: string,
+          signal: AbortSignal
+        ) {
+          let bytes: Uint8Array | undefined
+          let version: string | undefined
+          const chunks: Uint8Array[] = []
           let offset = 0
           while (!signal.aborted) {
-            const result = await ctx.remote.workspaceFiles.readBytes(
+            const result = await ctx.remote!.workspaceFiles!.readBytes(
               sessionId,
               path,
               { range: { offset } },
               signal
             )
             if (!result.ok) throw result.error
-            const part = result.value
+            const part = result.value!
             if (offset === 0) {
               if (part.bytes !== undefined) bytes = new Uint8Array(part.bytes)
               version = part.version
@@ -791,24 +989,36 @@ window.__ModuleLoader__.load({
               if (offset !== bytes.length)
                 throw new Error('Incomplete CAD file')
               return {
-                absolutePath: part.absolutePath,
-                version,
+                absolutePath: part.absolutePath!,
+                version: version!,
                 bytes: bytes.buffer
               }
             }
           }
           signal.throwIfAborted()
         }
-        const body = props => {
+        const body = (props: {
+          sessionId: string
+          useTabInfo: () => { tab: Navigation }
+          useInput?: <T>(select: (state: unknown) => T) => T
+          inputActions?: InputActions
+        }) => {
           const { tab } = props.useTabInfo()
           const params = tab.navigation?.params
           const draftId = params?.draftId
           const ownsDraft = props.useInput?.(
-            state => !!draftId && state?.attachmentIds.includes(draftId)
+            state =>
+              !!draftId &&
+              !!state &&
+              typeof state === 'object' &&
+              'attachmentIds' in state &&
+              (state as { attachmentIds: string[] }).attachmentIds.includes(
+                draftId
+              )
           )
           const draftFile =
-            ownsDraft && params.sessionId === props.sessionId
-              ? ctx.conversation?.resolveDraftAttachments?.([draftId])[0]?.file
+            ownsDraft && params!.sessionId === props.sessionId
+              ? ctx.conversation?.resolveDraftAttachments?.([draftId!])[0]?.file
               : undefined
           return props.sessionId
             ? h(DrawingPanel, {
@@ -832,8 +1042,8 @@ window.__ModuleLoader__.load({
               kind: TAB_KIND,
               priority: 'extension',
               patterns: ['*.dwg', '*.dxf'],
-              canOpen: address => address.startsWith(FILE_PREFIX),
-              title: address =>
+              canOpen: (address: string) => address.startsWith(FILE_PREFIX),
+              title: (address: string) =>
                 address.startsWith(FILE_PREFIX)
                   ? decode(address.slice(address.lastIndexOf('/') + 1))
                   : t('title'),
@@ -871,37 +1081,50 @@ window.__ModuleLoader__.load({
           'et-dsh-plugin: CAD title'
         )
 
-        // 与宿主附件栏共享同一会话的有序草稿，保留上传、重试、移除等原生行为。
+        // 与宿主附件栏共享同一会话的有序草稿,保留上传、重试、移除等原生行为。
         let draftRequest = 0
-        /** 在会话输入框内绑定图纸卡片，按附件栏顺序区分同名文件。 */
-        function DraftClickBridge({ useInput, sessionId }) {
-          const marker = useRef(null)
-          const ids = useInput(state => state?.attachmentIds)
+        /** 输入框附件状态(选中草稿 ID 列表)。 */
+        interface MaybeAttachmentIds {
+          attachmentIds?: string[]
+        }
+        /** 在会话输入框内绑定图纸卡片,按附件栏顺序区分同名文件。 */
+        function DraftClickBridge({
+          useInput,
+          sessionId
+        }: {
+          useInput: <T>(select: (state: unknown) => T) => T
+          sessionId: string
+        }) {
+          const marker = useRef<HTMLSpanElement | null>(null)
+          const ids = useInput(
+            state =>
+              (state as MaybeAttachmentIds | undefined)?.attachmentIds ?? []
+          )
           useEffect(() => {
             const composer = marker.current?.closest('[data-composer-card]')
             if (!composer || !ids?.length) return
-            function click(event) {
-              const target = event.target
+            function click(event: Event) {
+              const target = event.target as Element | null
               if (!target?.closest || target.closest('button')) return
-              const card = target.closest('div[title]')
+              const card = target.closest('div[title]') as HTMLElement | null
               const rail = card?.closest('[role="group"]')
               if (
                 !rail ||
                 !rail.closest('[data-slot="conversation.input.attachments"]') ||
-                card.parentElement?.parentElement !== rail ||
-                !drawingName.test(card.title)
+                card!.parentElement?.parentElement !== rail ||
+                !drawingName.test(card!.title)
               )
                 return
               const items = ctx.conversation?.resolveDraftAttachments?.(ids)
               if (!items || items.length !== rail.children.length) return
               const index = Array.prototype.indexOf.call(
                 rail.children,
-                card.parentElement
+                card!.parentElement
               )
               const attachment = items[index]
               if (
                 attachment?.kind !== 'file' ||
-                attachment.file.name !== card.title
+                attachment.file.name !== card!.title
               )
                 return
               ctx.sidebarRight.openTab(TAB_KIND, {
@@ -930,7 +1153,7 @@ window.__ModuleLoader__.load({
 
         ctx.effect(() => {
           let requestId = Date.now()
-          function onAttachmentClick(event) {
+          function onAttachmentClick(event: Event) {
             const card =
               event.target instanceof Element
                 ? event.target.closest('[data-message-attachments] span[title]')
@@ -938,7 +1161,7 @@ window.__ModuleLoader__.load({
             const name = card?.getAttribute('title')
             if (name && drawingName.test(name)) {
               ctx.sidebarRight.openTab(TAB_KIND, {
-                params: { name, requestId: ++requestId }
+                params: { name, requestId: String(++requestId) }
               })
             }
           }

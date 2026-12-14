@@ -1,9 +1,10 @@
-/** 初始化开源 CAD 界面，将 DSH 附件引用交给 CAD 文档管理器。 */
+/** 初始化开源 CAD 界面,将 DSH 附件引用交给 CAD 文档管理器。 */
 import '../../cad-simple-viewer/src/i18n/index.ts'
-import './locale.js'
+import './locale.ts'
 import './viewer.css'
 
 import { i18n } from '@mlightcad/cad-editor/locale'
+import type { AcApDocument } from '@mlightcad/cad-simple-viewer'
 import {
   AcApDocManager,
   AcApSettingManager,
@@ -25,13 +26,13 @@ import {
   selectedBounds,
   selectedObjectIds,
   selectedPoint
-} from './context.js'
-import { CadPickConfirmation } from './pick.js'
+} from './context.ts'
+import { CadPickConfirmation } from './pick.ts'
 
 const origin = window.location.origin
 const sessionId = new URLSearchParams(window.location.search).get('session')
 const mode = AcEdOpenMode.Review
-const reply = message => window.parent.postMessage(message, origin)
+const reply = (message: unknown) => window.parent.postMessage(message, origin)
 
 AcApSettingManager.configure({ storageKey: 'mlightcad.settings.et-dsh' })
 AcDbDatabaseConverterManager.instance.register(
@@ -46,14 +47,35 @@ AcDbDatabaseConverterManager.instance.register(
   })
 )
 
-let pending
+/** 交给侧栏的当前文档上下文。 */
+interface CadContext {
+  attachmentId?: string
+  paperSpace?: boolean
+  bboxWcs?: number[]
+  pointWcs?: number[]
+  objectIds?: string[]
+  tooMany?: boolean
+}
+
+/** 侧栏发给查看器的打开/上下文请求。 */
+interface OpenRequest {
+  type: string
+  requestId?: number
+  attachmentId?: string
+  name?: string
+  bytes?: ArrayBuffer
+  kind?: string
+  revision?: number
+}
+
+let pending: OpenRequest | undefined
 let opening = false
-let download
-const documents = new Map()
-const attachmentIds = new WeakMap()
+let download: AbortController | undefined
+const documents = new Map<string, AcApDocument>()
+const attachmentIds = new WeakMap<AcApDocument, string>()
 let revision = 0
 
-function readContext(manager) {
+function readContext(manager: AcApDocManager): CadContext {
   const document = manager.curDocument
   const attachmentId = attachmentIds.get(document)
   const view = manager.curView
@@ -63,10 +85,10 @@ function readContext(manager) {
     return { attachmentId, paperSpace: true }
   }
   const store = getMarkupStore()
-  const record = store.get(store.selectedId)
+  const record = store.get(store.selectedId as string)
   const bboxWcs = selectedBounds(record, layoutId)
   const pointWcs = selectedPoint(record, layoutId)
-  const ids = view.selectionSet.ids
+  const ids = view.selectionSet.ids as string[]
   const tooMany = ids.length > MAX_OBJECT_IDS
   const objectIds = tooMany
     ? []
@@ -91,8 +113,8 @@ function publishContext() {
 }
 
 /** 视图、图层空间或选择发生变化时更新侧栏中的可添加状态。 */
-function observeContext(manager) {
-  let unbind
+function observeContext(manager: AcApDocManager) {
+  let unbind: (() => void) | undefined
   function bind() {
     unbind?.()
     confirmation?.destroy()
@@ -122,9 +144,9 @@ function observeContext(manager) {
   bind()
 }
 
-/** 确认浮条绑定当前视图的画布，文档激活时随视图更换。 */
-let confirmation
-function createPickConfirmation(manager) {
+/** 确认浮条绑定当前视图的画布,文档激活时随视图更换。 */
+let confirmation: CadPickConfirmation | undefined
+function createPickConfirmation(manager: AcApDocManager) {
   return new CadPickConfirmation(manager.curView, {
     onConfirm: kind => reply({ type: 'cad.pick-confirm', kind }),
     available: () =>
@@ -132,8 +154,8 @@ function createPickConfirmation(manager) {
   })
 }
 
-/** 在收到明确请求后按当前文档重新取值，避免用侧栏缓存的选集写草稿。 */
-function sendSnapshot(manager, request) {
+/** 在收到明确请求后按当前文档重新取值,避免用侧栏缓存的选集写草稿。 */
+function sendSnapshot(manager: AcApDocManager, request: OpenRequest) {
   const { requestId, kind } = request
   const { attachmentId, bboxWcs, pointWcs, objectIds } = readContext(manager)
   const selection =
@@ -159,11 +181,11 @@ function sendSnapshot(manager, request) {
       : { type: 'cad.context-stale', requestId }
   )
   if (snapshot && confirmation?.pendingKind === kind)
-    confirmation.clearSelection()
+    confirmation?.clearSelection()
 }
 
 /**
- * 顺序打开图纸。切换附件时取消旧下载，已经开始的 CAD 解析则等它结束，
+ * 顺序打开图纸。切换附件时取消旧下载,已经开始的 CAD 解析则等它结束,
  * 因为同一个文档管理器在解析期间会切换当前视图。
  */
 async function openPending() {
@@ -175,14 +197,14 @@ async function openPending() {
     while (pending) {
       const { attachmentId, name, requestId, bytes: suppliedBytes } = pending
       pending = undefined
-      const doc = documents.get(attachmentId)
+      const doc = documents.get(attachmentId!)
       try {
         if (!doc || !(await manager.activateDocument(doc))) {
           let bytes = suppliedBytes
           if (!bytes) {
             download = new AbortController()
             const response = await fetch(
-              `../attachment/${encodeURIComponent(sessionId)}/${encodeURIComponent(attachmentId)}`,
+              `../attachment/${encodeURIComponent(sessionId!)}/${encodeURIComponent(attachmentId!)}`,
               { signal: download.signal }
             )
             if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -190,17 +212,17 @@ async function openPending() {
             download = undefined
           }
           if (pending) continue
-          // 附件 URL 末段是 ID，格式识别需要原始文件名。
+          // 附件 URL 末段是 ID,格式识别需要原始文件名。
           const options = await manager.resolveOpenDocumentDefaults()
-          if (!(await manager.openDocument(name, bytes, options))) {
+          if (!(await manager.openDocument(name!, bytes, options))) {
             throw new Error('CAD document could not be opened')
           }
-          documents.set(attachmentId, manager.curDocument)
-          attachmentIds.set(manager.curDocument, attachmentId)
+          documents.set(attachmentId!, manager.curDocument)
+          attachmentIds.set(manager.curDocument, attachmentId!)
         }
         reply({ type: 'cad.opened', requestId })
       } catch (error) {
-        if (error.name !== 'AbortError') {
+        if ((error as Error).name !== 'AbortError') {
           console.error('[et-dsh]', error)
           reply({ type: 'cad.open-failed', requestId })
         }
@@ -218,7 +240,7 @@ function onCreate() {
   const manager = AcApDocManager.instance
   window.addEventListener('message', event => {
     if (event.origin !== origin || event.source !== window.parent) return
-    const message = event.data
+    const message = event.data as OpenRequest
     if (sessionId && message?.type === 'cad.context-request') {
       sendSnapshot(manager, message)
       return

@@ -1,8 +1,9 @@
-/** 注册画布内“选取确认条”的文案，跟随 CAD 查看器当前语言。 */
+/** 注册画布内“选取确认条”的文案,跟随 CAD 查看器当前语言。 */
 
+import type { AcApLocale } from '@mlightcad/cad-simple-viewer'
 import { AcApI18n } from '@mlightcad/cad-simple-viewer'
 
-const pickMessages = {
+const pickMessages: Record<string, Record<string, string>> = {
   en: {
     panelTitle: 'Add selection to chat',
     selected: 'Selected {count}',
@@ -55,5 +56,5 @@ const pickMessages = {
 }
 
 for (const [locale, messages] of Object.entries(pickMessages)) {
-  AcApI18n.registerMessage(locale, { etDsh: { pick: messages } })
+  AcApI18n.registerMessage(locale as AcApLocale, { etDsh: { pick: messages } })
 }

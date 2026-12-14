@@ -1,5 +1,6 @@
 /** 在 CAD 画布内完成“选取 → 悬浮确认/取消 → 加入聊天”的交互闭环。 */
 
+import type { AcApMarkupRecord, AcTrView2d } from '@mlightcad/cad-simple-viewer'
 import {
   AcApDocManager,
   AcApI18n,
@@ -13,18 +14,24 @@ import {
   selectedBounds,
   selectedObjectIds,
   selectedPoint
-} from './context.js'
+} from './context.ts'
 
 const I18N_ROOT = 'etDsh.pick'
 
+/** 屏幕坐标(内容坐标空间的点)。 */
+interface ScreenBox {
+  min: { x: number; y: number }
+  max: { x: number; y: number }
+}
+
 /**
  * 把任意批注几何的 WCS 包围盒转成 CSS 屏幕坐标。
- * 点状批注（text/stamp/symbol）退化为单点，无包围盒时返回 undefined。
- * @param {import('@mlightcad/cad-simple-viewer').AcApMarkupRecord | undefined} record
- * @param {import('@mlightcad/cad-simple-viewer').AcTrView2d} view
- * @returns {{min: {x: number, y: number}, max: {x: number, y: number}} | undefined}
+ * 点状批注(text/stamp/symbol)退化为单点,无包围盒时返回 undefined。
  */
-export function markupScreenBox(record, view) {
+export function markupScreenBox(
+  record: AcApMarkupRecord | undefined,
+  view: AcTrView2d
+): ScreenBox | undefined {
   if (!record) return undefined
   const bounds = markupGeometryBounds(record.geometry)
   if (bounds) {
@@ -33,34 +40,54 @@ export function markupScreenBox(record, view) {
     return { min, max }
   }
   const center = markupGeometryCenter(record.geometry)
-  const p = view.worldToScreen(center)
+  const p = view.worldToScreen(
+    center as Parameters<typeof view.worldToScreen>[0]
+  )
   return { min: { x: p.x, y: p.y }, max: { x: p.x, y: p.y } }
 }
 
-function interpolate(template, values) {
+function interpolate(template: string, values: Record<string, unknown>) {
   return Object.entries(values).reduce(
     (text, [key, value]) => text.replaceAll(`{${key}}`, String(value)),
     template
   )
 }
 
+/** 选取确认条的可用开关与回填回调。 */
+interface PickOptions {
+  /** 当前会话是否已打开可引用的图纸。 */
+  available: () => boolean
+  /** 用户确认后发送的上下文类型。 */
+  onConfirm: (kind: 'rectangle' | 'entities' | 'point') => void
+}
+
 /**
- * 在 CAD 命令空闲时，为已有选区提供加入聊天的画布操作。
+ * 在 CAD 命令空闲时,为已有选区提供加入聊天的画布操作。
  */
 export class CadPickConfirmation {
-  /**
-   * @param {import('@mlightcad/cad-simple-viewer').AcTrView2d} view
-   * @param {object} options
-   * @param {() => boolean} options.available 当前会话是否已打开可引用的图纸。
-   * @param {(kind: 'rectangle' | 'entities' | 'point') => void} options.onConfirm
-   *   用户确认后发送的上下文类型。
-   */
-  constructor(view, { onConfirm, available }) {
+  private available: () => boolean
+  private view: AcTrView2d
+  private onConfirm: (kind: 'rectangle' | 'entities' | 'point') => void
+  private trackPointer: (event: PointerEvent) => void
+  private root: HTMLDivElement
+  private countEl: HTMLSpanElement
+  private confirmEl: HTMLButtonElement
+  private cancelEl: HTMLButtonElement
+  private onCommandStart: () => void
+  private onCommandEnd: () => void
+  private boundSync: () => void
+  private refreshFrame = 0
+  private anchor: { x: number; y: number } | undefined
+  private dismissedKey: string | undefined
+  /** 确认后宿主正在请求的上下文类型(宿主发回快照后清空选择)。 */
+  pendingKind: string | undefined
+
+  constructor(view: AcTrView2d, { onConfirm, available }: PickOptions) {
     this.available = available
     this.view = view
     this.onConfirm = onConfirm
-    this.trackPointer = event => {
-      if (!this.root.contains(event.target))
+    this.trackPointer = (event: PointerEvent) => {
+      if (!this.root.contains(event.target as Node))
         this.anchor = { x: event.clientX, y: event.clientY }
     }
     view.container.addEventListener('pointerdown', this.trackPointer, true)
@@ -104,7 +131,7 @@ export class CadPickConfirmation {
     view.events.viewChanged.addEventListener(this.boundSync)
   }
 
-  t(key, params) {
+  t(key: string, params?: Record<string, unknown>) {
     const text = AcApI18n.t(`${I18N_ROOT}.${key}`)
     return params ? interpolate(text, params) : text
   }
@@ -163,15 +190,22 @@ export class CadPickConfirmation {
   }
 
   /**
-   * 当前选中的批注/图元状态：数量、发送类型、屏幕框、禁用原因。
-   * 批注选中始终优先（与侧栏旧交互保持一致的矩形语义）。
+   * 当前选中的批注/图元状态:数量、发送类型、屏幕框、禁用原因。
+   * 批注选中始终优先(与侧栏旧交互保持一致的矩形语义)。
    */
-  pickState() {
+  pickState(): {
+    count: number
+    kind: '' | 'point' | 'rectangle' | 'entities'
+    screenBox: ScreenBox | undefined
+    reason: 'tooMany' | undefined
+  } {
     const view = this.view
     const layoutId = view.activeLayoutBtrId
     if (!layoutId || layoutId !== view.modelSpaceBtrId)
       return { count: 0, kind: '', screenBox: undefined, reason: undefined }
-    const record = getMarkupStore()?.get(getMarkupStore().selectedId)
+    const record = getMarkupStore()?.get(
+      getMarkupStore().selectedId as string
+    ) as AcApMarkupRecord | undefined
     const point = selectedPoint(record, layoutId)
     if (point || selectedBounds(record, layoutId)) {
       return {
@@ -181,7 +215,7 @@ export class CadPickConfirmation {
         reason: undefined
       }
     }
-    const ids = view.selectionSet.ids
+    const ids = view.selectionSet.ids as string[]
     if (!ids.length)
       return { count: 0, kind: '', screenBox: undefined, reason: undefined }
     if (ids.length > MAX_OBJECT_IDS)
@@ -210,7 +244,7 @@ export class CadPickConfirmation {
     return JSON.stringify([
       this.view.activeLayoutBtrId,
       getMarkupStore().selectedId,
-      this.view.selectionSet.ids
+      (this.view.selectionSet.ids as string[]).slice()
     ])
   }
 
@@ -224,7 +258,7 @@ export class CadPickConfirmation {
       !kind
     )
       return
-    // 宿主异步请求同一版本的快照，发送快照后才能清空选择。
+    // 宿主异步请求同一版本的快照,发送快照后才能清空选择。
     this.cancel()
     this.pendingKind = kind
     this.onConfirm(kind)
@@ -248,10 +282,10 @@ export class CadPickConfirmation {
   }
 
   /**
-   * 把确认条定位到选中区域附近。批注有屏幕包围盒时放在它的上方，
-   * 纯图元选区退化为画布底部，避免遍历实体几何。
+   * 把确认条定位到选中区域附近。批注有屏幕包围盒时放在它的上方,
+   * 纯图元选区退化为画布底部,避免遍历实体几何。
    */
-  position(box) {
+  position(box?: ScreenBox) {
     const container = this.view.container
     const containerRect = container.getBoundingClientRect()
     const { width, height } = this.root.getBoundingClientRect()

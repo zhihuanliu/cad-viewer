@@ -5,9 +5,11 @@
   "type": "module",
   "description": "Preview DWG/DXF session attachments in DSH with the MLightCAD toolbar.",
   "scripts": {
-    "build": "node viewer/build.mjs",
-    "pack:universal": "node viewer/build.mjs && node scripts/pack-universal.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "build": "tsc -p tsconfig.build.json && node viewer/build.mjs",
+    "build:host": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "pack:universal": "pnpm build && node scripts/pack-universal.mjs",
+    "test": "tsc -p tsconfig.build.json && node --test tests/*.test.mjs",
     "test:browser": "node tests/preview.browser.mjs"
   },
   "exports": {

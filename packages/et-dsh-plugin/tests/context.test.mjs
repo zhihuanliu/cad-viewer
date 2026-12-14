@@ -5,7 +5,7 @@ import {
   selectedBounds,
   selectedObjectIds,
   selectedPoint
-} from '../viewer/context.js'
+} from '../viewer/context.ts'
 
 test('point markups preserve finite WCS coordinates from the active layout', () => {
   for (const type of ['text', 'symbol', 'stamp']) {
