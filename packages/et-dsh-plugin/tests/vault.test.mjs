@@ -165,7 +165,10 @@ test('legacy drawings and tasks remain readable after workspace import', () =>
   }))
 
 test('validateDrawingBytes accepts real-looking files and rejects garbage', () => {
-  assert.deepEqual(validateDrawingBytes('a.dxf', Buffer.from(SMALL_DXF)).ok, true)
+  assert.deepEqual(
+    validateDrawingBytes('a.dxf', Buffer.from(SMALL_DXF)).ok,
+    true
+  )
   assert.equal(validateDrawingBytes('a.dxf', Buffer.from('garbage')).ok, false)
   assert.equal(validateDrawingBytes('a.dxf', Buffer.alloc(0)).ok, false)
   assert.equal(validateDrawingBytes('a.png', Buffer.from(SMALL_DXF)).ok, false)
@@ -294,8 +297,9 @@ test('task refs carry purpose and are session-scoped', () =>
       error => error instanceof VaultError && error.code === 'invalid'
     )
     // 其他会话既不能读任务，任务列表也只返回本会话。
-    await assert.rejects(getTask(task.taskId + '!'), error =>
-      error instanceof VaultError && error.code === 'not-found'
+    await assert.rejects(
+      getTask(task.taskId + '!'),
+      error => error instanceof VaultError && error.code === 'not-found'
     )
     await assert.rejects(
       taskBrief(task.taskId, 'other'),
@@ -340,7 +344,11 @@ test('candidates never advance the version pointer and later rounds are kept sep
     assert.equal(fresh.rounds[0].candidates.length, 1)
     assert.equal(fresh.rounds[1].candidates.length, 1)
     const drawing = await getDrawing(task.drawingId)
-    assert.equal(drawing.currentVersion, 1, 'candidates must not consume versions')
+    assert.equal(
+      drawing.currentVersion,
+      1,
+      'candidates must not consume versions'
+    )
   }))
 
 test('adoption is conditional, idempotent, and stores the result file first', () =>
@@ -434,7 +442,11 @@ test('a stale baseline cannot be adopted and rebasing lets the redo proceed', ()
         error.details.currentVersion === 2
     )
     // 基于 V4 重做：更新底稿后重做候选，再采用为下一版。
-    await rebaseTask({ taskId: taskB.taskId, sessionId: 's2', baselineVersion: 2 })
+    await rebaseTask({
+      taskId: taskB.taskId,
+      sessionId: 's2',
+      baselineVersion: 2
+    })
     const redone = await addCandidate({
       taskId: taskB.taskId,
       sessionId: 's2',

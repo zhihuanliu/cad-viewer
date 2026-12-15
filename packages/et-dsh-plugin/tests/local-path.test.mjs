@@ -1,3 +1,4 @@
+import { callRoute, services } from './host-fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -13,6 +14,14 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
   const routes = new Map()
   let onEvent
   apply({
+    ...services(home),
+    typertGateway: {
+      invoke: async () => ({
+        data: await readFile(drawing),
+        offset: 0,
+        eof: true
+      })
+    },
     on: (_name, callback) => {
       onEvent = callback
     },
@@ -71,7 +80,7 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
   const request = new Request(
     `http://localhost/et-dsh/attachment/session-test/${encodeURIComponent(refs[0].attachmentId)}`
   )
-  const response = await routes.get('/et-dsh/attachment').resource(request)
+  const response = await callRoute(routes.get('/et-dsh/attachment'), request)
   assert.equal(response.status, 200)
   assert.equal(await response.text(), 'DWG fixture')
 
@@ -86,7 +95,8 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
     }
   }
   const list = () =>
-    routes.get('/et-dsh/attachments').resource(
+    callRoute(
+      routes.get('/et-dsh/attachments'),
       new Request('http://localhost/et-dsh/attachments/session-test')
     )
   for (const invalidIndex of ['{"incomplete":', '{}']) {

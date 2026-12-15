@@ -19,8 +19,17 @@ import type {
   FileAttachmentRef,
   ServerRouteRegistration
 } from './host/types.js'
+import { authorize, readScopedFile } from './host/access.js'
+import { registerApiRoutes } from './host/api.js'
 
-export const inject = ['attachments', 'webServer']
+export const inject = [
+  'attachments',
+  'webServer',
+  'workspaceFiles',
+  'remoteAccess',
+  'workspaceRegistry',
+  'typertGateway'
+]
 
 const VIEWER_PREFIX = '/et-dsh/viewer'
 const VIEWER_ROOT = fileURLToPath(new URL('./viewer/dist/', import.meta.url))
@@ -119,6 +128,7 @@ function registerRoute(ctx: DshHostContext, route: ServerRouteRegistration) {
 /** 挂载会话监听器和图纸资源路由。 */
 export function apply(ctx: DshHostContext) {
   observeAttachments(ctx)
+  registerApiRoutes(ctx)
 
   // DSH 按前缀匹配,插件仍需区分相邻路由段。
   const matchesPrefixSegment = (pathname: string, prefix: string) =>
@@ -140,7 +150,7 @@ export function apply(ctx: DshHostContext) {
   registerRoute(ctx, {
     kind: 'prefix',
     path: '/et-dsh/attachment',
-    resource: async request => {
+    resource: async (request, peer) => {
       const method = methodOf(request)
       if (method !== 'GET' && method !== 'HEAD') {
         return new Response('method not allowed', { status: 405 })
@@ -159,6 +169,12 @@ export function apply(ctx: DshHostContext) {
       } catch {
         return new Response('bad request', { status: 400 })
       }
+      // 附件必须属于该会话（在索引中查找），避免跨会话引用。
+      try {
+        await authorize(ctx, peer, sessionId)
+      } catch {
+        return new Response(null, { status: 403 })
+      }
       try {
         // 附件必须在当前会话的索引中登记。
         const index = await readAttachmentIndex(sessionId)
@@ -169,7 +185,9 @@ export function apply(ctx: DshHostContext) {
           })
         const chunks: Buffer[] = []
         if (ref.path) {
-          chunks.push(await readFile(ref.path))
+          chunks.push(
+            await readScopedFile(ctx, peer, sessionId, ref.path, request.signal)
+          )
         } else {
           for await (const chunk of ctx.attachments.readFileStream(ref)) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
@@ -198,7 +216,7 @@ export function apply(ctx: DshHostContext) {
   registerRoute(ctx, {
     kind: 'prefix',
     path: '/et-dsh/attachments',
-    resource: async request => {
+    resource: async (request, peer) => {
       const method = methodOf(request)
       if (method !== 'GET') {
         return new Response('method not allowed', { status: 405 })
@@ -209,6 +227,11 @@ export function apply(ctx: DshHostContext) {
       }
       const sessionId = pathname.split('/').filter(Boolean)[2]
       if (!sessionId) return new Response('bad request', { status: 400 })
+      try {
+        await authorize(ctx, peer, sessionId)
+      } catch {
+        return new Response(null, { status: 403 })
+      }
       try {
         const list: FileAttachmentRef[] = await readAttachmentIndex(sessionId)
         return new Response(JSON.stringify(list), {
