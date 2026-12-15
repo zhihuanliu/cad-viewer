@@ -150,11 +150,11 @@ test('sidebar preserves attachment identity and reads workspace references witho
       cursor = 0
       effects = []
       const tree = panel.type(panel.props)
-      tree.children.find(node => node.type === 'iframe').props.ref.current = {
+      tree.children.find(node => node?.type === 'iframe').props.ref.current = {
         contentWindow: child
       }
       effects.forEach(apply => apply())
-      return tree.children[0].children
+      return tree.children
     }
     const receive = (data, messageOrigin = origin) =>
       listeners.get('message')({ source: child, origin: messageOrigin, data })
@@ -165,9 +165,8 @@ test('sidebar preserves attachment identity and reads workspace references witho
     render()
     const sidebar = render()
     assert.equal(frameMessages.length, 0)
-    const select = sidebar[0]
-    assert.equal(select.type, 'select')
-    select.props.onChange({ target: { value: 'chosen' } })
+    const files = sidebar[1].children.at(-1)
+    files.children.flat().find(node => node?.props?.key==='chosen').props.onClick()
     assert.equal(frameMessages.at(-1).attachmentId, 'chosen')
     receive({ type: 'cad.opened', requestId: frameMessages.at(-1).requestId })
     receive({

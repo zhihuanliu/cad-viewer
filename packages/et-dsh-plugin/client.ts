@@ -52,6 +52,10 @@ interface DshModuleLoader {
     // 使用宿主主题变量(--dsw-alias-*)而非大面积品牌色:宿主右侧栏面板本身是
     // 浅蓝渐变背景,满宽亮蓝按钮会把“点击瞬间”渲染成一片蓝色,观感突兀。
     const panelStyles = `
+      .et-cad-files {display:grid;gap:4px;max-height:36vh;overflow:auto}
+      .et-cad-files button {text-align:start;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 8px;background:transparent;color:inherit;border:none;border-radius:6px;cursor:pointer}
+      .et-cad-files button:hover,.et-cad-files button[aria-current=true] {background:color-mix(in srgb,currentColor 9%,transparent)}
+      .et-cad-files input {width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l2,#aaa);background:inherit;color:inherit;padding:6px;border-radius:6px}
       .et-cad-draft-toolbar {
         padding: 10px 12px 9px;
         border-bottom: 1px solid var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 13%, Canvas));
@@ -247,6 +251,7 @@ interface DshModuleLoader {
 
     /** 查看器 iframe 发回的上下文状态。 */
     interface CadMessage {
+      ok?: boolean
       type?: string
       requestId?: number
       attachmentId?: string
@@ -447,6 +452,61 @@ interface DshModuleLoader {
       const localDrawings = useRef(new Map<string, Drawing>())
       const [attachments, setAttachments] = useState<AttachmentItem[]>([])
       const [ready, setReady] = useState(false)
+      const [panel, setPanel] = useState<'files' | 'ai' | null>(null)
+      const [query, setQuery] = useState('')
+      const [manualActive, setManualActive] = useState(false)
+      useEffect(() => {
+        const element = frame.current
+        if (!element || !ready || typeof MutationObserver === 'undefined')
+          return
+        const sync = () => {
+          const style = getComputedStyle(element)
+          const colors = Object.fromEntries(
+            [
+              'bg-base',
+              'label-primary',
+              'label-secondary',
+              'border-l2',
+              'accent-primary'
+            ].map(key => [
+              key,
+              style.getPropertyValue('--dsw-alias-' + key).trim()
+            ])
+          )
+          const probe = document.createElement('span')
+          probe.style.color = colors['bg-base'] || 'Canvas'
+          element.parentElement?.append(probe)
+          const rgb = getComputedStyle(probe)
+            .color.match(/\d+/g)
+            ?.slice(0, 3)
+            .map(Number)
+          probe.remove()
+          const dark = rgb
+            ? rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 < 128
+            : matchMedia('(prefers-color-scheme: dark)').matches
+          element.contentWindow?.postMessage(
+            { type: 'cad.theme', theme: dark ? 'dark' : 'light', colors },
+            window.location.origin
+          )
+        }
+        const observer = new MutationObserver(sync)
+        for (
+          let node: HTMLElement | null = element.parentElement;
+          node;
+          node = node.parentElement
+        )
+          observer.observe(node, {
+            attributes: true,
+            attributeFilter: ['class', 'style', 'data-theme']
+          })
+        const media = matchMedia('(prefers-color-scheme: dark)')
+        media.addEventListener('change', sync)
+        sync()
+        return () => {
+          observer.disconnect()
+          media.removeEventListener('change', sync)
+        }
+      }, [ready, sessionId])
       const [status, setStatus] = useState<string | null>('loadingViewer')
       const [listFailed, setListFailed] = useState(false)
       const [cadContext, setCadContext] = useState<CadMessage | null>(null)
@@ -523,6 +583,8 @@ interface DshModuleLoader {
             requestId: ++sequence.current,
             attachmentId: attachment.attachmentId,
             name: attachment.name,
+            manualEditing: true,
+            path: attachment.path,
             bytes
           },
           bytes ? [bytes] : undefined
@@ -612,6 +674,20 @@ interface DshModuleLoader {
           )
             return
           const message = event.data as CadMessage
+          if (
+            message?.type === 'cad.panel' &&
+            message.name === 'files'
+          ) {
+            const next = message.name
+            setQuery('')
+            setPanel(previous => (previous === next ? null : next))
+            return
+          }
+          if (message?.type === 'cad.edit-mode') {
+            setPanel(null)
+            setManualActive(Boolean(message.ok))
+            return
+          }
           if (message?.type === 'cad.ready') {
             window.clearTimeout(timeout)
             setReady(true)
@@ -793,82 +869,94 @@ interface DshModuleLoader {
             minWidth: 0
           }
         },
-        h(
-          'div',
-          { className: 'et-cad-draft-toolbar' },
-          attachments.length
-            ? h(
-                'select',
-                {
-                  'aria-label': t('attachments'),
-                  disabled: !ready,
-                  value:
-                    ambiguous || active?.workspace
-                      ? ''
-                      : (active?.attachmentId ?? ''),
-                  className: 'et-cad-drawing-select',
-                  onChange: (event: { target: { value: string } }) => {
-                    const attachment = attachments.find(
-                      item => item.attachmentId === event.target.value
-                    )
-                    if (!attachment) return
-                    workspaceRead.current?.abort()
-                    handled.current = intent
-                    setAutomaticName(null)
-                    open(attachment)
-                  }
-                },
-                h('option', { value: '', disabled: true }, t('attachments')),
-                attachments.map(item =>
-                  h(
-                    'option',
-                    {
-                      key: item.attachmentId,
-                      value: item.attachmentId
-                    },
-                    item.path ??
-                      (attachments.filter(other => other.name === item.name)
-                        .length > 1
-                        ? `${item.name} · ${item.attachmentId.slice(-12)}`
-                        : item.name)
-                  )
-                )
-              )
-            : path || (intent ? null : t('empty')),
-          openStatus
-            ? h(
-                'div',
-                { role: 'status', className: 'et-cad-toolbar-note' },
-                t(openStatus)
-              )
-            : null,
-          active && !ambiguous
-            ? h(
-                'div',
-                { className: 'et-cad-toolbar-note' },
+        openStatus ||
+          contextStatus ||
+          cadContext?.paperSpace ||
+          (!active && !attachments.length && !intent)
+          ? h(
+              'div',
+              { role: 'status', className: 'et-cad-draft-toolbar' },
+              openStatus
+                ? t(openStatus)
+                : contextStatus
+                  ? t(contextStatus)
+                  : cadContext?.paperSpace
+                    ? t('modelSpaceOnly')
+                    : t('empty')
+            )
+          : null,
+        !manualActive &&
+          (panel ||
+            ((!active || ambiguous || openStatus === 'openFailed') &&
+              ready &&
+              (!openStatus || ambiguous || openStatus === 'openFailed') &&
+              (attachments.length)))
+          ? h(
+              'div',
+              {
+                className: 'et-cad-draft-toolbar',
+                style: { maxHeight: '45%', overflow: 'auto' },
+                onKeyDown: (e: KeyboardEvent) => {
+                  if (e.key === 'Escape') setPanel(null)
+                }
+              },
+              panel &&
                 h(
-                  'span',
+                  'button',
                   {
-                    className: 'et-cad-toolbar-source',
-                    title: active.path ?? active.attachmentId
+                    type: 'button',
+                    className: 'et-cad-task-button',
+                    style: { float: 'right' },
+                    onClick: () => setPanel(null),
+                    'aria-label': '×'
                   },
-                  active.name
+                  '×'
                 ),
-                cadContext!.paperSpace ? t('modelSpaceOnly') : null
-              )
-            : null,
-          contextStatus
-            ? h(
-                'div',
-                {
-                  role: 'status',
-                  className: 'et-cad-toolbar-note',
-                  'data-tone': 'feedback'
-                },
-                t(contextStatus)
-              )
-            : null
-        ),
+              h(
+                    'div',
+                    { className: 'et-cad-files' },
+                    h('input', {
+                      type: 'search',
+                      placeholder: t('title') + '…',
+                      'aria-label': t('title'),
+                      value: query,
+                      onChange: (event: { target: { value: string } }) =>
+                        setQuery(event.target.value)
+                    }),
+                    attachments.length > 0 && h('strong', {}, t('attachments')),
+                    attachments
+                      .filter(item =>
+                        item.name
+                          .toLowerCase()
+                          .includes(query.trim().toLowerCase())
+                      )
+                      .map(item =>
+                        h(
+                          'button',
+                          {
+                            key: item.attachmentId,
+                            title: item.path ?? item.attachmentId,
+                            'aria-current':
+                              active?.attachmentId === item.attachmentId,
+                            onClick: () => {
+                              workspaceRead.current?.abort()
+                              handled.current = intent
+                              setAutomaticName(null)
+                              setPanel(null)
+                              open(item)
+                            }
+                          },
+                          item.name +
+                            (attachments.filter(
+                              other => other.name === item.name
+                            ).length > 1
+                              ? ' · ' + item.attachmentId.slice(-8)
+                              : '')
+                        )
+                      ),
+                  )
+            )
+          : null,
         h('iframe', {
           ref: frame,
           src: `${routeRoot}/viewer/?session=${encodeURIComponent(sessionId)}`,

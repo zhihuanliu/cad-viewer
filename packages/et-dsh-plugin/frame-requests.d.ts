@@ -5,6 +5,8 @@ export interface OpenDrawingRequest {
   attachmentId: string
   name: string
   bytes?: ArrayBuffer
+  manualEditing?: boolean
+  path?: string
 }
 
 export interface ContextRequest {

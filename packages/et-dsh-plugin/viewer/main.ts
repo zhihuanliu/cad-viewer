@@ -1,3 +1,5 @@
+import { defaultLayer } from './manual.ts'
+import { manualText as layerText } from './manual-labels.ts'
 /** 初始化开源 CAD 界面,将 DSH 附件引用交给 CAD 文档管理器。 */
 import '../../cad-simple-viewer/src/i18n/index.ts'
 import './locale.ts'
@@ -18,7 +20,9 @@ import {
 } from '@mlightcad/data-model'
 import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter'
 import ElementPlus from 'element-plus'
-import { createApp, h } from 'vue'
+import { createApp, h, shallowRef, ref } from 'vue'
+import DocumentBar from './DocumentBar.vue'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import MlCadViewer from '../../cad-editor/src/component/MlCadViewer.vue'
 import type {
@@ -33,6 +37,8 @@ import {
   selectedPoint
 } from './context.ts'
 import { CadPickConfirmation } from './pick.ts'
+
+import { ManualEditor } from './manual.ts'
 
 const origin = window.location.origin
 const sessionId = new URLSearchParams(window.location.search).get('session')
@@ -94,6 +100,10 @@ function isFrameRequest(value: unknown): value is FrameRequest {
 
 let pending: OpenDrawingRequest | undefined
 let opening = false
+const documentBar = shallowRef<{ manageLayers(): void }>()
+const controller = shallowRef<ManualEditor>()
+const theme = ref<'dark' | 'light'>('dark')
+let manual: ManualEditor | undefined
 let download: AbortController | undefined
 const documents = new Map<string, AcApDocument>()
 const attachmentIds = new WeakMap<AcApDocument, string>()
@@ -157,7 +167,8 @@ function observeContext(manager: AcApDocManager) {
   manager.events.documentActivated.addEventListener(bind)
   manager.events.documentToBeDestroyed.addEventListener(({ doc }) => {
     const attachmentId = attachmentIds.get(doc)
-    if (attachmentId) documents.delete(attachmentId)
+    if (attachmentId && documents.get(attachmentId) === doc)
+      documents.delete(attachmentId)
     attachmentIds.delete(doc)
     publishContext()
     confirmation?.hide()
@@ -219,7 +230,14 @@ async function openPending() {
   const manager = AcApDocManager.instance
   try {
     while (pending) {
-      const { attachmentId, name, requestId, bytes: suppliedBytes } = pending
+      const {
+        attachmentId,
+        name,
+        requestId,
+        bytes: suppliedBytes,
+        manualEditing,
+        path
+      } = pending
       pending = undefined
       const doc = documents.get(attachmentId)
       try {
@@ -238,12 +256,29 @@ async function openPending() {
           if (pending) continue
           // 附件 URL 末段是 ID,格式识别需要原始文件名。
           const options = await manager.resolveOpenDocumentDefaults()
-          if (!(await manager.openDocument(name, bytes, options))) {
+          const fingerprint =
+            manualEditing && path && crypto.subtle
+              ? crypto.subtle
+                  .digest('SHA-256', bytes)
+                  .then(hash =>
+                    Array.from(new Uint8Array(hash), b =>
+                      b.toString(16).padStart(2, '0')
+                    ).join('')
+                  )
+                  .catch(() => undefined)
+              : undefined
+          if (
+            !(await manager.openDocument(name, bytes, { ...options, mode }))
+          ) {
             throw new Error('CAD document could not be opened')
           }
+          if (fingerprint)
+            manual?.fingerprints.set(manager.curDocument, fingerprint)
           documents.set(attachmentId, manager.curDocument)
           attachmentIds.set(manager.curDocument, attachmentId)
         }
+        if (manualEditing) manual?.remember(attachmentId, name, path)
+        manual?.render()
         reply({ type: 'cad.opened', requestId })
       } catch (error) {
         if ((error as Error).name !== 'AbortError') {
@@ -262,17 +297,99 @@ async function openPending() {
 
 function onCreate() {
   const manager = AcApDocManager.instance
-  window.addEventListener('message', event => {
+  if (sessionId)
+    manual = new ManualEditor(
+      manager,
+      sessionId,
+      attachmentIds,
+      (doc, v, restoredFrom) => {
+        const previous = attachmentIds.get(doc)
+        if (previous && documents.get(previous) === doc)
+          documents.delete(previous)
+        // Discard restores the same document identity; it is not a new delivery.
+        const restoredId = restoredFrom && attachmentIds.get(restoredFrom)
+        const id = restoredId ?? 'version:' + v.drawingId + ':' + v.version
+        documents.set(id, doc)
+        attachmentIds.set(doc, id)
+        if (restoredFrom && restoredId) {
+          const fingerprint = manual?.fingerprints.get(restoredFrom)
+          if (fingerprint) manual?.fingerprints.set(doc, fingerprint)
+          publishContext()
+          return
+        }
+        manual?.remember(id, v.name)
+        reply({
+          type: 'cad.manual-saved',
+          drawingId: v.drawingId,
+          name: v.name,
+          version: v.version
+        })
+        publishContext()
+      }
+    )
+  controller.value = manual
+  manager.events.documentActivated.addEventListener(() => manual?.render())
+  let mutations = Promise.resolve()
+  async function handle(event: MessageEvent) {
     if (event.origin !== origin || event.source !== window.parent) return
     const message: unknown = event.data
+    if (
+      event.data?.type === 'cad.theme' &&
+      ['light', 'dark'].includes(event.data.theme)
+    ) {
+      theme.value = event.data.theme
+      document.documentElement.classList.toggle('dark', theme.value === 'dark')
+      for (const key of [
+        'bg-base',
+        'label-primary',
+        'label-secondary',
+        'border-l2',
+        'accent-primary'
+      ]) {
+        const value = event.data.colors?.[key]
+        if (typeof value === 'string' && CSS.supports('color', value))
+          document.documentElement.style.setProperty(
+            '--dsw-alias-' + key,
+            value
+          )
+      }
+      return
+    }
     if (!sessionId || !isFrameRequest(message)) return
+    if (
+      message.type === 'cad.open' &&
+      manual &&
+      !(await manual.leave())
+    ) {
+      reply({
+        type:
+          message.type === 'cad.open'
+            ? 'cad.open-failed'
+            : 'cad.preview-failed',
+        requestId: message.requestId
+      })
+      return
+    }
     if (message.type === 'cad.context-request') {
       sendSnapshot(manager, message)
       return
     }
     pending = message
     download?.abort()
-    void openPending()
+    await openPending()
+  }
+  // 所有会改变活动文档的消息按到达顺序执行，避免预览与导出跨候选交错。
+  window.addEventListener('message', event => {
+    if (event.origin !== origin || event.source !== window.parent) return
+    const run = () => handle(event)
+    mutations = mutations.then(run).catch(error => {
+      console.error('[et-dsh]', error)
+      reply({
+        type: 'cad.preview-failed',
+        requestId: event.data?.requestId,
+        reason: error.message
+      })
+    })
   })
   reply({ type: 'cad.ready' })
   observeContext(manager)
@@ -280,14 +397,46 @@ function onCreate() {
 
 createApp({
   render: () =>
-    h(MlCadViewer, {
-      // 使用绝对同源地址，让文字渲染 Worker 也能定位到插件路由。
-      baseUrl: new URL('./cad-data/', window.location.href).href,
-      mode,
-      useMainThreadDraw: false,
-      onCreate
-    })
+    h(
+      MlCadViewer,
+      {
+        // 使用绝对同源地址，让文字渲染 Worker 也能定位到插件路由。
+        baseUrl: new URL('./cad-data/', window.location.href).href,
+        mode,
+        theme: theme.value,
+        embeddedEditing: Boolean(controller.value?.state.draft),
+        useMainThreadDraw: false,
+        onCreate
+      },
+      {
+        documentBar: () =>
+          controller.value
+            ? h(DocumentBar, { ref: documentBar, editor: controller.value })
+            : null
+      }
+    )
 })
+  .provide('mlcad.layerTarget', {
+    get name() {
+      return controller.value?.state.layer ?? ''
+    },
+    get automatic() {
+      return layerText('auto') + ' (' + defaultLayer + ')'
+    },
+    get blocked() {
+      return (
+        !controller.value ||
+        controller.value.state.busy ||
+        !!controller.value.state.command
+      )
+    },
+    choose(name: string) {
+      controller.value?.choose(name)
+    },
+    manage() {
+      documentBar.value?.manageLayers()
+    }
+  })
   .use(ElementPlus)
   .use(i18n)
   .mount('#app')

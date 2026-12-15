@@ -4,7 +4,6 @@ import {
   glob,
   mkdir,
   readFile,
-  rename,
   stat,
   writeFile
 } from 'node:fs/promises'
@@ -191,8 +190,8 @@ await writeFile(
   join(installRoot, 'package.json'),
   JSON.stringify(manifest, null, 2) + '\n'
 )
-// 将经典 Worker 放到 Host 的静态资源目录，安装目录只保留这一份。
-await rename(
+// 保留编译产物供重复构建及 Worker 回归测试使用，发布清单只包含 viewer/dist。
+await copyFile(
   join(installRoot, 'viewer/draft-file.js'),
   join(viewerOutput, 'draft-file.js')
 )

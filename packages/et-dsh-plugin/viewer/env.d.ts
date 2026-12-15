@@ -1,3 +1,5 @@
+/// <reference path="../../cad-editor/src/svg/svg.d.ts" />
+
 declare module '*.vue' {
   import type { DefineComponent } from 'vue'
   const component: DefineComponent<

@@ -7,7 +7,18 @@ body,
   overflow: hidden;
 }
 
-/* 画布内“加入聊天”选取确认条，悬浮在 CAD 图纸上方。 */
+#app .ml-cad-viewer-container:has(.manual-toolbar) {
+  display: flex;
+  flex-direction: column;
+}
+#app .ml-cad-viewer-container:has(.manual-toolbar) .ml-cad-layout {
+  flex: 1;
+  min-height: 0;
+}
+.et-confirm {
+  max-width: calc(100vw - 24px);
+  border-radius: 10px;
+}
 .et-dsh-pick-confirm {
   position: absolute;
   display: flex;
