@@ -1,7 +1,10 @@
 import { AcDbEntity, AcDbObjectId } from '@mlightcad/data-model'
 
 import { AcApContext, AcApDocManager } from '../app/index.js'
-import { AcEdPromptSelectionOptions, AcEdPromptStatus } from '../editor/index.js'
+import {
+  AcEdPromptSelectionOptions,
+  AcEdPromptStatus
+} from '../editor/index.js'
 import { AcApI18n } from '../i18n/index.js'
 import { excludeLockedLayerIds } from './AcApLockedLayer.js'
 
@@ -38,6 +41,8 @@ function omitLockedSelection(
   selectionSet?: { delete: (ids: AcDbObjectId[]) => void }
 ): AcDbObjectId[] {
   const db = AcApDocManager.tryGetInstance?.()?.curDocument?.database
+  const policy = AcApDocManager.tryGetInstance?.()?.curDocument?.editPolicy
+  if (policy) ids = policy.filterSelection(ids)
   const filtered = excludeLockedLayerIds(db, ids)
   if (filtered.lockedCount > 0) {
     const kept = new Set(filtered.ids)

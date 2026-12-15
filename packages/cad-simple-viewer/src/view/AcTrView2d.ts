@@ -1058,6 +1058,7 @@ export class AcTrView2d extends AcEdBaseView {
         if (!canHandleSelectionGesture()) return
         if (!this.entitySelectionEnabled) return
         if (
+          AcApDocManager.instance.curDocument.editPolicy ||
           AcApDocManager.instance.curDocument.openMode !== AcEdOpenMode.Write
         ) {
           return
@@ -1157,7 +1158,7 @@ export class AcTrView2d extends AcEdBaseView {
       {
         canWrite: () => {
           const doc = AcApDocManager.tryGetInstance()?.curDocument
-          return !!doc && doc.openMode >= AcEdOpenMode.Write
+          return !!doc && !doc.editPolicy && doc.openMode >= AcEdOpenMode.Write
         },
         getDatabase: () =>
           this._renderer.context.database ??
@@ -2898,9 +2899,7 @@ export class AcTrView2d extends AcEdBaseView {
     const layoutView = this.activeLayoutView
     if (!layout || !layoutView) return
 
-    const selection = new AcGeBox2d()
-      .expandByPoint(start)
-      .expandByPoint(end)
+    const selection = new AcGeBox2d().expandByPoint(start).expandByPoint(end)
     const selected: AcDbObjectId[] = []
     const corners = Array.from({ length: 8 }, () => new THREE.Vector3())
     const ndc = new THREE.Vector3()

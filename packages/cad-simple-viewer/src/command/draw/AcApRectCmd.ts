@@ -428,6 +428,7 @@ export class AcApRectCmd extends AcEdCommand {
       this.warnRectMessage('thicknessNotSupported')
     }
 
+    context.doc.editPolicy?.prepareEntity(rect)
     context.doc.database.tables.blockTable.modelSpace.appendEntity(rect)
     AcApRectCmd._settings = cloneRectSettings(settings)
   }

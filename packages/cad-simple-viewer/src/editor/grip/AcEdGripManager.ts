@@ -15,7 +15,10 @@ import {
   isGripAppearanceSysVar,
   readGripAppearance
 } from './AcEdGripAppearance.js'
-import { AcEdGripEditSession, AcEdGripEditTarget } from './AcEdGripEditSession.js'
+import {
+  AcEdGripEditSession,
+  AcEdGripEditTarget
+} from './AcEdGripEditSession.js'
 import { AcEdGripHandle } from './AcEdGripHandle.js'
 import { acedShouldShowGrips } from './AcEdGripPolicy.js'
 import { AcEdGroupGripEditSession } from './AcEdGroupGripEditSession.js'
@@ -251,6 +254,7 @@ export class AcEdGripManager {
    */
   private canShowGrips(): boolean {
     const doc = AcApDocManager.instance.curDocument
+    if (doc.editPolicy) return false
     const gripObjLimit = AcDbSysVarManager.instance().getVar(
       AcDbSystemVariables.GRIPOBJLIMIT,
       doc.database

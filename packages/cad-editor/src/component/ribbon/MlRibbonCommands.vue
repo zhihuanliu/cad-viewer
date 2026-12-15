@@ -240,6 +240,7 @@ import {
   zoomToExtent
 } from '../../svg/toolbarIcons'
 import MlBlockInsertGallery from '../common/MlBlockInsertGallery.vue'
+import { inject as injectViewer } from 'vue'
 import MlLayerSelect from '../common/MlLayerSelect.vue'
 import MlCharacterMapDialog from '../dialog/MlCharacterMapDialog.vue'
 import MlRibbonFileName from './MlRibbonFileName.vue'
@@ -260,6 +261,7 @@ const OVERLAY_STYLE_CONTROL_WIDTH = '120px'
 type OverlayTextHeightMode = 'adaptive' | 'custom'
 
 interface Props {
+  embeddedEditing?: boolean
   currentLocale?: LocaleProp
 }
 
@@ -320,6 +322,13 @@ const ribbonColor = ref<AcCmColor | undefined>(new AcCmColor())
 const ribbonColorDisplay = ref('#7b8794')
 const ribbonLineType = ref<string | undefined>('ByLayer')
 const ribbonLineWeight = ref<AcGiLineWeight | undefined>(AcGiLineWeight.ByLayer)
+const layerTarget = injectViewer<{
+  readonly name: string
+  readonly automatic: string
+  readonly blocked: boolean
+  choose(name: string): void
+  manage(): void
+}>('mlcad.layerTarget')
 const ribbonDisplayedLayerName = ref('')
 const activeRibbonTabId = ref('home')
 /** Whether PICKSTYLE group-selection bit is on (values 1 or 3). */
@@ -2506,13 +2515,33 @@ const buildBaseTabs = (
                   props: {
                     width: 'full',
                     component: MlLayerSelect,
-                    componentProps: {
-                      modelValue: ribbonDisplayedLayerName.value,
-                      options: ribbonLayerOptions.value,
-                      disabled: ribbonLayerOptions.value.length === 0,
-                      'onUpdate:modelValue': handleRibbonLayerChange,
-                      onLayerStateToggle: handleRibbonLayerStateToggle
-                    }
+                    componentProps:
+                      props.embeddedEditing && layerTarget
+                        ? {
+                            targetOnly: true,
+                            modelValue: layerTarget.name || '*auto',
+                            options: [
+                              {
+                                value: '*auto',
+                                name: layerTarget.automatic,
+                                cssColor: 'transparent',
+                                isOn: true,
+                                isLocked: false,
+                                isFrozen: false
+                              },
+                              ...ribbonLayerOptions.value
+                            ],
+                            disabled: layerTarget.blocked,
+                            'onUpdate:modelValue': (name: string) =>
+                              layerTarget.choose(name === '*auto' ? '' : name)
+                          }
+                        : {
+                            modelValue: ribbonDisplayedLayerName.value,
+                            options: ribbonLayerOptions.value,
+                            disabled: ribbonLayerOptions.value.length === 0,
+                            'onUpdate:modelValue': handleRibbonLayerChange,
+                            onLayerStateToggle: handleRibbonLayerStateToggle
+                          }
                   }
                 },
                 {
@@ -3683,6 +3712,56 @@ const ribbonData = computed(() => {
     namedViewNames
   )
   const pluginRibbon = mlApplyPluginRibbon(tabs)
+  if (props.embeddedEditing) {
+    // 仍用原生 Ribbon 命令模型，过滤未接入单层编辑策略的直接属性写入。
+    const tools = new Set([
+      ...(layerTarget ? ['cmd-layer', 'layer-select'] : []),
+      'cmd-line',
+      'cmd-polyline',
+      'cmd-circle',
+      'cmd-rect',
+      'cmd-move',
+      'cmd-rotate',
+      'cmd-erase',
+      'cmd-pan',
+      'cmd-zoom'
+    ])
+    const embeddedTabs = tabs.filter(
+      tab => tab.id === 'home' || tab.id === 'view'
+    )
+    for (const tab of embeddedTabs) {
+      tab.groups = (tab.groups ?? []).filter(group =>
+        ['home-layer', 'home-draw', 'home-modify', 'view-navigate'].includes(
+          group.id
+        )
+      )
+      for (const group of tab.groups) {
+        group.footerMenuItems = []
+        group.collections = (group.collections ?? [])
+          .map(collection => ({
+            ...collection,
+            items: collection.items
+              .filter(item => tools.has(item.id))
+              .map(item =>
+                item.id === 'cmd-rect' || item.id === 'cmd-circle'
+                  ? { ...item, type: 'button' as const }
+                  : item
+              )
+          }))
+          .filter(collection => collection.items.length)
+        if (group.id === 'home-modify')
+          group.collections[0].items.push({
+            id: 'cmd-copy',
+            type: 'button',
+            label: t('main.toolPalette.openFileProfile.copy'),
+            size: 'small',
+            props: { icon: CopyDocument }
+          })
+      }
+    }
+    commandByItemId.set('cmd-copy', 'copy')
+    return { tabs: embeddedTabs, commandByItemId, pluginActions: new Map() }
+  }
   for (const [id, action] of pluginRibbon.actions) {
     if (action.command && !action.invoke) {
       commandByItemId.set(id, action.command)
@@ -3786,6 +3865,10 @@ const handleRibbonItemClick = (payload: {
   itemId: string
 }) => {
   if (isRibbonDisabled.value) return
+  if (props.embeddedEditing && layerTarget && payload.itemId === 'cmd-layer') {
+    if (!layerTarget.blocked) layerTarget.manage()
+    return
+  }
   if (handleHatchItem(payload.itemId)) return
   if (handleMTextItem(payload.itemId)) return
   const pluginAction = ribbonData.value.pluginActions.get(payload.itemId)
@@ -3927,7 +4010,7 @@ const handleFileMenuSelect = async (command: unknown) => {
       :disabled="isRibbonDisabled"
       :file-menu-items="fileMenuItems"
       :minimized="false"
-      :show-file-menu="true"
+      :show-file-menu="!embeddedEditing"
       :show-open-backstage="false"
       :tabs="ribbonData.tabs"
       :texts="ribbonTexts"
@@ -3946,6 +4029,7 @@ const handleFileMenuSelect = async (command: unknown) => {
             <el-button
               class="ml-ribbon-tabs-after__button"
               :disabled="disabled || !canUndo"
+              data-action="undo"
               :icon="undoIcon"
               @click="handleHeaderUndo"
             />
@@ -3958,6 +4042,7 @@ const handleFileMenuSelect = async (command: unknown) => {
             <el-button
               class="ml-ribbon-tabs-after__button"
               :disabled="disabled || !canRedo"
+              data-action="redo"
               :icon="redoIcon"
               @click="handleHeaderRedo"
             />
@@ -3972,7 +4057,10 @@ const handleFileMenuSelect = async (command: unknown) => {
         />
       </template>
     </ml-ribbon>
-    <ml-ribbon-file-name :container-el="ribbonContainerRef" />
+    <ml-ribbon-file-name
+      v-if="!embeddedEditing && !layerTarget"
+      :container-el="ribbonContainerRef"
+    />
     <ml-character-map-dialog
       v-model="mtextCharacterMapVisible"
       :font-options="mtextCharacterMapFontOptions"

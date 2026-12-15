@@ -47,6 +47,8 @@ export interface AcEdSelectionEventArgs {
  * ```
  */
 export class AcEdSelectionSet {
+  /** 在派发高亮事件前筛选可选实体。 */
+  filterIds?: (ids: AcDbObjectId[]) => AcDbObjectId[]
   /** Internal set storing the selected entity IDs */
   private _ids: Set<AcDbObjectId>
 
@@ -112,6 +114,10 @@ export class AcEdSelectionSet {
    * ```
    */
   add(value: AcDbObjectId | AcDbObjectId[]) {
+    if (this.filterIds) {
+      value = this.filterIds(Array.isArray(value) ? value : [value])
+      if (!value.length) return
+    }
     if (Array.isArray(value)) {
       value.forEach(item => this._ids.add(item))
       this.events.selectionAdded.dispatch({ ids: value })

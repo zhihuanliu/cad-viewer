@@ -105,6 +105,7 @@ export class AcApLineCmd extends AcEdCommand {
       const startPoint = getCurrentPoint()
       if (!startPoint) return
       const segment = new AcDbLine(new AcGePoint3d(startPoint), endPoint)
+      context.doc.editPolicy?.prepareEntity(segment)
       db.tables.blockTable.modelSpace.appendEntity(segment)
       createdSegments.push(segment)
       context.view.addEntity(segment)

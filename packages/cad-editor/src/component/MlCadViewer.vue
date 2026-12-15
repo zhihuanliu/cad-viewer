@@ -96,7 +96,11 @@ import {
   eventBus,
   layoutBackgroundColorFromRgb
 } from '@mlightcad/cad-simple-viewer'
-import { ACDB_DRAW_CIRCLE_SIDES_DRAFT, ACGI_PAPER_SPACE_BACKGROUND, log } from '@mlightcad/data-model'
+import {
+  ACDB_DRAW_CIRCLE_SIDES_DRAFT,
+  ACGI_PAPER_SPACE_BACKGROUND,
+  log
+} from '@mlightcad/data-model'
 import {
   isMlLocaleName,
   type MlLocaleId,
@@ -149,6 +153,8 @@ const emit = defineEmits<{
 
 // Define component props with their purposes
 interface Props {
+  /** 由宿主提供文档栏，仅开放已接入图层策略的工具。 */
+  embeddedEditing?: boolean
   /** Language locale for internationalization ('en', 'zh', or 'default') */
   locale?: LocaleProp
   /** Optional URL to automatically load a CAD file on component mount */
@@ -273,8 +279,9 @@ const { currentLocale, effectiveLocale, elementPlusLocale } = useLocale(
 syncViewerAcApI18n()
 // Narrow AcApLocale → MlLocaleId (ui-components packs: en/zh/tr/cs/ar).
 provideLocale(
-  computed((): MlLocaleId =>
-    isMlLocaleName(currentLocale.value) ? currentLocale.value : 'en'
+  computed(
+    (): MlLocaleId =>
+      isMlLocaleName(currentLocale.value) ? currentLocale.value : 'en'
   )
 )
 // Canvas element reference
@@ -648,11 +655,13 @@ const closeNotificationCenter = () => {
   >
     <!-- Element Plus configuration provider for internationalization -->
     <el-config-provider :locale="elementPlusLocale">
+      <slot name="documentBar" />
       <div ref="layoutRef" class="ml-cad-layout">
         <!-- Header section with command ribbon -->
         <header v-if="editorRef" ref="headerRef" class="ml-cad-header">
           <ml-ribbon-commands
             v-if="features.isShowRibbon"
+            :embedded-editing="embeddedEditing"
             :current-locale="effectiveLocale"
           />
         </header>
@@ -667,10 +676,13 @@ const closeNotificationCenter = () => {
           ></div>
 
           <!-- Toolbar with common CAD operations (zoom, pan, select, etc.) -->
-          <ml-tool-bars v-if="editorRef" />
+          <ml-tool-bars v-if="editorRef && !embeddedEditing" />
 
           <!-- Layer manager palette and entity properties palette for controlling entity visibility and properties -->
-          <ml-palette-manager v-if="editorRef" :editor="editor" />
+          <ml-palette-manager
+            v-if="editorRef && !embeddedEditing"
+            :editor="editor"
+          />
 
           <!-- Dialog manager for modal dialogs and settings -->
           <ml-dialog-manager v-if="editorRef" />
@@ -770,5 +782,4 @@ const closeNotificationCenter = () => {
   visibility: hidden;
   pointer-events: none;
 }
-
 </style>

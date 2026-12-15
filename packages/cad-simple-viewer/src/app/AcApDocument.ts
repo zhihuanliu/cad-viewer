@@ -1,5 +1,6 @@
 import {
   AcDbDatabase,
+  type AcDbEntity,
   AcDbObjectId,
   AcDbOpenDatabaseError,
   AcDbOpenDatabaseOptions,
@@ -26,6 +27,13 @@ import { acapResolveOpenFileType } from '../util/acapResolveOpenFileType.js'
 import type { AcApLayerPreviousSnapshot } from './AcApLayerSessionState.js'
 import { AcApOpenDatabaseOptions } from './AcApOpenDatabaseOptions.js'
 
+/** 嵌入式编辑器可按文档限制命令和目标图层。 */
+export interface AcApEditPolicy {
+  allowCommand(name: string): boolean
+  filterSelection(ids: AcDbObjectId[]): AcDbObjectId[]
+  prepareEntity(entity: AcDbEntity): void
+}
+
 /** Sentinel stored in {@link AcApDocument.docTitle} for unsaved documents. */
 export const ACAP_UNTITLED_DOC_TITLE = 'Untitled'
 
@@ -39,6 +47,8 @@ export const ACAP_UNTITLED_DOC_TITLE = 'Untitled'
  * - Handling file loading errors through event emission
  */
 export class AcApDocument {
+  /** 省略时使用完整 CAD 编辑功能。 */
+  editPolicy?: AcApEditPolicy
   /** The URI of the opened document, if opened from a URI */
   private _uri?: string
   /** The underlying CAD database containing all drawing data */
@@ -230,6 +240,18 @@ export class AcApDocument {
    */
   get openMode() {
     return this._openMode
+  }
+
+  /** Review and Write share a writable database. A Read database must be reopened. */
+  switchEditingMode(mode: AcEdOpenMode.Review | AcEdOpenMode.Write) {
+    if (
+      this._openMode === AcEdOpenMode.Read ||
+      this.database.transactionManager.hasTransaction()
+    )
+      throw new Error(
+        'Document cannot change mode during a transaction or in read-only mode'
+      )
+    this._openMode = mode
   }
 
   /**

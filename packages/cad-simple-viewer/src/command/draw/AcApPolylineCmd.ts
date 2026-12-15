@@ -684,6 +684,7 @@ export class AcApPolylineCmd extends AcEdCommand {
       if (closed) {
         polyline.closed = true
       }
+      context.doc.editPolicy?.prepareEntity(polyline)
       db.tables.blockTable.modelSpace.appendEntity(polyline)
     }
   }

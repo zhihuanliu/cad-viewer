@@ -248,6 +248,11 @@ export abstract class AcEdCommand<TUserData extends object = {}> {
    * ```
    */
   async trigger(context: AcApContext) {
+    if (
+      context.doc.editPolicy &&
+      !context.doc.editPolicy.allowCommand(this.globalName.toLowerCase())
+    )
+      return
     const db = context.doc.database
     const tm = db.transactionManager
     const recordUndo = this.shouldRecordUndoStack(context)

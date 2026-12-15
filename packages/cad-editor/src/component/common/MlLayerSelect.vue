@@ -1,5 +1,8 @@
 <template>
-  <div class="ml-layer-select">
+  <div
+    class="ml-layer-select"
+    :style="targetOnly ? { minWidth: 'min(250px, 66vw)' } : undefined"
+  >
     <el-select
       :model-value="resolvedModelValue"
       :disabled="props.disabled || !props.options.length"
@@ -18,6 +21,7 @@
         >
           <button
             type="button"
+            :disabled="props.targetOnly"
             class="ml-layer-select-state-button"
             :title="
               selectedOption.isOn
@@ -37,6 +41,7 @@
           </button>
           <button
             type="button"
+            :disabled="props.targetOnly"
             class="ml-layer-select-state-button"
             :title="
               selectedOption.isFrozen
@@ -57,6 +62,7 @@
           </button>
           <button
             type="button"
+            :disabled="props.targetOnly"
             class="ml-layer-select-state-button"
             :title="
               selectedOption.isLocked
@@ -109,10 +115,14 @@
         :key="item.value"
         :label="item.name"
         :value="item.value"
+        :disabled="
+          props.targetOnly && (!item.isOn || item.isLocked || item.isFrozen)
+        "
       >
         <div class="ml-layer-select-option" :title="buildLayerTooltip(item)">
           <button
             type="button"
+            :disabled="props.targetOnly"
             class="ml-layer-select-state-button"
             :title="
               item.isOn
@@ -132,6 +142,7 @@
           </button>
           <button
             type="button"
+            :disabled="props.targetOnly"
             class="ml-layer-select-state-button"
             :title="
               item.isFrozen
@@ -152,6 +163,7 @@
           </button>
           <button
             type="button"
+            :disabled="props.targetOnly"
             class="ml-layer-select-state-button"
             :title="
               item.isLocked
@@ -193,11 +205,23 @@
 
 <script setup lang="ts">
 import { Search } from '@element-plus/icons-vue'
-import { ElIcon, ElInput, ElOption, ElSelect, useGlobalConfig } from 'element-plus'
+import {
+  ElIcon,
+  ElInput,
+  ElOption,
+  ElSelect,
+  useGlobalConfig
+} from 'element-plus'
 import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { layerLight, layerLocker, layerSnow, layerThawed, layerUnlocked } from '../../svg'
+import {
+  layerLight,
+  layerLocker,
+  layerSnow,
+  layerThawed,
+  layerUnlocked
+} from '../../svg'
 
 defineOptions({
   inheritAttrs: false
@@ -222,6 +246,7 @@ interface LayerSelectProps {
   options: LayerSelectOption[]
   disabled?: boolean
   placeholder?: string
+  targetOnly?: boolean
   searchPlaceholder?: string
 }
 
