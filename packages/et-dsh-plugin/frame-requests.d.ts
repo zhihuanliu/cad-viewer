@@ -17,4 +17,47 @@ export interface ContextRequest {
   kind: string
 }
 
-export type FrameRequest = OpenDrawingRequest | ContextRequest
+type ChangeGroup = import('./host/vault.js').ChangeGroup
+
+type TaskRequest =
+  | { type: 'cad.task-state'; taskId: null }
+  | {
+      type: 'cad.task-state'
+      taskId: string
+      drawingId: string
+      baselineVersion: number
+      attachmentId: string
+    }
+  | {
+      type: 'cad.locate-ref'
+      attachmentId: string
+      selection: import('./host/vault.js').TaskRefSelection
+    }
+  | {
+      type: 'cad.preview-open'
+      drawingId: string
+      baselineVersion: number
+      fileName: string
+      candidateId: string
+      changes: ChangeGroup[]
+      acceptedGroupIds?: string[]
+    }
+  | {
+      type: 'cad.preview-apply'
+      changes: ChangeGroup[]
+      acceptedGroupIds: string[]
+    }
+  | {
+      type: 'cad.preview-export'
+      taskId: string
+      candidateId: string
+      fileName: string
+      summary: string
+      acceptedChangeIds: string[]
+    }
+  | { type: 'cad.preview-close' }
+
+export type FrameRequest =
+  | OpenDrawingRequest
+  | ContextRequest
+  | (TaskRequest & { requestId: number })

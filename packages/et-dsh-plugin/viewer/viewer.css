@@ -76,6 +76,26 @@ body,
 .et-dsh-pick-ghost:hover {
   background: color-mix(in srgb, CanvasText 8%, transparent);
 }
+/* 任务绑定期间的用途按钮：目标/参考/保留。 */
+.et-dsh-pick-purpose {
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+  color: inherit;
+}
+.et-dsh-pick-purpose[hidden] {
+  display: none;
+}
+.et-dsh-pick-purpose[data-purpose='target'] {
+  color: #b45309;
+}
+.et-dsh-pick-purpose[data-purpose='reference'] {
+  color: #0369a1;
+}
+.et-dsh-pick-purpose[data-purpose='preserve'] {
+  color: #15803d;
+}
+.et-dsh-pick-purpose:hover {
+  background: color-mix(in srgb, CanvasText 16%, transparent);
+}
 .et-dsh-pick-confirm button:focus-visible {
   outline: 2px solid #315fdb;
   outline-offset: 1px;

@@ -56,6 +56,8 @@ function interpolate(template: string, values: Record<string, unknown>) {
 /** 选取确认条的可用开关与回填回调。 */
 interface PickOptions {
   /** 当前会话是否已打开可引用的图纸。 */
+  taskActive?: () => boolean
+  onPurpose?: (purpose: string, kind: string) => void
   available: () => boolean
   /** 用户确认后发送的上下文类型。 */
   onConfirm: (kind: 'rectangle' | 'entities' | 'point') => void
@@ -65,6 +67,9 @@ interface PickOptions {
  * 在 CAD 命令空闲时,为已有选区提供加入聊天的画布操作。
  */
 export class CadPickConfirmation {
+  private taskActive: () => boolean
+  private purposeEls: HTMLButtonElement[]
+  private onPurpose: NonNullable<PickOptions['onPurpose']>
   private available: () => boolean
   private view: AcTrView2d
   private onConfirm: (kind: 'rectangle' | 'entities' | 'point') => void
@@ -82,10 +87,15 @@ export class CadPickConfirmation {
   /** 确认后宿主正在请求的上下文类型(宿主发回快照后清空选择)。 */
   pendingKind: string | undefined
 
-  constructor(view: AcTrView2d, { onConfirm, available }: PickOptions) {
+  constructor(
+    view: AcTrView2d,
+    { onConfirm, onPurpose, taskActive, available }: PickOptions
+  ) {
     this.available = available
+    this.taskActive = taskActive ?? (() => false)
     this.view = view
     this.onConfirm = onConfirm
+    this.onPurpose = onPurpose ?? (() => {})
     this.trackPointer = (event: PointerEvent) => {
       if (!this.root.contains(event.target as Node))
         this.anchor = { x: event.clientX, y: event.clientY }
@@ -99,6 +109,17 @@ export class CadPickConfirmation {
     this.root.setAttribute('aria-label', this.t('panelTitle'))
     this.countEl = document.createElement('span')
     this.countEl.className = 'et-dsh-pick-count'
+    this.purposeEls = []
+    if (onPurpose) {
+      for (const purpose of ['target', 'reference', 'preserve']) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'et-dsh-pick-purpose'
+        button.dataset.purpose = purpose
+        button.addEventListener('click', () => this.confirmPurpose(purpose))
+        this.purposeEls.push(button)
+      }
+    }
     this.confirmEl = document.createElement('button')
     this.confirmEl.type = 'button'
     this.confirmEl.className = 'et-dsh-pick-primary'
@@ -107,7 +128,12 @@ export class CadPickConfirmation {
     this.cancelEl.type = 'button'
     this.cancelEl.className = 'et-dsh-pick-ghost'
     this.cancelEl.addEventListener('click', () => this.cancel())
-    this.root.append(this.countEl, this.confirmEl, this.cancelEl)
+    this.root.append(
+      this.countEl,
+      ...this.purposeEls,
+      this.confirmEl,
+      this.cancelEl
+    )
     // 浮条上的点击不能冒泡成 CAD 画布上的一次点选。
     for (const type of [
       'pointerdown',
@@ -185,6 +211,16 @@ export class CadPickConfirmation {
     )
     this.confirmEl.textContent = this.t('confirm')
     this.cancelEl.textContent = this.t('cancel')
+    const showPurpose = reason !== 'tooMany' && this.taskActive()
+    for (const button of this.purposeEls) {
+      button.hidden = !showPurpose
+      if (showPurpose) {
+        const purpose = button.dataset.purpose!
+        button.textContent = this.t(
+          `purpose${purpose[0].toUpperCase()}${purpose.slice(1)}`
+        )
+      }
+    }
     this.root.hidden = false
     this.position(screenBox)
   }
@@ -262,6 +298,23 @@ export class CadPickConfirmation {
     this.cancel()
     this.pendingKind = kind
     this.onConfirm(kind)
+  }
+
+  /** 用途按钮与“加入聊天”同一条快照通道，快照落到任务引用里。 */
+  confirmPurpose(purpose: string) {
+    const { count, kind } = this.pickState()
+    if (
+      this.root.hidden ||
+      !this.available() ||
+      !this.taskActive() ||
+      AcApDocManager.instance.commandManager.activeCommand ||
+      !count ||
+      !kind
+    )
+      return
+    this.cancel()
+    this.pendingKind = kind
+    this.onPurpose(purpose, kind)
   }
 
   cancel() {

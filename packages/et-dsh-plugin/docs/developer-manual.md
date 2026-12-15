@@ -48,7 +48,7 @@ pnpm --filter @local/et-dsh-plugin test:browser
 | DSH Client（侧栏，React） | [client.ts](../client.ts)                                              | 知道当前会话、用户点击的附件或文件地址，以及当前草稿的插入接口  |
 | Viewer（iframe 内，Vue）  | [viewer/main.ts](../viewer/main.ts)                                    | 持有 CAD 文档、画布、选择集和批注，能把用户的选择转换为图纸坐标 |
 
-iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。侧栏用 React 渲染下拉框，子页面用 Vue 挂载 `MlCadViewer`。两端通过 `postMessage` 发送普通数据。两端分别核对消息来源的窗口和 origin（协议、主机、端口），同一 DSH 页面里其他 iframe 的消息也会被过滤。
+iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。侧栏用 React 渲染图纸列表和 AI 任务面板，子页面用 Vue 挂载 `MlCadViewer`。两端通过 `postMessage` 发送普通数据。两端分别核对消息来源的窗口和 origin（协议、主机、端口），同一 DSH 页面里其他 iframe 的消息也会被过滤。
 
 **插件如何挂到宿主**：[package.json](../package.json) 的 `dsh.bundle.patch` 指向 [cordis.patch.yml](../cordis.patch.yml)，后者声明 Host 插件实例。Cordis 把插件所需的服务放在上下文对象 `ctx` 上，再调用 `apply(ctx)`。例如 `inject` 声明需要 `attachments` 和 `webServer`，代码就可以通过 `ctx.attachments`、`ctx.webServer` 使用对应能力。
 
@@ -61,7 +61,7 @@ iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。
 1. `observeAttachments` 订阅 `session/event`。当事件类型为 `user/message` 且来源是用户时，`drawingRefs` 遍历内容块。文件块提取 `attachmentId`、`name` 和 `bytes`（字节数）。文本块也可登记形如 `@"C:\图纸\site.dxf"` 的路径。
 2. Host 将引用合并进 `$DSH_HOME/et-cad/attachments/s1.json`。未设置 `DSH_HOME` 时使用用户主目录下的 `.dsh`。这个 JSON 是索引，只记录查找原图需要的字段。相同 ID 首次出现的位置保留。聊天引用的整行 JSON 在扫描路径前跳过，避免再次登记其中转义过的路径。
 3. 一次“读取索引、追加、写回”涉及多次异步操作。如果两条消息同时读到空列表，各自写回就会覆盖对方。同一会话的任务接在同一条 Promise 链后执行；不同会话分别排队。最后完成的任务释放该会话的队列记录。
-4. 侧栏挂载后立即读取列表，每次请求结束约 1.5 秒后再读。点击**已发送消息**的附件时按卡片名称匹配索引。零个匹配就等待，有唯一匹配才打开；多个匹配由用户在下拉框按路径或 ID 后缀选择。离开会话时组件中止读取并清理定时器。
+4. 侧栏挂载后立即读取列表，每次请求结束约 1.5 秒后再读。点击**已发送消息**的附件时按卡片名称匹配索引。零个匹配就等待，有唯一匹配才打开；多个匹配由用户在图纸列表按路径提示或 ID 后缀选择。离开会话时组件中止读取并清理定时器。
 
 | 原图来源                        | 如何识别                                                 | 图纸字节从哪里来                                               | 草稿中如何表示                        |
 | ------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------- |
@@ -186,3 +186,76 @@ sequenceDiagram
 **有选区却没有引用**。先确认所在布局是模型空间，CAD 命令已结束，点或包围盒有效，图元数在限额内。若已点确认，沿 `pick-confirm → context-request → context-snapshot` 观察消息。收到 stale 时重新选择；若收到有效快照但输入框未更新，检查宿主是否提供 `insertQuote` 以及返回值。
 
 **练习**：在同一会话发两张同名图，从列表明确选择第二张；手动框选后按取消，检查选中状态是否保留；再加入聊天，核对引用标识属于第二张图。最后切回第一张图查看原图。这一个练习同时验证了文件身份、文档切换、浮条生命周期和草稿边界。
+
+## 9. 改图任务与版本管理
+
+第八节之前的交互把“图纸身份”交给会话附件与工作区路径。从这节开始，插件还维护一条版本化的改图链路：**工作区图纸 → 不可变版本 → 聊天任务（底稿 + 轮次候选）→ 条件采用**。
+
+### 9.1 存储布局与不变式
+
+宿主按工作区隔离版本数据。下表中的路径相对于 `$DSH_HOME/et-cad/workspaces/<工作区 ID 的 SHA-256>/`，未设置 DSH_HOME 时使用 `~/.dsh`：
+
+| 路径 | 内容 |
+| --- | --- |
+| `drawings/<drawingId>.json` | 图纸登记与版本历史（一个文件原子读写） |
+| `files/<drawingId>/<version>.<ext>` | 已采用版本的不可变内容 |
+| `files/<drawingId>/candidate-<id>.<ext>` | 整图候选的不可变内容（不占版本号） |
+| `tasks/<taskId>.json` | 聊天改图任务（要求、底稿、带用途引用、轮次候选） |
+
+不变的规则：
+
+- 图纸身份 = 附件 ID 或归一化绝对路径；同名上传（不同附件 ID）是不同图纸。
+- 上传附件时自动归档并登记 V1，本地路径图纸首次登记时创建 V1；重复登记不覆盖历史版本，原路径随后被覆盖也不影响按版本重开。
+- 版本号从 1 递增；候选和失败的交付不占用版本号。版本文件写入后一次性登记版本并推进当前指针。
+- 采用是条件更新：候选的 `baseVersion` 必须等于图纸当前版本，否则返回 409 `conflict`，调用方可以基于新版本重做；同一候选重复提交返回已经生成的版本（幂等）。
+- 任务记录按来源会话可见（`sessionId` 鉴权）；已采用版本与恢复属于工作区层面。采用结构化改动时，宿主会核对操作声明的图元 ID 与保留、锁定 ID。整图 DXF 需要人工审阅，当前没有几何等价性校验。
+
+图纸大小受 `host/vault.ts` 的 `MAX_DRAWING_BYTES`（128 MB）与轻量可读性校验约束：DXF 检查首段包含 `SECTION`/`ENTITIES`，DWG 检查 `AC1` 魔数；深度校验由查看器重新打开完成。
+
+### 9.2 HTTP API（`host/api.ts`）
+
+读取请求通过 `?session=<sessionId>` 指定会话，写入请求在 JSON 中提供 `sessionId`。宿主结合已认证的调用方核对会话和工作区权限。
+
+| 路由 | 说明 |
+| --- | --- |
+| `GET /et-dsh/drawings` | 工作区图纸列表（当前版本与摘要） |
+| `GET /et-dsh/drawings/<id>` | 图纸详情 + 版本历史 |
+| `GET /et-dsh/drawings/<id>/versions/<n>` | 不可变版本内容（历史重开 / 工作副本） |
+| `GET /et-dsh/drawings/<id>/compare?from=n&to=m` | 两版对比；有结构化变更才有对象级 diff |
+| `POST /et-dsh/drawings/<id>/restore` | 以某版本内容创建新版本，记录恢复来源 |
+| `GET/POST /et-dsh/tasks` | 会话任务列表 / 创建任务（未登记图纸自动登记 V1） |
+| `GET /et-dsh/tasks/<id>?session=…` | 任务详情（仅来源会话） |
+| `GET /et-dsh/tasks/<id>/brief?session=…` | 扩展任务简报（任务与轮次、底稿、要求、带用途引用） |
+| `POST /et-dsh/tasks/<id>/refs` | 追加带用途引用（target/reference/preserve） |
+| `POST /et-dsh/tasks/<id>/rebase` | 基于新版本重做（更新底稿） |
+| `POST /et-dsh/tasks/<id>/rounds/<n>/candidates` | 保存候选：结构化改动 / 整图 DXF（base64）/ 建议 |
+| `POST /et-dsh/tasks/<id>/adopt` | 条件 + 幂等采用，返回新版本与交付路径 |
+| `POST /et-dsh/tasks/<id>/ext/generate` | 内置测试扩展（`cover-replace` / `light-placement`） |
+
+扩展（Skill/MCP 或测试占位）统一把结果走三条路径：**结构化改动**（在查看器工作副本上预览、逐组采用、导出采用）、**整图修订 DXF**（验证可读并绑定底稿，整版采用或重新生成）、**建议或检查意见**（只登记不采用）。`host/test-extension.ts` 是两个示例任务的替身：盖板替换按“目标图元删除 + 参考框插入新盖板”成组执行，布灯按等距网格在区域内新增 LIGHT 圆并跳过保留区域。
+
+### 9.3 Viewer 协议扩展
+
+按住“加入聊天”浮条语义不变，任务绑定后确认条多出「修改目标 / 参考 / 保留」三个用途按钮。消息一览：
+
+| 消息 | 方向 | 说明 |
+| --- | --- | --- |
+| `cad.task-state` | 侧栏 → 查看器 | 绑定任务底稿与目标文档身份；`taskId: null` 解绑 |
+| `cad.pick-purpose` | 查看器 → 侧栏 | 用户点用途按钮（kind + purpose） |
+| `cad.locate-ref` / `cad.ref-located` | 双侧 | 把引用选区缩放到画布并选中图元 |
+| `cad.preview-open` / `cad.preview-ready` | 双侧 | 打开底稿的隔离审阅副本并应用全部改动组 |
+| `cad.preview-apply` / `cad.preview-applied` | 双侧 | 逐组取舍后在工作副本上重算 |
+| `cad.preview-export` / `cad.preview-adopted` | 双侧 | 导出 DXF → 直接 POST 采用接口 |
+| `cad.preview-close` / `cad.preview-closed` | 双侧 | 关闭工作副本 |
+
+结构化改动的执行引擎在 `viewer/changes.ts`，只依赖 `@mlightcad/data-model`，可在 Node 中直接单测；浏览器胶水在 `viewer/preview.ts` 与 `viewer/main.ts`。导出走 `database.dxfOut`，与脚本运行时 `cad.file.saveDxf` 同一条序列化链路。
+
+### 9.4 三阶段交付与验证
+
+| 阶段 | 交付 | 验证 |
+| --- | --- | --- |
+| 任务与版本主链路 | 登记 V1、任务卡、带用途引用、修订文件保存、历史重开 | `tests/vault.test.mjs`（条件采用 / 冲突 / 幂等 / 候选不占版本号 / 恢复 / 对比 / 会话权限）、`tests/task.test.mjs`（客户端建任务 → 引用 → 采用 → 版本重开） |
+| 预览与多轮修改 | 结构化改动 + 工作副本预览 + 逐组取舍 + 导出采用；整图候选路径 | `tests/changes.test.mjs`（add/erase/move/rotate/setLayer + 导出）、`tests/ext.test.mjs`（盖板 / 布灯两个示例任务） |
+| 跨聊天协作与故障恢复 | 并行候选、旧底稿提示、版本对比、历史恢复 | `tests/vault.test.mjs`（并发采用至多一个成功）、浏览器测试 `tests/preview.browser.mjs`（发起 → 候选 → 预览 → 逐组调整 → 采用 → 对比 → 恢复重开） |
+
+从 API 建任务到历史重开的浏览器链路由 `tests/preview.browser.mjs` 覆盖：它先打开图纸，再通过 API 建任务并提交布灯候选，验证 `cad.preview-*` 消息、导出采用，最后对比 V1→V2 的结构化差异并恢复 V1 为 V3。真实行业 Skill/MCP 可以读取任务简报，按同一接口提交候选。盖板替换和布灯目前使用确定性测试扩展；仍需用业务样图验证真实扩展生成的对象、位置与尺寸。

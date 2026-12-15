@@ -1,7 +1,7 @@
 /**
  * 结构化改图预览的工作副本会话(隔离、可成组取舍、可导出采用)。
  *
- * 打开底稿不可变版本的 可写 副本,按已接受改动组在其上重算;
+ * 打开底稿不可变版本的独立副本,按已接受改动组在其上重算;
  * 用户逐组取舍后导出 DXF,再通过 Host 采用接口登记版本。
  */
 import type {
@@ -51,7 +51,7 @@ export class CadPreviewSession {
     return Boolean(this.doc && this.manager.curDocument === this.doc)
   }
 
-  /** 打开底稿版本的隔离工作副本(Write 模式),不触碰原文档。 */
+  /** 打开底稿版本的隔离工作副本(Review 模式),不触碰原文档。 */
   async open({
     drawingId,
     baselineVersion,
@@ -136,6 +136,17 @@ export class CadPreviewSession {
       applied: result.applied,
       failed: result.failed
     }
+  }
+
+  /** 只允许导出与用户刚确认的候选及改动组一致的副本。 */
+  matchesSelection(candidateId: string, ids: string[]) {
+    const accepted = new Set(this.acceptedGroupIds)
+    return (
+      candidateId === this.baseline.candidateId &&
+      ids.length === accepted.size &&
+      new Set(ids).size === ids.length &&
+      ids.every(id => accepted.has(id))
+    )
   }
 
   /** 导出当前工作副本为 DXF 字节。 */

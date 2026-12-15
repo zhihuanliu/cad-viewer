@@ -16,6 +16,8 @@ import {
 import {
   AcDbDatabaseConverterManager,
   AcDbFileType,
+  AcGeBox2d,
+  AcGePoint2d,
   acdbHostApplicationServices
 } from '@mlightcad/data-model'
 import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter'
@@ -37,8 +39,9 @@ import {
   selectedPoint
 } from './context.ts'
 import { CadPickConfirmation } from './pick.ts'
-
 import { ManualEditor } from './manual.ts'
+import { CadPreviewSession, toBase64 } from './preview.ts'
+import { referenceBounds } from './task.ts'
 
 const origin = window.location.origin
 const sessionId = new URLSearchParams(window.location.search).get('session')
@@ -75,10 +78,56 @@ function isFrameRequest(value: unknown): value is FrameRequest {
     typeof value !== 'object' ||
     !('type' in value) ||
     !('requestId' in value) ||
-    typeof value.requestId !== 'number' ||
-    !('attachmentId' in value) ||
-    typeof value.attachmentId !== 'string'
+    typeof value.requestId !== 'number'
   )
+    return false
+  const data = value as Record<string, unknown>
+  const strings = (v: unknown) =>
+    Array.isArray(v) && v.every(id => typeof id === 'string')
+  const groups =
+    Array.isArray(data.changes) &&
+    data.changes.every(
+      g => g && typeof g.groupId === 'string' && Array.isArray(g.ops)
+    )
+  switch (value.type) {
+    case 'cad.task-state':
+      return (
+        data.taskId === null ||
+        (typeof data.taskId === 'string' &&
+          typeof data.attachmentId === 'string' &&
+          typeof data.drawingId === 'string' &&
+          Number.isInteger(data.baselineVersion))
+      )
+    case 'cad.locate-ref':
+      return (
+        typeof data.attachmentId === 'string' &&
+        !!data.selection &&
+        typeof data.selection === 'object'
+      )
+    case 'cad.preview-open':
+      return (
+        groups &&
+        (data.acceptedGroupIds === undefined ||
+          strings(data.acceptedGroupIds)) &&
+        typeof data.drawingId === 'string' &&
+        Number.isInteger(data.baselineVersion) &&
+        typeof data.fileName === 'string' &&
+        typeof data.candidateId === 'string'
+      )
+    case 'cad.preview-close':
+      return true
+    case 'cad.preview-apply':
+      return groups && strings(data.acceptedGroupIds)
+    case 'cad.preview-export':
+      return (
+        typeof data.taskId === 'string' &&
+        typeof data.candidateId === 'string' &&
+        typeof data.fileName === 'string' &&
+        typeof data.summary === 'string' &&
+        strings(data.acceptedChangeIds)
+      )
+  }
+  if (!('attachmentId' in value) || typeof value.attachmentId !== 'string')
     return false
   if (value.type === 'cad.context-request')
     return (
@@ -108,6 +157,23 @@ let download: AbortController | undefined
 const documents = new Map<string, AcApDocument>()
 const attachmentIds = new WeakMap<AcApDocument, string>()
 let revision = 0
+// 当前绑定改图任务时的目标文档身份与底稿版本（由侧栏同步）。
+let taskBinding: Extract<
+  FrameRequest,
+  { taskId: string; attachmentId: string }
+> | null = null
+// 结构化改图预览的工作副本会话（隔离文档，不覆盖活动文档）。
+let previewSession: CadPreviewSession | null = null
+
+/** 当前文档是否就是任务绑定的目标图纸。 */
+function taskIsBound() {
+  const document = AcApDocManager.instance.curDocument
+  return (
+    !!taskBinding?.taskId &&
+    Boolean(document) &&
+    attachmentIds.get(document) === taskBinding.attachmentId
+  )
+}
 
 function readContext(manager: AcApDocManager): CadContext {
   const document = manager.curDocument
@@ -184,9 +250,55 @@ let confirmation: CadPickConfirmation | undefined
 function createPickConfirmation(manager: AcApDocManager) {
   return new CadPickConfirmation(manager.curView, {
     onConfirm: kind => reply({ type: 'cad.pick-confirm', kind }),
+    onPurpose: (purpose, kind) =>
+      reply({ type: 'cad.pick-purpose', purpose, kind }),
+    taskActive: taskIsBound,
     available: () =>
       Boolean(sessionId && !opening && attachmentIds.has(manager.curDocument))
   })
+}
+
+/** 定位任务引用：把选区缩放到画布中央并选中相关图元。 */
+function locateReference(
+  manager: AcApDocManager,
+  message: Extract<FrameRequest, { type: 'cad.locate-ref' }>
+) {
+  const { requestId, attachmentId, selection } = message
+  const document = manager.curDocument
+  if (attachmentIds.get(document) !== attachmentId) {
+    reply({ type: 'cad.ref-located', requestId, ok: false, reason: 'drawing' })
+    return
+  }
+  const view = manager.curView
+  const layoutId = view.activeLayoutBtrId
+  if (!layoutId || layoutId !== view.modelSpaceBtrId) {
+    reply({ type: 'cad.ref-located', requestId, ok: false, reason: 'paper' })
+    return
+  }
+  const blockTable = document.database.tables.blockTable
+  const box = referenceBounds(selection, blockTable)
+  if (!box) {
+    reply({ type: 'cad.ref-located', requestId, ok: false, reason: 'bounds' })
+    return
+  }
+  if (Array.isArray(selection?.objectIds) && selection.objectIds.length) {
+    const ids = selection.objectIds.filter(
+      id => blockTable.getEntityById(id)?.ownerId === layoutId
+    )
+    if (ids.length) {
+      view.selectionSet.clear()
+      view.selectionSet.add(ids)
+    }
+  }
+  view.zoomTo(
+    new AcGeBox2d(
+      new AcGePoint2d(box.min.x, box.min.y),
+      new AcGePoint2d(box.max.x, box.max.y)
+    ),
+    1.15
+  )
+  publishContext()
+  reply({ type: 'cad.ref-located', requestId, ok: true })
 }
 
 /** 在收到明确请求后按当前文档重新取值,避免用侧栏缓存的选集写草稿。 */
@@ -357,7 +469,7 @@ function onCreate() {
     }
     if (!sessionId || !isFrameRequest(message)) return
     if (
-      message.type === 'cad.open' &&
+      (message.type === 'cad.open' || message.type === 'cad.preview-open') &&
       manual &&
       !(await manual.leave())
     ) {
@@ -374,6 +486,149 @@ function onCreate() {
       sendSnapshot(manager, message)
       return
     }
+    if (sessionId && message?.type === 'cad.task-state') {
+      taskBinding = message.taskId ? message : null
+      confirmation?.sync()
+      if (message.requestId) {
+        reply({
+          type: 'cad.task-bound',
+          requestId: message.requestId,
+          taskId: taskBinding?.taskId ?? null
+        })
+      }
+      return
+    }
+    if (sessionId && message?.type === 'cad.locate-ref') {
+      locateReference(manager, message)
+      return
+    }
+    if (sessionId && message?.type === 'cad.preview-open') {
+      await (async () => {
+        try {
+          if (!previewSession) {
+            previewSession = new CadPreviewSession({
+              manager,
+              documents,
+              attachmentIds
+            })
+          }
+          const attachmentId = await previewSession.open({
+            drawingId: message.drawingId,
+            baselineVersion: message.baselineVersion,
+            fileName: message.fileName,
+            candidateId: message.candidateId
+          })
+          // 缺省先演示完整方案：未指定已接受组时接受全部改动组。
+          const acceptedGroupIds =
+            message.acceptedGroupIds ??
+            (message.changes ?? []).map(group => group.groupId)
+          const state = await previewSession.apply(
+            message.changes,
+            acceptedGroupIds
+          )
+          reply({
+            type: 'cad.preview-ready',
+            requestId: message.requestId,
+            attachmentId,
+            state
+          })
+        } catch (error) {
+          console.error('[et-dsh] preview open failed', error)
+          reply({
+            type: 'cad.preview-failed',
+            requestId: message.requestId,
+            reason: error instanceof Error ? error.message : 'open'
+          })
+        }
+      })()
+      return
+    }
+    if (sessionId && message?.type === 'cad.preview-close') {
+      await (async () => {
+        try {
+          await previewSession?.close()
+        } finally {
+          reply({ type: 'cad.preview-closed', requestId: message.requestId })
+        }
+      })()
+      return
+    }
+    if (
+      sessionId &&
+      message?.type === 'cad.preview-apply' &&
+      previewSession?.active
+    ) {
+      const state = await previewSession.apply(
+        message.changes,
+        message.acceptedGroupIds
+      )
+      reply({
+        type: 'cad.preview-applied',
+        requestId: message.requestId,
+        state
+      })
+      return
+    }
+    if (
+      sessionId &&
+      message?.type === 'cad.preview-export' &&
+      previewSession?.active
+    ) {
+      await (async () => {
+        try {
+          if (
+            !previewSession?.matchesSelection(
+              message.candidateId,
+              message.acceptedChangeIds
+            )
+          )
+            throw new Error('Preview changed')
+          const bytes = previewSession.exportBytes()
+          const response = await fetch(
+            `../tasks/${encodeURIComponent(message.taskId)}/adopt`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                sessionId,
+                candidateId: message.candidateId,
+                fileName: message.fileName,
+                bytes: toBase64(bytes),
+                summary: message.summary ?? '',
+                acceptedChangeIds: message.acceptedChangeIds
+              })
+            }
+          )
+          const body = await response.json().catch(() => null)
+          if (!response.ok) {
+            throw new Error(body?.message ?? `adopt HTTP ${response.status}`)
+          }
+          reply({
+            type: 'cad.preview-adopted',
+            requestId: message.requestId,
+            ...body.version
+          })
+        } catch (error) {
+          console.error('[et-dsh] preview export failed', error)
+          reply({
+            type: 'cad.preview-failed',
+            requestId: message.requestId,
+            reason: error instanceof Error ? error.message : 'export'
+          })
+        }
+      })()
+      return
+    }
+    if (
+      !sessionId ||
+      message?.type !== 'cad.open' ||
+      typeof message.attachmentId !== 'string' ||
+      typeof message.name !== 'string' ||
+      (message.bytes !== undefined &&
+        !(message.bytes instanceof ArrayBuffer)) ||
+      !/\.(dwg|dxf)$/i.test(message.name)
+    )
+      return
     pending = message
     download?.abort()
     await openPending()

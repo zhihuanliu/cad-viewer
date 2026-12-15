@@ -1,4 +1,5 @@
 /** 在浏览器内验证 DSH 静态路由、DWG/DXF 打开协议和工具栏。 */
+import { callRoute, services } from './host-fixture.mjs'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
@@ -9,6 +10,12 @@ import { join } from 'node:path'
 import process from 'node:process'
 
 import { chromium } from 'playwright'
+import {
+  AcDbDatabase,
+  AcDbLine,
+  AcDbLayerTableRecord
+} from '@mlightcad/data-model'
+import { exportDxfBytes } from '../viewer/changes.ts'
 
 const home = await mkdtemp(join(tmpdir(), 'et-dsh-preview-'))
 process.env.DSH_HOME = home
@@ -40,6 +47,7 @@ await writeFile(
 
 const routes = []
 apply({
+  ...services(home),
   on() {},
   effect: callback => callback(),
   webServer: { register: route => routes.push(route) },
@@ -63,7 +71,7 @@ const server = createServer(async (request, response) => {
     response.end(`<script>
       window.messages = []
       addEventListener('message', event => window.messages.push(event.data))
-    </script><iframe width="420" height="650" src="/et-dsh/viewer/?session=${sessionId}"></iframe>`)
+    </script><iframe allowfullscreen width="420" height="650" src="/et-dsh/viewer/?session=${sessionId}"></iframe>`)
     return
   }
   try {
@@ -75,7 +83,19 @@ const server = createServer(async (request, response) => {
       response.writeHead(404).end()
       return
     }
-    const result = await route.resource(new Request(url))
+    const method = request.method ?? 'GET'
+    let body
+    if (method === 'POST' || method === 'PUT') {
+      body = await new Promise(resolve => {
+        const chunks = []
+        request.on('data', chunk => chunks.push(chunk))
+        request.on('end', () => resolve(Buffer.concat(chunks)))
+      })
+    }
+    const result = await callRoute(
+      route,
+      new Request(url, { method, headers: request.headers, body })
+    )
     response.writeHead(result.status, Object.fromEntries(result.headers))
     response.end(Buffer.from(await result.arrayBuffer()))
   } catch (error) {
@@ -374,6 +394,658 @@ try {
   assert.deepEqual(externalRequests, [])
   console.log(
     'Opened DXF, DWG, and an unindexed workspace drawing, and exercised the pick confirmation bar.'
+  )
+
+  // ---- 改图任务主链路：发起 → 测试扩展生成结构化候选 → 预览 → 逐组调整 → 导出采用 → 历史重开 ----
+  const taskCreated = await page.evaluate(async sessionId => {
+    const response = await fetch('/et-dsh/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        name: 'minimal-line.dxf',
+        source: { attachmentId: 'dxf' },
+        requirement: '在旁边区域布灯'
+      })
+    })
+    const body = await response.json()
+    return { ok: response.ok, status: response.status, body }
+  }, sessionId)
+  const task = taskCreated.body.task
+  assert.ok(task.taskId, 'task created')
+  assert.equal(task.baselineVersion, 1)
+
+  // 测试扩展（布灯式）返回结构化候选。
+  const gen = await page.evaluate(
+    async ({ taskId, sessionId }) => {
+      const response = await fetch(
+        `/et-dsh/tasks/${taskId}/rounds/1/candidates`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            baseVersion: 1,
+            source: 'structured',
+            changes: [
+              {
+                groupId: 'g-lights',
+                intent: 'add',
+                label: '布灯 3 盏',
+                ops: [
+                  {
+                    op: 'add',
+                    type: 'circle',
+                    data: { center: { x: 2, y: 3 }, radius: 0.5 },
+                    layer: 'LIGHT'
+                  },
+                  {
+                    op: 'add',
+                    type: 'circle',
+                    data: { center: { x: 6, y: 3 }, radius: 0.5 },
+                    layer: 'LIGHT'
+                  },
+                  {
+                    op: 'add',
+                    type: 'circle',
+                    data: { center: { x: 10, y: 3 }, radius: 0.5 },
+                    layer: 'LIGHT'
+                  }
+                ]
+              }
+            ],
+            summary: '布灯 3 盏'
+          })
+        }
+      )
+      return response.json()
+    },
+    { taskId: task.taskId, sessionId }
+  )
+  const candidate = gen.candidate
+  assert.equal(candidate.status, 'pending')
+
+  // 预览：打开底稿工作副本并应用改动。
+  await page.evaluate(
+    payload => {
+      document
+        .querySelector('iframe')
+        .contentWindow.postMessage(payload, location.origin)
+    },
+    {
+      type: 'cad.preview-open',
+      requestId: 20,
+      drawingId: task.drawingId,
+      baselineVersion: task.baselineVersion,
+      fileName: 'minimal-line.dxf',
+      candidateId: candidate.candidateId,
+      changes: candidate.changes
+    }
+  )
+  await page.waitForFunction(
+    () =>
+      window.messages.some(
+        message =>
+          message.requestId === 20 &&
+          ['cad.preview-ready', 'cad.preview-failed'].includes(message.type)
+      ),
+    undefined,
+    { timeout: 20000 }
+  )
+  const previewReply = await page.evaluate(() =>
+    window.messages.find(
+      message =>
+        message.requestId === 20 &&
+        ['cad.preview-ready', 'cad.preview-failed'].includes(message.type)
+    )
+  )
+  if (previewReply.type === 'cad.preview-failed') {
+    console.error('[preview-failed]', JSON.stringify(previewReply))
+  }
+  assert.equal(previewReply.type, 'cad.preview-ready')
+  const previewReady = previewReply
+  assert.ok(previewReady.state.groups.length === 1)
+  assert.equal(previewReady.state.groups[0].accepted, true)
+
+  // 第二轮调整：先撤销整组（只看底稿），再重新采用。
+  await page.evaluate(
+    async ({ taskId, drawingId, baselineVersion, candidateId, changes }) => {
+      document.querySelector('iframe').contentWindow.postMessage(
+        {
+          type: 'cad.preview-apply',
+          requestId: 21,
+          changes,
+          acceptedGroupIds: []
+        },
+        location.origin
+      )
+      return { taskId, drawingId, baselineVersion, candidateId, changes }
+    },
+    {
+      taskId: task.taskId,
+      drawingId: task.drawingId,
+      baselineVersion: task.baselineVersion,
+      candidateId: candidate.candidateId,
+      changes: candidate.changes
+    }
+  )
+  await page.waitForFunction(
+    () =>
+      window.messages.some(
+        message =>
+          message.type === 'cad.preview-applied' && message.requestId === 21
+      ),
+    undefined,
+    { timeout: 10000 }
+  )
+  const toggled = await page.evaluate(() =>
+    window.messages.find(
+      message =>
+        message.type === 'cad.preview-applied' && message.requestId === 21
+    )
+  )
+  assert.equal(toggled.state.groups[0].accepted, false)
+  await page.evaluate(changes => {
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.preview-apply',
+        requestId: 22,
+        changes,
+        acceptedGroupIds: ['g-lights']
+      },
+      location.origin
+    )
+  }, candidate.changes)
+  await page.waitForFunction(
+    () =>
+      window.messages.some(
+        message =>
+          message.type === 'cad.preview-applied' && message.requestId === 22
+      ),
+    undefined,
+    { timeout: 10000 }
+  )
+
+  // 导出并采用为 V2。
+  await page.evaluate(
+    ({ taskId, candidateId }) => {
+      document.querySelector('iframe').contentWindow.postMessage(
+        {
+          type: 'cad.preview-export',
+          requestId: 23,
+          taskId,
+          candidateId,
+          fileName: 'minimal-line-lights.dxf',
+          summary: '布灯 3 盏',
+          acceptedChangeIds: ['g-lights']
+        },
+        location.origin
+      )
+    },
+    { taskId: task.taskId, candidateId: candidate.candidateId }
+  )
+  await page.waitForFunction(
+    () =>
+      window.messages.some(
+        message =>
+          message.type === 'cad.preview-adopted' && message.requestId === 23
+      ),
+    undefined,
+    { timeout: 15000 }
+  )
+  const adopted = await page.evaluate(() =>
+    window.messages.find(
+      message =>
+        message.type === 'cad.preview-adopted' && message.requestId === 23
+    )
+  )
+  assert.equal(adopted.version, 2)
+  assert.equal(adopted.idempotent, false)
+
+  // 历史重开：V2 内容可读且包含 LIGHT 图层与新增圆。
+  const reopenV2 = await page.evaluate(async drawingId => {
+    const response = await fetch(
+      `/et-dsh/drawings/${drawingId}/versions/2?session=preview`
+    )
+    return { ok: response.ok, text: await response.text() }
+  }, task.drawingId)
+  assert.equal(reopenV2.ok, true)
+  assert.ok(
+    reopenV2.text.includes('LIGHT'),
+    'exported DXF keeps the LIGHT layer'
+  )
+  assert.equal(
+    (reopenV2.text.match(/^CIRCLE\s*$/gm) ?? []).length,
+    3,
+    'toggle off/on must not duplicate lamps'
+  )
+
+  // 结构化差异对比：V1→V2 有对象级 diff。
+  const comparison = await page.evaluate(async drawingId => {
+    const response = await fetch(
+      `/et-dsh/drawings/${drawingId}/compare?session=preview&from=1&to=2`
+    )
+    return response.json()
+  }, task.drawingId)
+  assert.equal(comparison.comparison.structured.length, 1)
+  assert.equal(comparison.comparison.structured[0].groupId, 'g-lights')
+
+  // 恢复 V1 为新版本 V3（保留此后交付记录）。
+  const restored = await page.evaluate(
+    async ({ drawingId, sessionId }) => {
+      const response = await fetch(`/et-dsh/drawings/${drawingId}/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId, version: 1 })
+      })
+      return response.json()
+    },
+    { drawingId: task.drawingId, sessionId }
+  )
+  assert.equal(restored.version.version, 3)
+  assert.equal(restored.version.restoredFrom, 1)
+  const reopenedBaseline = await page.evaluate(async drawingId => {
+    const response = await fetch(
+      `/et-dsh/drawings/${drawingId}/versions/3?session=preview`
+    )
+    return response.text()
+  }, task.drawingId)
+  assert.ok(
+    !reopenedBaseline.includes('LIGHT'),
+    'restored V3 reverts to baseline content'
+  )
+  // 用独立的文档身份重新解析交付物，避免命中已打开文档缓存。
+  for (const version of [2, 3]) {
+    const requestId = 30 + version
+    await page.evaluate(
+      async ({ drawingId, sessionId, version, requestId }) => {
+        const response = await fetch(
+          `/et-dsh/drawings/${drawingId}/versions/${version}?session=${sessionId}`
+        )
+        if (!response.ok) throw new Error(`version HTTP ${response.status}`)
+        const bytes = await response.arrayBuffer()
+        document.querySelector('iframe').contentWindow.postMessage(
+          {
+            type: 'cad.open',
+            attachmentId: `version:${drawingId}:${version}`,
+            manualEditing: true,
+            requestId,
+            name: `review-v${version}.dxf`,
+            bytes
+          },
+          location.origin,
+          [bytes]
+        )
+      },
+      { drawingId: task.drawingId, sessionId, version, requestId }
+    )
+    await page.waitForFunction(
+      id =>
+        window.messages.some(
+          m =>
+            m.requestId === id &&
+            ['cad.opened', 'cad.open-failed'].includes(m.type)
+        ),
+      requestId
+    )
+    assert.equal(
+      await page.evaluate(
+        id => window.messages.find(m => m.requestId === id).type,
+        requestId
+      ),
+      'cad.opened'
+    )
+  }
+  const manualButton = key =>
+    viewer.locator('.manual-toolbar [data-action="' + key + '"]')
+  const native = key =>
+    viewer.locator('[data-ribbon-button-id="cmd-' + key + '"]:visible').first()
+  const setWidth = async width => {
+    await page
+      .locator('iframe')
+      .evaluate((frame, w) => (frame.width = String(w)), width)
+  }
+  await page.setViewportSize({ width: 1500, height: 900 })
+  await setWidth(1200)
+  await viewer.locator('.et-file-switch').click()
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.panel' && m.name === 'files')
+  )
+  await manualButton('edit').click()
+  await native('layer').click()
+  await viewer.locator('.et-doc-drawer').waitFor()
+  await viewer.locator('.et-doc-drawer .el-drawer__close-btn').click()
+  await viewer.locator('.et-doc-drawer').waitFor({ state: 'hidden' })
+  await native('line').waitFor()
+  const layers = viewer.locator('.ml-layer-select .el-select')
+  const selectLayer = async name => {
+    await layers.click()
+    await viewer
+      .locator('.el-select-dropdown:visible .el-select-dropdown__item')
+      .filter({ hasText: name })
+      .first()
+      .click()
+  }
+  const line = async () => {
+    await native('line').click()
+    await canvas.click({ position: { x: 80, y: 110 } })
+    await canvas.click({ position: { x: 145, y: 170 } })
+    await page.keyboard.press('Escape')
+    await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').waitFor()
+  }
+  const saveCopy = async name => {
+    await manualButton('copy').click()
+    await viewer.locator('.et-doc-dialog input').fill(name)
+    await viewer.locator('.et-doc-dialog [data-action=submit]').click()
+    await viewer.locator('.et-doc-dialog').waitFor({ state: 'hidden' })
+  }
+  await native('move').click()
+  await viewer
+    .locator('.manual-toolbar [role=status]')
+    .filter({ hasText: /layer/i })
+    .waitFor()
+  await line()
+  await layers.getByText('手工修改', { exact: true }).waitFor()
+  await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').click()
+  await viewer.locator('.manual-toolbar [data-action=save]:disabled').waitFor()
+  await viewer.locator('.ml-ribbon-tabs-after [data-action=redo]').click()
+  await manualButton('save').click()
+  await viewer.locator('.et-doc-dialog textarea').fill('manual line')
+  await viewer.locator('.et-doc-dialog [data-action=submit]').click()
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.manual-saved' && m.version === 4)
+  )
+  const latest = await page.evaluate(async sessionId => {
+    const response = await fetch('/et-dsh/drawings/manual-start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId,
+        name: 'minimal-line.dxf',
+        source: { attachmentId: 'dxf' }
+      })
+    })
+    return response.json()
+  }, sessionId)
+  assert.equal(latest.drawingId, task.drawingId)
+  assert.equal(latest.version, 4)
+  await page.route('**/drawings/check-name', route =>
+    route.fulfill({ status: 405 })
+  )
+  await saveCopy('result.dxf')
+  await page.unroute('**/drawings/check-name')
+  await manualButton('copy').click()
+  await viewer.locator('.et-doc-dialog input').fill('result')
+  await viewer
+    .locator('.et-doc-dialog [role=alert]')
+    .filter({ hasText: /already exists/i })
+    .waitFor()
+  await page.keyboard.press('Escape')
+  await viewer.locator('.et-doc-dialog').waitFor({ state: 'hidden' })
+  await manualButton('full').click()
+  await page.waitForFunction(() => !!document.fullscreenElement)
+  await manualButton('full').click()
+  await page.waitForFunction(() => !document.fullscreenElement)
+  assert.equal(
+    await viewer.locator('.manual-toolbar strong').innerText(),
+    'result.dxf'
+  )
+  for (const theme of ['light', 'dark']) {
+    for (const width of [360, 420, 768, 1024, 1440]) {
+      await setWidth(width)
+      await page.evaluate(
+        theme =>
+          document
+            .querySelector('iframe')
+            .contentWindow.postMessage(
+              { type: 'cad.theme', theme },
+              location.origin
+            ),
+        theme
+      )
+      await viewer
+        .locator('.manual-toolbar')
+        .evaluate(
+          el =>
+            new Promise(resolve =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve(el.offsetWidth))
+              )
+            )
+        )
+      const overflow = await viewer
+        .locator('.manual-toolbar')
+        .evaluate(el => el.scrollWidth - el.clientWidth)
+      assert.ok(
+        overflow <= 1,
+        theme + ' ' + width + ' toolbar overflow ' + overflow
+      )
+      if (process.env.ET_CAD_SCREENSHOTS)
+        await page.locator('iframe').screenshot({
+          path: join(
+            process.env.ET_CAD_SCREENSHOTS,
+            theme + '-' + width + '.png'
+          )
+        })
+    }
+  }
+  await setWidth(1200)
+  await page.waitForFunction(() =>
+    window.messages.some(
+      m =>
+        m.type === 'cad.manual-saved' &&
+        m.name === 'result.dxf' &&
+        m.version === 1
+    )
+  )
+  assert.match(
+    await readFile(join(home, 'drawings', 'result.dxf'), 'utf8'),
+    /手工修改|\\U\+624B/i
+  )
+  await manualButton('exit').click()
+  await manualButton('edit').waitFor()
+  // 从一张有锁定层、冻结层以及两个可见层的真实 DXF 验证隔层操作。
+  const fixture = new AcDbDatabase()
+  for (const name of ['墙体', '门窗', '手工修改', '手工修改-2']) {
+    const layer = new AcDbLayerTableRecord({ name })
+    if (name === '手工修改') layer.isLocked = true
+    if (name === '手工修改-2') layer.isFrozen = true
+    fixture.tables.layerTable.add(layer)
+  }
+  fixture.clayer = '墙体'
+  for (const [layer, y] of [
+    ['墙体', 0],
+    ['门窗', 2]
+  ]) {
+    const line = new AcDbLine({ x: 0, y, z: 0 }, { x: 10, y, z: 0 })
+    line.layer = layer
+    fixture.tables.blockTable.modelSpace.appendEntity(line)
+  }
+  const sourcePath = join(home, 'layers.dxf')
+  await writeFile(sourcePath, exportDxfBytes(fixture))
+  drawings.push({
+    attachmentId: 'layers',
+    name: 'layers.dxf',
+    path: sourcePath
+  })
+  await writeFile(
+    join(root, sessionId + '.json'),
+    JSON.stringify(
+      drawings.map(({ attachmentId, name }) => ({ attachmentId, name }))
+    )
+  )
+  await page.evaluate(() =>
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.open',
+        manualEditing: true,
+        name: 'layers.dxf',
+        attachmentId: 'layers',
+        requestId: 45
+      },
+      location.origin
+    )
+  )
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.requestId === 45 && m.type === 'cad.opened')
+  )
+  await manualButton('edit').click()
+  await native('line').click()
+  await page.keyboard.press('Escape')
+  await manualButton('exit').click()
+  await manualButton('edit').click()
+  await selectLayer('墙体')
+  await line()
+  await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').click()
+  await selectLayer('Create automatically')
+  await line()
+  await layers.getByText('手工修改-3', { exact: true }).waitFor()
+  await selectLayer('墙体')
+  const selectAllVisible = async () => {
+    const box = await canvas.boundingBox()
+    await page.mouse.move(box.x + box.width - 6, box.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 6, box.y + box.height - 12, { steps: 8 })
+    await page.mouse.up()
+  }
+  await selectAllVisible()
+  await native('move').click()
+  await canvas.click({ position: { x: 80, y: 110 } })
+  await canvas.click({ position: { x: 84, y: 114 } })
+  await selectAllVisible()
+  await native('erase').click()
+  await saveCopy('filtered.dxf')
+  await page.waitForFunction(() =>
+    window.messages.some(
+      m => m.type === 'cad.manual-saved' && m.name === 'filtered.dxf'
+    )
+  )
+  const filtered = new AcDbDatabase()
+  const file = await readFile(join(home, 'drawings', 'filtered.dxf'))
+  await filtered.read(
+    file.buffer.slice(file.byteOffset, file.byteOffset + file.length),
+    {},
+    'dxf'
+  )
+  const entities = [...filtered.tables.blockTable.modelSpace.newIterator()]
+  const preserved = entities.find(entity => entity.layer === '门窗')
+  assert.equal(preserved.startPoint.y, 2)
+  assert.equal(preserved.endPoint.x, 10)
+  assert.deepEqual(
+    entities.map(e => e.layer).sort(),
+    ['手工修改-3', '门窗'].sort()
+  )
+  assert.equal(filtered.tables.layerTable.getAt('手工修改').isLocked, true)
+  assert.equal(filtered.tables.layerTable.getAt('手工修改-2').isFrozen, true)
+  // 从原附件重进，模拟旧宿主固定返回 V1。必须读入最新 V4，再保存 V5。
+  await manualButton('exit').click()
+  await manualButton('edit').waitFor()
+  await page.route('**/drawings/manual-start', route =>
+    route.fulfill({
+      json: { drawingId: task.drawingId, version: 1, name: 'minimal-line.dxf' }
+    })
+  )
+  await page.evaluate(() =>
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.open',
+        manualEditing: true,
+        name: 'minimal-line.dxf',
+        attachmentId: 'dxf',
+        requestId: 76
+      },
+      location.origin
+    )
+  )
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.opened' && m.requestId === 76)
+  )
+  await manualButton('edit').click()
+  await viewer.locator('.et-version').filter({ hasText: 'V4' }).waitFor()
+  await line()
+  const submitVersion = async () => {
+    await manualButton('save').click()
+    await viewer.locator('.et-doc-dialog [data-action=submit]').click()
+  }
+  await submitVersion()
+  await viewer.locator('.et-version').filter({ hasText: 'V5' }).waitFor()
+  await line()
+  // 并发恢复产生 V6，原草稿升版应被拒绝，但仍可另存。
+  const concurrent = await page.evaluate(
+    async ({ drawingId, sessionId }) => {
+      const response = await fetch(
+        '/et-dsh/drawings/' + drawingId + '/restore',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, version: 1 })
+        }
+      )
+      return response.json()
+    },
+    { drawingId: task.drawingId, sessionId }
+  )
+  assert.equal(concurrent.version.version, 6)
+  await submitVersion()
+  await viewer
+    .locator('.et-doc-dialog [role=alert]')
+    .filter({ hasText: 'V6' })
+    .waitFor()
+  await page.keyboard.press('Escape')
+  await viewer.locator('.et-doc-dialog').waitFor({ state: 'hidden' })
+  await saveCopy('recovered')
+  assert.match(
+    await readFile(join(home, 'drawings', 'recovered.dxf'), 'utf8'),
+    /手工修改|\\U\+624B/i
+  )
+  const reads = []
+  page.on('request', request => {
+    if (/\/versions\/\d+\?/.test(request.url())) reads.push(request.url())
+  })
+  await manualButton('exit').click()
+  await manualButton('edit').waitFor()
+  const start = performance.now()
+  for (let i = 0; i < 3; i++) {
+    await manualButton('edit').click()
+    await native('line').waitFor()
+    await manualButton('exit').click()
+    await manualButton('edit').waitFor()
+  }
+  console.log(
+    'Three clean round trips (including Playwright clicks), ms:',
+    Math.round(performance.now() - start)
+  )
+  assert.equal(
+    reads.length,
+    0,
+    'Clean mode switches should not download the drawing'
+  )
+  await manualButton('edit').click()
+  await line()
+  await manualButton('exit').click()
+  await viewer.locator('.et-confirm .el-button--primary').click()
+  await manualButton('edit').waitFor()
+  assert.equal(
+    reads.length,
+    1,
+    'Discard must restore the saved baseline exactly once'
+  )
+  await manualButton('edit').click()
+  await native('line').waitFor()
+  await saveCopy('after-discard')
+  const countLines = async name => {
+    const db = new AcDbDatabase()
+    const file = await readFile(join(home, 'drawings', name + '.dxf'))
+    await db.read(
+      file.buffer.slice(file.byteOffset, file.byteOffset + file.length),
+      {},
+      'dxf'
+    )
+    return [...db.tables.blockTable.modelSpace.newIterator()].length
+  }
+  assert.equal(await countLines('after-discard'), await countLines('recovered'))
+  console.log(
+    'Manual drawing survived undo, redo, version save and named workspace export.'
   )
 } finally {
   await browser?.close()
