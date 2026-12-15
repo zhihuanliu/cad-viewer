@@ -4,7 +4,10 @@
  * 全部走 JSON 请求/响应;字节通过 base64 或 host 可读路径传递。
  * 任务相关内容按来源会话鉴权,已采用版本与恢复按工作区可见。
  */
+import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
+import { readdir } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { authorize, readScopedFile, workspaceOf } from './access.js'
 import { readAttachmentIndex } from './attachments.js'
@@ -30,6 +33,9 @@ import {
   listDrawings,
   listTasks,
   publicDrawing,
+  publishWorkspaceDrawing,
+  registerDrawing,
+  saveManualVersion,
   rebaseTask,
   restoreVersion,
   taskBrief,
@@ -226,7 +232,7 @@ function apiRoutes(ctx: DshHostContext) {
       path: '/et-dsh/drawings',
       resource: async (
         request: Request,
-        _peer: Peer | undefined,
+        peer: Peer | undefined,
         payload?: Record<string, unknown>
       ) => {
         try {
@@ -241,6 +247,109 @@ function apiRoutes(ctx: DshHostContext) {
             return json(200, { drawings })
           }
           const drawingId = decodeURIComponent(segments[2])
+          if (method === 'POST' && drawingId === 'check-name') {
+            const scope = await authorize(
+              ctx,
+              peer,
+              decodeField(payload?.sessionId),
+              true
+            )
+            const name = decodeField(payload?.name).toLowerCase()
+            const names = await readdir(
+              join(scope.workspaceRoot, 'drawings')
+            ).catch(error => {
+              if (error.code === 'ENOENT') return []
+              throw error
+            })
+            return json(200, {
+              available: !names.some(item => item.toLowerCase() === name)
+            })
+          }
+          if (
+            method === 'POST' &&
+            drawingId === 'manual-start' &&
+            segments.length === 3
+          ) {
+            const body = payload ?? {}
+            const sessionId = decodeField(body.sessionId)
+            const source = body.source as DrawingSource | undefined
+            const name = drawingNameFromBody(body, source)
+            const readBytes = bytesReaderFor(
+              ctx,
+              sessionId,
+              source,
+              peer,
+              request.signal
+            )
+            const drawing = await registerDrawing({
+              sessionId,
+              name,
+              source,
+              readBytes
+            })
+            // 普通附件再次打开时编辑最新底稿。显式历史版本由查看器单独处理。
+            const current = await getDrawing(drawing.drawingId)
+            const head = current?.versions.find(
+              v => v.version === current.currentVersion
+            )
+            if (!head)
+              throw new VaultError('not-found', 'Drawing version not found')
+            // A workspace path can be overwritten without changing its identity.
+            const file =
+              source?.path && body.verifyContent === true
+                ? await getVersionFile(drawing.drawingId, head.version)
+                : null
+            return json(200, {
+              sha256: file
+                ? createHash('sha256').update(file.bytes).digest('hex')
+                : undefined,
+              drawingId: drawing.drawingId,
+              version: head.version,
+              name: head.fileName,
+              currentVersion: head.version
+            })
+          }
+          if (
+            method === 'POST' &&
+            segments.length === 4 &&
+            segments[3] === 'manual-save'
+          ) {
+            const body = payload ?? {}
+            const sessionId = decodeField(body.sessionId)
+            const requestId = decodeField(body.requestId)
+            if (
+              !/^[\w-]{1,80}$/.test(requestId) ||
+              typeof body.bytes !== 'string'
+            )
+              throw new VaultError('invalid', 'Invalid manual save')
+            if (!(await getDrawing(drawingId)))
+              throw new VaultError('not-found', 'Drawing not found')
+            const bytes = Buffer.from(body.bytes, 'base64')
+            if (body.copyName !== undefined) {
+              const scope = await authorize(ctx, peer, sessionId, true)
+              return json(
+                200,
+                await publishWorkspaceDrawing({
+                  root: scope.workspaceRoot,
+                  name: decodeField(body.copyName),
+                  bytes,
+                  requestId,
+                  sessionId
+                })
+              )
+            }
+            return json(
+              200,
+              await saveManualVersion(
+                drawingId,
+                Number(body.baseVersion),
+                sessionId,
+                requestId,
+                bytes,
+                decodeField(body.summary)
+              )
+            )
+          }
           if (segments.length === 3) {
             if (method !== 'GET') return json(405, { error: 'method' })
             const drawing = await getDrawing(drawingId)

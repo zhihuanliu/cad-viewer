@@ -17,17 +17,19 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
 import {
   copyFile,
   mkdir,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   writeFile
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 
 const DRAWING_PREFIX = 'd-'
 const TASK_PREFIX = 't-'
@@ -183,6 +185,7 @@ function withMutationLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
 }
 
 interface DrawingVersion {
+  manualRequestId?: string
   version: number
   fileName: string
   format: string
@@ -364,6 +367,7 @@ export function publicDrawing(drawing: Drawing) {
           restoredFrom,
           adoptedBy,
           adoptedAt,
+          manualRequestId,
           sourceTaskId,
           summary,
           structuredChangeGroups
@@ -374,6 +378,13 @@ export function publicDrawing(drawing: Drawing) {
           restoredFrom,
           adoptedBy,
           adoptedAt,
+          origin: restoredFrom
+            ? 'restore'
+            : manualRequestId
+              ? 'manual'
+              : sourceTaskId
+                ? 'ai'
+                : 'upload',
           sourceTaskId,
           summary,
           hasStructuredDiff: Array.isArray(structuredChangeGroups)
@@ -478,6 +489,8 @@ export async function importLegacyWorkspace(
 }
 
 export interface RegisterDrawingInput {
+  /** 另存副本的首版同样来自手工编辑。 */
+  manualRequestId?: string
   sessionId: string
   name: string
   source?: { attachmentId?: string; workspaceId?: string; path?: string }
@@ -498,13 +511,25 @@ export interface RegisteredDrawing {
  * 登记图纸。首次出现时把当前内容固化为 V1;重复登记返回既有登记,
  * 不覆盖已固化的历史版本。
  */
-export function registerDrawing({
+export async function registerDrawing({
+  manualRequestId,
   sessionId,
   name,
   source,
   readBytes
 }: RegisterDrawingInput): Promise<RegisteredDrawing> {
-  const identity = drawingIdentity(source)
+  let identity = drawingIdentity(source)
+  if (source?.path && !source.attachmentId) {
+    const alias = await readJson(
+      join(
+        dataDir(),
+        'workspace-paths',
+        sha256Hex(normalizePath(source.path)) + '.json'
+      )
+    )
+    if (typeof alias?.attachmentId === 'string')
+      identity = drawingIdentity({ attachmentId: alias.attachmentId })
+  }
   if (!identity) throw invalid('drawing source identity required')
   const drawingId = drawingIdOf(identity)
   return withMutationLock(`drawing:${drawingId}`, async () => {
@@ -547,7 +572,8 @@ export function registerDrawing({
           sourceTaskId: null,
           candidateId: null,
           adoptedAt: now,
-          summary: '初始底稿(V1 登记)',
+          manualRequestId,
+          summary: manualRequestId ? '手工修改' : '初始底稿(V1 登记)',
           structuredChangeGroups: null
         }
       ]
@@ -561,6 +587,147 @@ export function registerDrawing({
       version: 1,
       registered: true,
       currentVersion: 1
+    }
+  })
+}
+
+/** 手工编辑从指定底稿提交，重试复用同一版本，过期底稿保留给另存入口。 */
+export function saveManualVersion(
+  drawingId: string,
+  baseVersion: number,
+  sessionId: string,
+  requestId: string,
+  bytes: Buffer,
+  summary = ''
+) {
+  return withMutationLock(`drawing:${drawingId}`, async () => {
+    const drawing = await getDrawing(drawingId)
+    if (!drawing) throw notFound()
+    const existing = drawing.versions.find(
+      v =>
+        v.manualRequestId === requestId && v.adoptedBy.sessionId === sessionId
+    )
+    if (existing)
+      return { drawingId, version: existing.version, name: existing.fileName }
+    if (drawing.currentVersion !== baseVersion)
+      throw conflict({ currentVersion: drawing.currentVersion })
+    const name = drawing.name.replace(/\.(dwg|dxf)$/i, '.dxf')
+    const validated = validateDrawingBytes(name, bytes)
+    if (!validated.ok) throw invalid(validated.error)
+    const version = baseVersion + 1
+    const now = new Date().toISOString()
+    await writeBytesAtomically(
+      versionFilePath(drawingId, version, 'dxf'),
+      bytes
+    )
+    drawing.versions.push({
+      version,
+      parentVersion: baseVersion,
+      fileName: name,
+      format: 'dxf',
+      adoptedAt: now,
+      adoptedBy: { sessionId },
+      manualRequestId: requestId,
+      sourceTaskId: null,
+      candidateId: null,
+      restoredFrom: null,
+      structuredChangeGroups: null,
+      summary: summary.trim().slice(0, 500) || '手工修改'
+    })
+    drawing.currentVersion = version
+    drawing.updatedAt = now
+    await writeJsonAtomically(drawingFilePath(drawingId), drawing)
+    return { drawingId, version, name }
+  })
+}
+
+/** 先写完整临时文件再独占发布；同一上传或另存请求重试时只补登记。 */
+export async function publishWorkspaceDrawing(options: {
+  root: string
+  name: string
+  bytes: Buffer
+  sessionId: string
+  requestId: string
+  attachmentId?: string
+}) {
+  const { root, name, bytes, sessionId, requestId, attachmentId } = options
+  if (
+    basename(name) !== name ||
+    /[<>:"/\\|?*\u0000-\u001f]/.test(name) ||
+    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ||
+    (!attachmentId && extname(name).toLowerCase() !== '.dxf')
+  )
+    throw invalid('Invalid filename')
+  const validation = validateDrawingBytes(name, bytes)
+  if (!validation.ok) throw invalid(validation.error)
+  const directory = join(await realpath(root), 'drawings')
+  await mkdir(directory, { recursive: true })
+  if (normalizePath(await realpath(directory)) !== normalizePath(directory))
+    throw forbidden()
+  const operation = sha256Hex(
+    JSON.stringify(
+      attachmentId ? ['upload', attachmentId] : [sessionId, requestId]
+    )
+  )
+  const receipt = join(dataDir(), 'workspace-files', operation + '.json')
+  return withMutationLock(receipt, async () => {
+    let published = await readJson(receipt)
+    if (!published) {
+      const temp = join(directory, '.' + randomUUID() + '.tmp')
+      await writeFile(temp, bytes, { flag: 'wx' })
+      try {
+        const extension = extname(name)
+        for (let suffix = 1; ; suffix++) {
+          const candidate =
+            suffix === 1
+              ? name
+              : name.slice(0, -extension.length) + '-' + suffix + extension
+          try {
+            await copyFile(
+              temp,
+              join(directory, candidate),
+              constants.COPYFILE_EXCL
+            )
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+            if (attachmentId) continue
+            throw new VaultError('conflict', 'Filename already exists')
+          }
+          published = { name: candidate }
+          await writeJsonAtomically(receipt, published)
+          break
+        }
+      } finally {
+        await rm(temp, { force: true })
+      }
+    }
+    if (
+      typeof published.name !== 'string' ||
+      basename(published.name) !== published.name
+    )
+      throw invalid('Invalid file receipt')
+    const path = join(directory, published.name)
+    if (attachmentId)
+      await writeJsonAtomically(
+        join(
+          dataDir(),
+          'workspace-paths',
+          sha256Hex(normalizePath(path)) + '.json'
+        ),
+        { attachmentId }
+      )
+    const drawing = await registerDrawing({
+      sessionId,
+      name: published.name,
+      source: attachmentId ? { attachmentId } : { path },
+      manualRequestId: attachmentId ? undefined : requestId,
+      readBytes: async () => bytes
+    })
+    return {
+      drawingId: drawing.drawingId,
+      name: published.name,
+      path,
+      version: 1
     }
   })
 }

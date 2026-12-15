@@ -4,6 +4,9 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { workspaceOf } from './access.js'
+import { inWorkspace, publishWorkspaceDrawing } from './vault.js'
+
 import type {
   DshHostContext,
   FileAttachmentRef,
@@ -148,7 +151,39 @@ export function observeAttachments(ctx: DshHostContext) {
     // 同一个会话连续上传时,串行合并索引,避免后一次写入抹掉前一次。
     const previous = attachmentWrites.get(session.id) ?? Promise.resolve()
     const write = previous
-      .then(() => mergeAttachments(session.id, refs))
+      .then(async () => {
+        await mergeAttachments(session.id, refs)
+        const uploads = refs.filter(ref => !ref.path && ref.attachmentId)
+        if (!uploads.length) return
+        const scope = await ctx.workspaceFiles.scopeOf(session.id)
+        const workspaceId = await workspaceOf(ctx, session.id)
+        if (!scope || !workspaceId) return
+        for (const ref of uploads) {
+          try {
+            const chunks: Buffer[] = []
+            let size = 0
+            for await (const chunk of ctx.attachments.readFileStream(ref)) {
+              const part = Buffer.from(chunk)
+              size += part.length
+              if (size > 128 * 1024 * 1024)
+                throw new Error('Attachment too large')
+              chunks.push(part)
+            }
+            await inWorkspace(workspaceId, () =>
+              publishWorkspaceDrawing({
+                root: scope.workspaceRoot,
+                sessionId: session.id,
+                name: ref.name,
+                attachmentId: ref.attachmentId,
+                requestId: ref.attachmentId,
+                bytes: Buffer.concat(chunks)
+              })
+            )
+          } catch (error) {
+            console.warn('[et-dsh] attachment archive:', error)
+          }
+        }
+      })
       .catch(error => {
         console.warn('[et-dsh] attachment index write failed', error)
         void debugLog(

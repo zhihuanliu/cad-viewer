@@ -13,14 +13,17 @@ import {
   compareVersions,
   createTask,
   getDrawing,
+  publicDrawing,
   getTask,
   getVersionFile,
   importLegacyWorkspace,
   inWorkspace,
   listDrawings,
+  publishWorkspaceDrawing,
   rebaseTask,
   registerDrawing,
   restoreVersion,
+  saveManualVersion,
   taskBrief,
   validateDrawingBytes
 } from '../dist/package/host/vault.js'
@@ -42,6 +45,86 @@ async function withHome(run) {
 }
 
 const readBytes = value => async () => Buffer.from(value)
+
+test('manual versions, archived uploads and named copies retain distinct baselines', () =>
+  withHome(async root => {
+    const input = {
+      root,
+      sessionId: 's1',
+      name: 'floor.dxf',
+      requestId: 'upload',
+      attachmentId: 'a1',
+      bytes: Buffer.from(SMALL_DXF)
+    }
+    const original = await publishWorkspaceDrawing(input)
+    assert.deepEqual(await publishWorkspaceDrawing(input), original)
+    const pathOpen = await registerDrawing({
+      sessionId: 's1',
+      name: input.name,
+      source: { path: original.path }
+    })
+    assert.equal(pathOpen.drawingId, original.drawingId)
+    const other = await publishWorkspaceDrawing({
+      ...input,
+      attachmentId: 'a2'
+    })
+    assert.equal(other.name, 'floor-2.dxf')
+    const versions = await Promise.allSettled(
+      ['one', 'two'].map(request =>
+        saveManualVersion(
+          original.drawingId,
+          1,
+          's1',
+          request,
+          Buffer.from(V2_DXF)
+        )
+      )
+    )
+    assert.equal(versions.filter(v => v.status === 'fulfilled').length, 1)
+    const request = versions[0].status === 'fulfilled' ? 'one' : 'two'
+    assert.equal(
+      (
+        await saveManualVersion(
+          original.drawingId,
+          1,
+          's1',
+          request,
+          Buffer.from(V2_DXF)
+        )
+      ).version,
+      2
+    )
+    assert.equal(
+      (await getVersionFile(original.drawingId, 1)).bytes.toString(),
+      SMALL_DXF
+    )
+    const copy = {
+      ...input,
+      name: 'export.dxf',
+      attachmentId: undefined,
+      requestId: 'copy',
+      bytes: Buffer.from(V2_DXF)
+    }
+    const exported = await publishWorkspaceDrawing(copy)
+    assert.notEqual(exported.drawingId, original.drawingId)
+    assert.equal(
+      publicDrawing(await getDrawing(exported.drawingId)).history[0].origin,
+      'manual'
+    )
+    assert.deepEqual(await publishWorkspaceDrawing(copy), exported)
+    await assert.rejects(
+      publishWorkspaceDrawing({ ...copy, requestId: 'other' }),
+      { code: 'conflict' }
+    )
+    assert.equal(await readFile(exported.path, 'utf8'), V2_DXF)
+    const task = await createTask({
+      sessionId: 's1',
+      drawingId: exported.drawingId,
+      name: exported.name
+    })
+    assert.equal(task.baselineVersion, 1)
+    assert.equal(task.drawingId, exported.drawingId)
+  }))
 
 test('stored records reject missing collections and remain intact', () =>
   withHome(async home => {
