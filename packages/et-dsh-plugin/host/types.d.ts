@@ -78,6 +78,10 @@ export interface HostSessionEvent {
  * Cordis/DH 在 apply(ctx) 时注入这些服务,测试用 mock 满足同一形状。
  */
 export interface DshHostContext {
+  inject?(
+    services: ['skills'],
+    callback: (ctx: DshSkillContext) => void
+  ): unknown
   /** 注册可由插件卸载时自动注销的副作用。 */
   effect<T>(callback: () => T, name?: string): T
   /** 订阅会话事件。 */
@@ -121,4 +125,21 @@ export interface DshHostContext {
       signal?: AbortSignal
     }): Promise<FilePart>
   }
+}
+
+export interface DshSkillRegistration {
+  name: string
+  description: string
+  content: string
+  source: 'bundled'
+  path?: string
+  resourceBase?: { kind: 'directory'; path: string }
+  invocation?: { modelInvocable: boolean; userInvocable: boolean }
+}
+export interface DshSkillService {
+  register(skill: DshSkillRegistration): () => void
+}
+export interface DshSkillContext {
+  skills: DshSkillService
+  effect<T>(callback: () => T, name?: string): T
 }

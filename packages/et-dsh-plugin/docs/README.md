@@ -79,3 +79,5 @@ pnpm --filter @local/et-dsh-plugin test:browser
 ```
 
 浏览器测试在本地回环地址启动插件路由，检查真实图纸打开、切换、CAD 快照和画布确认条。草稿测试模拟 DSH 的插槽和 `insertQuote` 接口，检查直接选择、确认消息、同名文件、草稿内容和过期响应。浏览器测试使用 Playwright Chromium，也可通过 `ET_DSH_TEST_BROWSER` 指定本机浏览器可执行文件。
+
+框选后如何切分 DXF、核对版本及预览见[内置技能指南](./skills.md)。

@@ -3,6 +3,8 @@ import {
   copyFile,
   glob,
   mkdir,
+  lstat,
+  rm,
   readFile,
   stat,
   writeFile
@@ -18,6 +20,8 @@ import {
   LIBREDWG_PARSER_WORKER_FILE,
   MTEXT_RENDERER_WORKER_FILE
 } from '../../../tools/worker-assets.mjs'
+
+import { readBundledSkills } from '../dist/package/host/skills.js'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const pluginRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -170,17 +174,26 @@ for (const [name, file] of Object.entries(manifest.exports)) {
 
 // 安装目录与归档共享同一布局。Flash 看到 build 脚本会尝试重编译预构建包。
 delete manifest.scripts
+readBundledSkills(join(pluginRoot, 'skills'))
+await rm(join(installRoot, 'skills'), { recursive: true, force: true })
 for await (const file of glob(
   [
     'cordis.patch.yml',
     'static/cad-data/**',
     'locale/*.json',
     'docs/*.md',
+    ...manifest.files.filter(file => file.startsWith('skills/')),
     'icon.svg'
   ],
   { cwd: pluginRoot }
 )) {
   const sourceFile = join(pluginRoot, file)
+  if (file.split(/[\\/]/)[0] === 'skills') {
+    for (const path of [dirname(sourceFile), sourceFile]) {
+      if ((await lstat(path)).isSymbolicLink())
+        throw new Error('Unsupported skill link: ' + path)
+    }
+  }
   if (!(await stat(sourceFile)).isFile()) continue
   const destination = join(installRoot, file)
   await mkdir(dirname(destination), { recursive: true })

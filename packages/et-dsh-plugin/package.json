@@ -26,6 +26,9 @@
     "dist/package/static/cad-data/**",
     "locale/*.json",
     "docs/*.md",
+    "dist/package/skills/*/SKILL.md",
+    "dist/package/skills/*/requirements.txt",
+    "dist/package/skills/*/scripts/*.py",
     "icon.svg"
   ],
   "dsh": {

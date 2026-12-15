@@ -13,14 +13,15 @@ import { readFile, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { authorize, readScopedFile } from './host/access.js'
+import { registerApiRoutes } from './host/api.js'
 import { observeAttachments, readAttachmentIndex } from './host/attachments.js'
+import { registerBundledSkills } from './host/skills.js'
 import type {
   DshHostContext,
   FileAttachmentRef,
   ServerRouteRegistration
 } from './host/types.js'
-import { authorize, readScopedFile } from './host/access.js'
-import { registerApiRoutes } from './host/api.js'
 
 export const inject = [
   'attachments',
@@ -127,6 +128,7 @@ function registerRoute(ctx: DshHostContext, route: ServerRouteRegistration) {
 
 /** 挂载会话监听器和图纸资源路由。 */
 export function apply(ctx: DshHostContext) {
+  ctx.inject?.(['skills'], child => registerBundledSkills(child))
   observeAttachments(ctx)
   registerApiRoutes(ctx)
 
