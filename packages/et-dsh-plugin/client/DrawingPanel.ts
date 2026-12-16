@@ -13,9 +13,7 @@ import type {
   ReactLike,
   RegisteredDrawing,
   TaskRecord,
-  TaskStatus,
-  TaskSummary,
-  VersionComparison
+  TaskStatus
 } from './types.js'
 
 /** Build the sidebar with the host React runtime so hooks use the same dispatcher. */
@@ -154,7 +152,7 @@ export function acuiCreateDrawingPanel(
       (PreviewState & { candidateId: string; attachmentId?: string }) | null
     >(null)
     const [ready, setReady] = useState(false)
-    const [panel, setPanel] = useState<'files' | 'ai' | null>(null)
+    const [panel, setPanel] = useState<'files' | null>(null)
     const [query, setQuery] = useState('')
     const [manualActive, setManualActive] = useState(false)
     useEffect(() => {
@@ -214,15 +212,12 @@ export function acuiCreateDrawingPanel(
     const [contextStatus, setContextStatus] = useState<string | null>(null)
     const [automaticName, setAutomaticName] = useState<string | null>(null)
     const [task, setTask] = useState<TaskRecord | null>(null)
-    const [sessionTasks, setSessionTasks] = useState<TaskSummary[]>([])
     const [drawings, setDrawings] = useState<RegisteredDrawing[]>([])
     const [taskStatus, setTaskStatus] = useState<TaskStatus>(null)
-    const [comparison, setComparison] = useState<VersionComparison | null>(null)
     const [wholeReview, setWholeReview] = useState<{
       id: string
       ready: boolean
     } | null>(null)
-    const [compareBase, setCompareBase] = useState<number | null>(null)
     const origin = window.location.origin
     const path = resourcePath(navigation.address, sessionId)
     const indexedId = path
@@ -241,11 +236,6 @@ export function acuiCreateDrawingPanel(
         item => item.attachmentId === cadContext?.attachmentId
       ) ??
       versionDrawings.current.get(cadContext?.attachmentId ?? '')
-    const taskSourceReady =
-      !!active &&
-      (!!active.workspace ||
-        !!active.drawingId ||
-        attachments.some(item => item.attachmentId === active.attachmentId))
     const ambiguous =
       (automaticName !== null &&
         attachments.filter(item => item.name === automaticName).length > 1) ||
@@ -374,23 +364,13 @@ export function acuiCreateDrawingPanel(
     function bindTaskToDoc(taskState: TaskRecord, attachmentId: string) {
       sendFrame({
         type: 'cad.task-state',
+        snapshotId: taskState.snapshotId,
         requestId: ++sequence.current,
         taskId: taskState.taskId,
         drawingId: taskState.drawingId,
         baselineVersion: taskState.baselineVersion,
         attachmentId
       })
-    }
-
-    async function loadSessionTasks() {
-      try {
-        const data = await apiRequest(
-          `${routeRoot}/tasks?session=${encodeURIComponent(sessionId)}`
-        )
-        setSessionTasks(data.tasks ?? [])
-      } catch {
-        // 任务列表加载失败不阻塞预览。
-      }
     }
 
     async function loadDrawings() {
@@ -430,22 +410,9 @@ export function acuiCreateDrawingPanel(
       return drawing.attachmentId
     }
 
-    // 无历史任务时直接绑定当前图纸，有历史时先让用户选择继续或新建。
-    const requestStart = useRef(false)
-    useEffect(() => {
-      if (panel !== 'ai' || !requestStart.current) return
-      requestStart.current = false
-      if (
-        !manualActive &&
-        !task &&
-        !sessionTasks.length &&
-        sourceReady &&
-        taskSourceReady &&
-        !taskStatus
-      )
-        void startTask()
-    }, [panel])
-    async function startTask() {
+    const share = useRef<(m: CadMessage) => Promise<void>>(async () => {})
+    share.current = async message => {
+      if (!sourceReady || !active || pendingPreview.current) return
       if (!inputActions?.insertQuote) {
         setTaskStatus('draftUnavailable')
         return
@@ -453,10 +420,12 @@ export function acuiCreateDrawingPanel(
       setTaskStatus({ key: 'busy', params: {} })
       try {
         let body
-        if (active?.drawingId) {
+        if (cadContext?.drawingId) {
           body = {
             sessionId,
-            drawingId: active.drawingId,
+            drawingId: cadContext.drawingId,
+            snapshotId: message.snapshotId,
+            snapshotBytes: message.snapshotBytes,
             baselineVersion: cadContext?.version,
             requirement: ''
           }
@@ -484,16 +453,28 @@ export function acuiCreateDrawingPanel(
             currentLayer: cadContext?.currentLayer
           }
         })
+        if (
+          latestContext.current?.attachmentId !== active.attachmentId ||
+          latestContext.current?.snapshotId !== message.snapshotId
+        ) {
+          setTaskStatus('contextStale')
+          return
+        }
         const created = data.task
         setTaskBoth(created)
         setPreview(null)
         setWholeReview(null)
-        setCompareBase(null)
-        setComparison(null)
-        await Promise.all([loadSessionTasks(), loadDrawings()])
-        inputActions.insertQuote(
+        void loadDrawings()
+        const inserted = inputActions.insertQuote(
           JSON.stringify({
             type: 'cad-task/v1',
+            snapshotUrl: created.snapshotId
+              ? routeRoot +
+                '/tasks/' +
+                created.taskId +
+                '/snapshot?session=' +
+                encodeURIComponent(sessionId)
+              : undefined,
             taskId: created.taskId,
             drawingId: created.drawingId,
             name: created.name,
@@ -501,21 +482,28 @@ export function acuiCreateDrawingPanel(
             requirement: created.requirement
           }),
           {
-            label: `${created.name} · ${t('taskTitle')}`,
+            label: created.name,
             title: created.taskId,
-            body: t('baselineBadge', { version: created.baselineVersion })
+            body: created.snapshotId
+              ? t('draftSnapshot')
+              : t('baselineBadge', { version: created.baselineVersion })
           }
         )
-        setTaskStatus({
-          key: 'taskCreated',
-          params: { version: created.baselineVersion }
-        })
+        if (!inserted) {
+          closeTask()
+          setContextStatus('draftUnavailable')
+          return
+        }
+        setContextStatus('contextAdded')
+        setTaskStatus(null)
         const versionId = versionAttachmentId(
           created.drawingId,
           created.baselineVersion
         )
         const sameVersion = active.attachmentId === versionId
         if (
+          !manualActive &&
+          !cadContext?.drawingId &&
           !sameVersion &&
           (active.path || active.drawingId || created.baselineVersion > 1)
         ) {
@@ -581,26 +569,6 @@ export function acuiCreateDrawingPanel(
       }
     }
 
-    function locateRef(ref: TaskRecord['refs'][number]) {
-      const current = taskRef.current
-      if (!current) return
-      const sourceAttachmentId = ref.sourceAttachmentId
-      if (
-        !sourceAttachmentId ||
-        sourceAttachmentId !== cadContext?.attachmentId
-      ) {
-        setTaskStatus('locateHint')
-        return
-      }
-      sendFrame({
-        type: 'cad.locate-ref',
-        requestId: ++sequence.current,
-        attachmentId: sourceAttachmentId,
-        selection: ref.selection
-      })
-    }
-
-    /** 采用候选：整图候选直接采用；结构化候选由 Viewer 导出字节后调用。 */
     function versionPane(record: { version: number; fileName: string }) {
       if (!task) return null
       const source =
@@ -614,173 +582,40 @@ export function acuiCreateDrawingPanel(
       return h(ReviewPane, {
         key: source,
         sessionId,
-        source,
-        name: record.fileName,
+        source: task.snapshotId
+          ? routeRoot +
+            '/tasks/' +
+            task.taskId +
+            '/snapshot?session=' +
+            encodeURIComponent(sessionId)
+          : source,
+        name: task.snapshotId ? task.name : record.fileName,
         t
       })
     }
-    async function adoptCandidate(candidate: Candidate) {
-      const current = taskRef.current
-      if (!current) return
+    function adoptCandidate(candidate: Candidate) {
+      if (!task || pendingPreview.current || !manualActive) return
       if (
-        current.lockedObjectIds.length ||
-        current.refs.some(ref => ref.purpose === 'preserve')
+        task.lockedObjectIds.length ||
+        task.refs.some(ref => ref.purpose === 'preserve')
       ) {
         setTaskStatus('protectedDrawing')
         return
       }
-      setTaskStatus({ key: 'busy', params: {} })
-      try {
-        const body = { sessionId, candidateId: candidate.candidateId }
-        const data = await apiRequest(
-          `${routeRoot}/tasks/${encodeURIComponent(current.taskId)}/adopt`,
-          { method: 'POST', body }
-        )
-        const version = data.version
-        await Promise.all([
-          loadSessionTasks(),
-          loadDrawings(),
-          refreshTaskAfterAdopt(current.taskId)
-        ])
-        setTaskStatus({
-          key: 'adoptOk',
-          params: { version: version.version }
-        })
-        if (inputActions?.insertQuote && version.deliveryPath) {
-          inputActions.insertQuote(`@"${version.deliveryPath}"`, {
-            label: `${current.name} V${version.version}`,
-            title: version.deliveryPath,
-            body: `V${version.version}`
-          })
-        }
-      } catch (error) {
-        console.warn('[et-dsh] adoption failed', error)
-        setTaskStatus(
-          error instanceof Error && 'status' in error && error.status === 409
-            ? { key: 'adoptConflict', params: {} }
-            : 'contextStale'
-        )
-        await loadDrawings()
-      }
+      const requestId = ++sequence.current
+      pendingPreview.current = { requestId, candidate }
+      sendFrame({
+        type: 'cad.replace',
+        requestId,
+        taskId: task.taskId,
+        candidateId: candidate.candidateId
+      })
     }
-
-    async function refreshTaskAfterAdopt(taskId?: string) {
-      if (!taskId) return
-      try {
-        const data = await apiRequest(
-          `${routeRoot}/tasks/${encodeURIComponent(taskId)}?session=${encodeURIComponent(sessionId)}`
-        )
-        if (taskRef.current?.taskId === taskId) setTaskBoth(data.task)
-      } catch {
-        // 采用结果已在 adopt 响应中体现。
-      }
-    }
-
-    /** 基于新版本重做：更新任务底稿并打开新底稿。 */
-    async function rebaseTaskTo(version: number) {
-      const current = taskRef.current
-      if (!current) return
-      if (
-        (current.refs.length || current.lockedObjectIds.length) &&
-        !window.confirm(t('confirmRebase'))
-      )
-        return
-      setTaskStatus({ key: 'busy', params: {} })
-      try {
-        const data = await apiRequest(
-          `${routeRoot}/tasks/${encodeURIComponent(current.taskId)}/rebase`,
-          { method: 'POST', body: { sessionId, baselineVersion: version } }
-        )
-        setTaskBoth(data.task)
-        setTaskStatus({ key: 'rebasedOk', params: { version } })
-        await openVersionFile(current.drawingId, version, current.name)
-        pendingTaskOpen.current = {
-          requestId: sequence.current,
-          task: data.task,
-          attachmentId: versionAttachmentId(current.drawingId, version)
-        }
-      } catch (error) {
-        console.warn('[et-dsh] rebase failed', error)
-        setTaskStatus('contextStale')
-      }
-    }
-
-    /** 恢复某版本内容为新版本，保留此后交付记录。 */
-    async function restoreVersionOf(version: number) {
-      const current = taskRef.current
-      const drawingId =
-        current?.drawingId ?? comparison?.drawingId ?? drawings[0]?.drawingId
-      if (!drawingId) return
-      setTaskStatus({ key: 'busy', params: {} })
-      try {
-        const data = await apiRequest(
-          `${routeRoot}/drawings/${encodeURIComponent(drawingId)}/restore`,
-          { method: 'POST', body: { sessionId, version } }
-        )
-        await loadDrawings()
-        setTaskStatus({
-          key: 'restoreOk',
-          params: { from: version, to: data.version.version }
-        })
-      } catch (error) {
-        console.warn('[et-dsh] restore failed', error)
-        setTaskStatus('contextStale')
-      }
-    }
-
-    /** 两版对比：整图候选只有版本与摘要信息，结构化版才有对象级 diff。 */
-    async function compareTo(from: number, to: number) {
-      const current = taskRef.current
-      const drawingId = current?.drawingId ?? drawings[0]?.drawingId
-      if (!drawingId) return
-      try {
-        const data = await apiRequest(
-          `${routeRoot}/drawings/${encodeURIComponent(drawingId)}/compare?session=${encodeURIComponent(sessionId)}&from=${from}&to=${to}`
-        )
-        setComparison(data.comparison)
-      } catch (error) {
-        console.warn('[et-dsh] compare failed', error)
-        setTaskStatus('contextStale')
-      }
-    }
-
-    /** 打开会话既有任务：以任务底稿为目标文档并绑定。 */
-    async function openTask(taskId: string) {
-      setTaskStatus({ key: 'busy', params: {} })
-      try {
-        const data = await apiRequest(
-          `${routeRoot}/tasks/${encodeURIComponent(taskId)}?session=${encodeURIComponent(sessionId)}`
-        )
-        const loaded = data.task
-        setTaskBoth(loaded)
-        setComparison(null)
-        setPreview(null)
-        await openVersionFile(
-          loaded.drawingId,
-          loaded.baselineVersion,
-          loaded.name
-        )
-        pendingTaskOpen.current = {
-          requestId: sequence.current,
-          task: loaded,
-          attachmentId: versionAttachmentId(
-            loaded.drawingId,
-            loaded.baselineVersion
-          )
-        }
-        setTaskStatus(null)
-      } catch (error) {
-        console.warn('[et-dsh] open task failed', error)
-        setTaskStatus('contextStale')
-      }
-    }
-
     function closeTask() {
       if (pendingPreview.current) closePreview()
       pendingTaskOpen.current = null
       setWholeReview(null)
       setTaskBoth(null)
-      setComparison(null)
       setTaskStatus(null)
       setPreview(null)
       sendFrame({
@@ -802,14 +637,17 @@ export function acuiCreateDrawingPanel(
       setTaskStatus({ key: 'busy', params: {} })
       sendFrame({
         type: 'cad.preview-open',
+        snapshotTask: current.snapshotId ? current.taskId : undefined,
+        snapshotId: current.snapshotId,
         requestId,
         drawingId: current.drawingId,
         baselineVersion: candidate.baseVersion,
-        fileName:
-          drawings
-            .find(item => item.drawingId === current.drawingId)
-            ?.history.find(item => item.version === candidate.baseVersion)
-            ?.fileName ?? current.name,
+        fileName: current.snapshotId
+          ? current.name
+          : (drawings
+              .find(item => item.drawingId === current.drawingId)
+              ?.history.find(item => item.version === candidate.baseVersion)
+              ?.fileName ?? current.name),
         candidateId: candidate.candidateId,
         changes: candidate.changes,
         acceptedGroupIds: candidate.changes.map(group => group.groupId)
@@ -840,7 +678,7 @@ export function acuiCreateDrawingPanel(
       })
     }
 
-    /** 导出工作副本并采用为正式版本。 */
+    /** 确认所选组，写入当前会话。 */
     function exportPreview() {
       const pending = pendingPreview.current
       const current = taskRef.current
@@ -864,6 +702,7 @@ export function acuiCreateDrawingPanel(
     }
 
     function closePreview() {
+      setTaskStatus(null)
       setPreview(null)
       pendingPreview.current = null
       sendFrame({
@@ -873,13 +712,12 @@ export function acuiCreateDrawingPanel(
     }
 
     useEffect(() => {
-      void loadSessionTasks()
       void loadDrawings()
     }, [sessionId])
 
     // 扩展/MCP 异步回传候选时，任务卡自动刷新，无需用户手动重开。
     useEffect(() => {
-      if (!taskRef.current || panel !== 'ai' || manualActive) return
+      if (!taskRef.current) return
       let disposed = false
       let refreshing = false
       const timer = window.setInterval(() => {
@@ -893,7 +731,6 @@ export function acuiCreateDrawingPanel(
             )
             if (!disposed && taskRef.current === current) {
               setTaskBoth(data.task)
-              await loadDrawings()
             }
           } catch {
             // 轮询失败保持现有任务状态，等待下一拍。
@@ -906,7 +743,7 @@ export function acuiCreateDrawingPanel(
         disposed = true
         window.clearInterval(timer)
       }
-    }, [sessionId, task?.taskId, panel, manualActive])
+    }, [sessionId, task?.taskId])
 
     useEffect(() => {
       // 新导航可能还在等附件进入索引,此时旧请求也已失效。
@@ -959,7 +796,10 @@ export function acuiCreateDrawingPanel(
           (message.name === 'files' || message.name === 'ai')
         ) {
           const next = message.name
-          requestStart.current = next === 'ai'
+          if (next === 'ai') {
+            share.current(message)
+            return
+          }
           setQuery('')
           setPanel(previous => (previous === next ? null : next))
           return
@@ -1030,6 +870,19 @@ export function acuiCreateDrawingPanel(
             setContextStatus('contextStale')
             return
           }
+          if (message.snapshotId) {
+            const bound = taskRef.current
+            if (!bound || bound.snapshotId !== message.snapshotId) {
+              setContextStatus('contextStale')
+              return
+            }
+            message.snapshotUrl =
+              routeRoot +
+              '/tasks/' +
+              bound.taskId +
+              '/snapshot?session=' +
+              encodeURIComponent(sessionId)
+          }
           const built = snapshotContent(
             sessionId,
             t,
@@ -1072,7 +925,12 @@ export function acuiCreateDrawingPanel(
           message?.type === 'cad.pick-confirm' &&
           ['rectangle', 'entities', 'point'].includes(message.kind ?? '')
         ) {
-          addToChatRef.current?.(message.kind!)
+          if (message.snapshotId) {
+            void share.current(message).then(() => {
+              if (taskRef.current?.snapshotId === message.snapshotId)
+                addToChatRef.current?.(message.kind!)
+            })
+          } else addToChatRef.current?.(message.kind!)
         } else if (
           message?.type === 'cad.pick-purpose' &&
           ['target', 'reference', 'preserve'].includes(message.purpose ?? '') &&
@@ -1104,7 +962,7 @@ export function acuiCreateDrawingPanel(
                   key: 'previewFailed',
                   params: { reason: message.state.failed[0].error }
                 }
-              : { key: 'previewReady', params: {} }
+              : null
           )
         } else if (
           message?.type === 'cad.preview-applied' &&
@@ -1133,7 +991,6 @@ export function acuiCreateDrawingPanel(
           pendingPreview.current &&
           pendingPreview.current.requestId === message.requestId
         ) {
-          const pending = pendingPreview.current
           pendingPreview.current = null
           setPreview(null)
           if (message.type === 'cad.preview-failed') {
@@ -1146,35 +1003,24 @@ export function acuiCreateDrawingPanel(
               params: { reason: message.reason ?? 'export' }
             })
           } else {
-            const version = message.version
-            sendFrame({
-              type: 'cad.preview-close',
-              requestId: ++sequence.current
-            })
-            void refreshTaskAfterAdopt(taskRef.current?.taskId)
-            void loadDrawings()
-            setTaskStatus({
-              key: 'adoptOk',
-              params: { version: version ?? 0 }
-            })
-            if (inputActions?.insertQuote && message.deliveryPath) {
-              inputActions.insertQuote(`@"${message.deliveryPath}"`, {
-                label: `${pending.candidate.fileName ?? 'drawing'} V${version}`,
-                title: message.deliveryPath,
-                body: `V${version}`
-              })
-            }
+            closeTask()
+            setContextStatus(null)
           }
         } else if (message?.type === 'cad.preview-closed') {
           return
         } else if (message?.requestId === sequence.current) {
           if (message.type === 'cad.opened') {
             setStatus(null)
+            if (!pendingTaskOpen.current && taskRef.current) closeTask()
             const pendingOpen = pendingTaskOpen.current
             if (pendingOpen && pendingOpen.requestId === message.requestId) {
               pendingTaskOpen.current = null
               bindTaskToDoc(pendingOpen.task, pendingOpen.attachmentId)
             }
+          }
+          if (message.type === 'cad.open-cancelled') {
+            pendingTaskOpen.current = null
+            setStatus(null)
           }
           if (message.type === 'cad.open-failed') setStatus('openFailed')
         }
@@ -1295,275 +1141,147 @@ export function acuiCreateDrawingPanel(
       }
     }, [attachments, ready, intent, path, name])
 
-    /** 任务卡与版本历史卡片（置于工具栏与画布之间，可滚动）。 */
     const taskDrawing = task
       ? (drawings.find(item => item.drawingId === task.drawingId) ?? null)
       : null
-    const conflictVersionNumber =
-      task && taskDrawing && taskDrawing.currentVersion > task.baselineVersion
-        ? taskDrawing.currentVersion
-        : null
     const taskCardChildren = []
-    if (!task) {
+    const hasCandidates = task?.rounds.some(r => r.candidates.length)
+    if (task && hasCandidates) {
       taskCardChildren.push(
         h(
           'button',
           {
             type: 'button',
             className: 'et-cad-task-button',
-            'data-kind': 'primary',
-            disabled:
-              !sourceReady ||
-              !taskSourceReady ||
-              (typeof taskStatus === 'string'
-                ? taskStatus
-                : taskStatus?.key) === 'busy',
-            onClick: () => void startTask()
+            onClick: closeTask,
+            'aria-label': t('closePreview')
           },
-          t('newTask')
-        )
-      )
-    } else {
-      taskCardChildren.push(
-        h(
-          'div',
-          { className: 'et-cad-task-header' },
-          h(
-            'span',
-            { className: 'et-cad-task-title', title: task.taskId },
-            `${t('taskTitle')} · ${task.name}`
-          ),
-          h(
-            'span',
-            { className: 'et-cad-badge' },
-            t('baselineBadge', { version: task.baselineVersion })
-          ),
-          task.adopted
-            ? h(
-                'span',
-                { className: 'et-cad-badge', 'data-tone': 'accent' },
-                t('adoptedBadge', { version: task.adopted.version })
-              )
-            : h(
-                'span',
-                { className: 'et-cad-badge', 'data-tone': 'warn' },
-                t('draftBadge')
-              ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'et-cad-task-button',
-              onClick: closeTask
-            },
-            t('closeTask')
-          )
+          '×'
         ),
-        task.requirement
-          ? h(
-              'div',
-              { className: 'et-cad-task-row' },
-              t('requirementLabel'),
-              task.requirement
-            )
-          : null,
-        conflictVersionNumber
-          ? h(
-              'div',
-              { className: 'et-cad-conflict-box' },
-              t('conflictNewer', { version: conflictVersionNumber }),
-              h(
-                'div',
-                { className: 'et-cad-task-row' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'et-cad-task-button',
-                    onClick: () => void rebaseTaskTo(conflictVersionNumber)
-                  },
-                  t('redoOnVersion', { version: conflictVersionNumber })
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'et-cad-task-button',
-                    onClick: () =>
-                      void compareTo(
-                        task.baselineVersion,
-                        conflictVersionNumber
-                      )
-                  },
-                  t('viewChanges', {
-                    from: task.baselineVersion,
-                    to: conflictVersionNumber
-                  })
-                )
-              )
-            )
-          : null,
-        task.refs.length
-          ? h(
-              'div',
-              null,
-              h('div', { className: 'et-cad-section-label' }, t('refsLabel')),
-              task.refs.map(ref =>
-                h(
-                  'div',
-                  { key: ref.refId, className: 'et-cad-ref-row' },
-                  h(
-                    'span',
-                    {
-                      className: 'et-cad-purpose-tag',
-                      'data-purpose': ref.purpose
-                    },
-                    t(purposeKey(ref.purpose))
-                  ),
-                  h(
-                    'span',
-                    { className: 'et-cad-ref-label', title: ref.label },
-                    ref.label
-                  ),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      className: 'et-cad-task-button',
-                      onClick: () => locateRef(ref)
-                    },
-                    t('locate')
-                  )
-                )
-              )
-            )
-          : null,
-        task.rounds.map(round =>
-          h(
-            'div',
-            { key: round.round },
+        !preview &&
+          task.rounds.map(round =>
             h(
               'div',
-              { className: 'et-cad-section-label' },
-              t('roundTitle', { round: round.round })
-            ),
-            round.candidates.length
-              ? round.candidates.map(candidate => {
-                  const sourceLabel =
-                    candidate.source === 'structured'
-                      ? t('candidateSourceStructured')
-                      : candidate.source === 'whole-dxf'
-                        ? t('candidateSourceWholeDxf')
-                        : t('candidateSourceSuggestion')
-                  const statusLabel =
-                    candidate.status === 'adopted'
-                      ? t('candidateAdopted', {
-                          version: candidate.adoptedVersion
-                        })
-                      : candidate.status === 'rejected'
-                        ? t('candidateRejected')
-                        : t('candidatePending')
-                  const adoptable =
-                    candidate.status === 'pending' &&
-                    candidate.source === 'whole-dxf'
-                  return h(
-                    'div',
-                    {
-                      key: candidate.candidateId,
-                      className: 'et-cad-candidate'
-                    },
-                    h('span', { className: 'et-cad-badge' }, sourceLabel),
-                    h('span', { className: 'et-cad-badge' }, statusLabel),
-                    h(
-                      'span',
-                      {
-                        className: 'et-cad-candidate-summary',
-                        title: candidate.summary
-                      },
-                      candidate.summary
-                    ),
-                    adoptable && wholeReview?.id === candidate.candidateId
-                      ? h(
-                          'div',
-                          {
-                            style: {
-                              display: 'grid',
-                              gridTemplateColumns: '1fr 1fr'
-                            }
-                          },
-                          versionPane(
-                            taskDrawing?.history.find(
-                              v => v.version === candidate.baseVersion
-                            ) ?? {
-                              version: candidate.baseVersion,
-                              fileName: task.name
-                            }
-                          ),
-                          h(ReviewPane, {
-                            sessionId,
-                            t,
-                            name: candidate.fileName,
-                            source:
-                              routeRoot +
-                              '/tasks/' +
-                              task.taskId +
-                              '/candidates/' +
-                              candidate.candidateId +
-                              '/file?session=' +
-                              encodeURIComponent(sessionId),
-                            onOpened: () =>
-                              setWholeReview(current =>
-                                current?.id === candidate.candidateId
-                                  ? { ...current, ready: true }
-                                  : current
-                              )
+              { key: round.round },
+              round.candidates.length
+                ? round.candidates.map(candidate => {
+                    const sourceLabel =
+                      candidate.source === 'structured'
+                        ? t('candidateSourceStructured')
+                        : candidate.source === 'whole-dxf'
+                          ? t('candidateSourceWholeDxf')
+                          : t('candidateSourceSuggestion')
+                    const statusLabel =
+                      candidate.status === 'adopted'
+                        ? t('candidateAdopted', {
+                            version: candidate.adoptedVersion
                           })
-                        )
-                      : null,
-                    adoptable
-                      ? h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'et-cad-task-button',
-                            'data-kind': 'primary',
-                            disabled:
-                              wholeReview?.id === candidate.candidateId &&
-                              !wholeReview.ready,
-                            onClick: () =>
-                              wholeReview?.id === candidate.candidateId &&
-                              wholeReview.ready
-                                ? void adoptCandidate(candidate)
-                                : setWholeReview({
-                                    id: candidate.candidateId,
-                                    ready: false
-                                  })
-                          },
-                          wholeReview?.id === candidate.candidateId
-                            ? t('adopt')
-                            : t('preview')
-                        )
-                      : null,
-                    candidate.source === 'structured' &&
-                      candidate.status === 'pending'
-                      ? h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'et-cad-task-button',
-                            disabled:
-                              candidate.baseVersion !== task.baselineVersion,
-                            onClick: () => openPreview(candidate)
-                          },
-                          t('preview')
-                        )
-                      : null
-                  )
-                })
-              : null
-          )
-        ),
-        preview && !comparison
+                        : candidate.status === 'rejected'
+                          ? t('candidateRejected')
+                          : t('candidatePending')
+                    const adoptable =
+                      candidate.status === 'pending' &&
+                      candidate.source === 'whole-dxf'
+                    return h(
+                      'div',
+                      {
+                        key: candidate.candidateId,
+                        className: 'et-cad-candidate'
+                      },
+                      h('span', { className: 'et-cad-badge' }, sourceLabel),
+                      h('span', { className: 'et-cad-badge' }, statusLabel),
+                      h(
+                        'span',
+                        {
+                          className: 'et-cad-candidate-summary',
+                          title: candidate.summary
+                        },
+                        candidate.summary
+                      ),
+                      adoptable && wholeReview?.id === candidate.candidateId
+                        ? h(
+                            'div',
+                            {
+                              style: {
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1fr'
+                              }
+                            },
+                            versionPane(
+                              taskDrawing?.history.find(
+                                v => v.version === candidate.baseVersion
+                              ) ?? {
+                                version: candidate.baseVersion,
+                                fileName: task.name
+                              }
+                            ),
+                            h(ReviewPane, {
+                              sessionId,
+                              t,
+                              name: candidate.fileName,
+                              source:
+                                routeRoot +
+                                '/tasks/' +
+                                task.taskId +
+                                '/candidates/' +
+                                candidate.candidateId +
+                                '/file?session=' +
+                                encodeURIComponent(sessionId),
+                              onOpened: () =>
+                                setWholeReview(current =>
+                                  current?.id === candidate.candidateId
+                                    ? { ...current, ready: true }
+                                    : current
+                                )
+                            })
+                          )
+                        : null,
+                      adoptable
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'et-cad-task-button',
+                              'data-kind': 'primary',
+                              disabled:
+                                (!manualActive && wholeReview?.ready) ||
+                                (wholeReview?.id === candidate.candidateId &&
+                                  !wholeReview.ready),
+                              onClick: () =>
+                                wholeReview?.id === candidate.candidateId &&
+                                wholeReview.ready
+                                  ? void adoptCandidate(candidate)
+                                  : setWholeReview({
+                                      id: candidate.candidateId,
+                                      ready: false
+                                    })
+                            },
+                            wholeReview?.id === candidate.candidateId
+                              ? t('adopt')
+                              : t('preview')
+                          )
+                        : null,
+                      candidate.source === 'structured' &&
+                        candidate.status === 'pending'
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'et-cad-task-button',
+                              disabled:
+                                !manualActive ||
+                                candidate.baseVersion !== task.baselineVersion,
+                              onClick: () => openPreview(candidate)
+                            },
+                            t('preview')
+                          )
+                        : null
+                    )
+                  })
+                : null
+            )
+          ),
+        preview
           ? h(
               'div',
               { className: 'et-cad-compare-box' },
@@ -1603,7 +1321,7 @@ export function acuiCreateDrawingPanel(
                       !preview.groups.some(group => group.accepted),
                     onClick: exportPreview
                   },
-                  t('exportAdopt')
+                  t('adopt')
                 ),
                 h(
                   'button',
@@ -1615,181 +1333,6 @@ export function acuiCreateDrawingPanel(
                   t('closePreview')
                 )
               )
-            )
-          : null,
-        taskDrawing
-          ? h(
-              'div',
-              null,
-              h(
-                'div',
-                { className: 'et-cad-section-label' },
-                t('versionHistory')
-              ),
-              h(
-                'select',
-                {
-                  value: compareBase ?? '',
-                  'aria-label': t('compareVersions'),
-                  onChange: (event: { target: HTMLSelectElement }) =>
-                    setCompareBase(Number(event.target.value) || null)
-                },
-                h('option', { value: '' }, t('compareVersions')),
-                taskDrawing.history.map(item =>
-                  h(
-                    'option',
-                    { key: item.version, value: item.version },
-                    'V' + item.version
-                  )
-                )
-              ),
-              taskDrawing.history.length
-                ? taskDrawing.history.map(record => {
-                    const parent = compareBase ?? record.parentVersion
-                    return h(
-                      'div',
-                      {
-                        key: record.version,
-                        className: 'et-cad-history-row'
-                      },
-                      h(
-                        'span',
-                        { className: 'et-cad-badge' },
-                        `V${record.version}`
-                      ),
-                      h(
-                        'span',
-                        { className: 'et-cad-history-note' },
-                        `${record.summary}`
-                      ),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'et-cad-task-button',
-                          onClick: () =>
-                            void openVersionFile(
-                              taskDrawing.drawingId,
-                              record.version,
-                              record.fileName
-                            )
-                        },
-                        t('openVersion')
-                      ),
-                      parent && parent !== record.version
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'et-cad-task-button',
-                              onClick: () =>
-                                void compareTo(parent, record.version)
-                            },
-                            t('compareVersions')
-                          )
-                        : null,
-                      record.version !== taskDrawing.currentVersion
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'et-cad-task-button',
-                              onClick: () =>
-                                void restoreVersionOf(record.version)
-                            },
-                            t('restoreHere')
-                          )
-                        : null
-                    )
-                  })
-                : h('div', null, t('historyEmpty'))
-            )
-          : null,
-        comparison
-          ? h(
-              'div',
-              { className: 'et-cad-compare-box' },
-              t('compareTarget', {
-                from: comparison.from.version,
-                to: comparison.to.version
-              }),
-              h(
-                'div',
-                { className: 'et-cad-task-row' },
-                h(
-                  'span',
-                  { className: 'et-cad-history-note' },
-                  `${comparison.from.summary} → ${comparison.to.summary}`
-                )
-              ),
-              h(
-                'div',
-                {
-                  style: { display: 'grid', gridTemplateColumns: '1fr 1fr' }
-                },
-                versionPane(comparison.from),
-                versionPane(comparison.to)
-              ),
-              comparison.structured?.length
-                ? comparison.structured.map(group => {
-                    const ids = new Set<string>()
-                    for (const op of group.ops) {
-                      for (const id of op.objectIds ?? []) ids.add(id)
-                    }
-                    return h(
-                      'div',
-                      { key: group.groupId, className: 'et-cad-history-row' },
-                      h('span', { className: 'et-cad-badge' }, group.intent),
-                      h(
-                        'span',
-                        { className: 'et-cad-history-note' },
-                        group.label ?? String(group.ops.length)
-                      ),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'et-cad-task-button',
-                          onClick: () =>
-                            void openVersionFile(
-                              comparison.drawingId,
-                              comparison.to.version,
-                              comparison.to.fileName
-                            )
-                        },
-                        t('openVersion')
-                      ),
-                      h(
-                        'button',
-                        {
-                          type: 'button',
-                          className: 'et-cad-task-button',
-                          onClick: () => {
-                            const expected = versionAttachmentId(
-                              comparison.drawingId,
-                              comparison.to.version
-                            )
-                            if (cadContext?.attachmentId !== expected) {
-                              setTaskStatus('locateHint')
-                              return
-                            }
-                            sendFrame({
-                              type: 'cad.locate-ref',
-                              requestId: ++sequence.current,
-                              attachmentId: cadContext.attachmentId,
-                              selection: { objectIds: [...ids] }
-                            })
-                          }
-                        },
-                        t('locate')
-                      )
-                    )
-                  })
-                : h(
-                    'div',
-                    { className: 'et-cad-toolbar-note' },
-                    t('noStructuredDiff')
-                  )
             )
           : null
       )
@@ -1811,7 +1354,8 @@ export function acuiCreateDrawingPanel(
       'div',
       {
         className: 'et-cad-task-card',
-        hidden: !(task || active || sessionTasks.length || drawings.length)
+        style: { maxHeight: '45%', overflow: 'auto' },
+        hidden: !hasCandidates && !taskStatus
       },
       taskCardChildren
     )
@@ -1869,116 +1413,76 @@ export function acuiCreateDrawingPanel(
                 },
                 '×'
               ),
-            panel === 'ai'
-              ? h(
-                  'div',
-                  {},
-                  taskCardNode,
-                  sessionTasks.length > 0 &&
-                    h(
-                      'details',
-                      {},
-                      h(
-                        'summary',
-                        { style: { cursor: 'pointer' } },
-                        t('taskList') + ' (' + sessionTasks.length + ')'
-                      ),
-                      h(
-                        'div',
-                        { className: 'et-cad-files' },
-                        sessionTasks.map(item =>
-                          h(
-                            'button',
-                            {
-                              key: item.taskId,
-                              title: item.taskId,
-                              onClick: () => void openTask(item.taskId)
-                            },
-                            item.name +
-                              ' · ' +
-                              t('baselineBadge', {
-                                version: item.baselineVersion
-                              })
-                          )
-                        )
-                      )
-                    )
+            h(
+              'div',
+              { className: 'et-cad-files' },
+              h('input', {
+                type: 'search',
+                placeholder: t('title') + '…',
+                'aria-label': t('title'),
+                value: query,
+                onChange: (event: { target: { value: string } }) =>
+                  setQuery(event.target.value)
+              }),
+              attachments.length > 0 && h('strong', {}, t('attachments')),
+              attachments
+                .filter(item =>
+                  item.name.toLowerCase().includes(query.trim().toLowerCase())
                 )
-              : h(
-                  'div',
-                  { className: 'et-cad-files' },
-                  h('input', {
-                    type: 'search',
-                    placeholder: t('title') + '…',
-                    'aria-label': t('title'),
-                    value: query,
-                    onChange: (event: { target: { value: string } }) =>
-                      setQuery(event.target.value)
-                  }),
-                  attachments.length > 0 && h('strong', {}, t('attachments')),
-                  attachments
-                    .filter(item =>
-                      item.name
-                        .toLowerCase()
-                        .includes(query.trim().toLowerCase())
-                    )
-                    .map(item =>
-                      h(
-                        'button',
-                        {
-                          key: item.attachmentId,
-                          title: item.path ?? item.attachmentId,
-                          'aria-current':
-                            active?.attachmentId === item.attachmentId,
-                          onClick: () => {
-                            if (task) closeTask()
-                            workspaceRead.current?.abort()
-                            handled.current = intent
-                            setAutomaticName(null)
-                            setPanel(null)
-                            open(item)
-                          }
-                        },
-                        item.name +
-                          (attachments.filter(other => other.name === item.name)
-                            .length > 1
-                            ? ' · ' + item.attachmentId.slice(-8)
-                            : '')
-                      )
-                    ),
-                  drawings.length > 0 && h('strong', {}, t('workspaceFiles')),
-                  drawings
-                    .filter(item =>
-                      item.name
-                        .toLowerCase()
-                        .includes(query.trim().toLowerCase())
-                    )
-                    .map(item =>
-                      h(
-                        'button',
-                        {
-                          key: item.drawingId,
-                          title: item.name,
-                          'aria-current': active?.drawingId === item.drawingId,
-                          onClick: () => {
-                            if (task) closeTask()
-                            workspaceRead.current?.abort()
-                            handled.current = intent
-                            setPanel(null)
-                            setAutomaticName(null)
-                            void openVersionFile(
-                              item.drawingId,
-                              item.currentVersion,
-                              item.name
-                            ).catch(() => setStatus('openFailed'))
-                          }
-                        },
-                        item.name + ' · V' + item.currentVersion
-                      )
-                    )
+                .map(item =>
+                  h(
+                    'button',
+                    {
+                      key: item.attachmentId,
+                      title: item.path ?? item.attachmentId,
+                      'aria-current':
+                        active?.attachmentId === item.attachmentId,
+                      onClick: () => {
+                        workspaceRead.current?.abort()
+                        handled.current = intent
+                        setAutomaticName(null)
+                        setPanel(null)
+                        open(item)
+                      }
+                    },
+                    item.name +
+                      (attachments.filter(other => other.name === item.name)
+                        .length > 1
+                        ? ' · ' + item.attachmentId.slice(-8)
+                        : '')
+                  )
+                ),
+              drawings.length > 0 && h('strong', {}, t('workspaceFiles')),
+              drawings
+                .filter(item =>
+                  item.name.toLowerCase().includes(query.trim().toLowerCase())
                 )
+                .map(item =>
+                  h(
+                    'button',
+                    {
+                      key: item.drawingId,
+                      title: item.name,
+                      'aria-current': active?.drawingId === item.drawingId,
+                      onClick: () => {
+                        workspaceRead.current?.abort()
+                        handled.current = intent
+                        setPanel(null)
+                        setAutomaticName(null)
+                        void openVersionFile(
+                          item.drawingId,
+                          item.currentVersion,
+                          item.name
+                        ).catch(() => setStatus('openFailed'))
+                      }
+                    },
+                    item.name + ' · V' + item.currentVersion
+                  )
+                )
+            )
           )
         : null,
+      hasCandidates || taskStatus ? taskCardNode : null,
       h('iframe', {
         ref: frame,
         src: `${routeRoot}/viewer/?session=${encodeURIComponent(sessionId)}`,

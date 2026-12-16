@@ -8,6 +8,8 @@ import process from 'node:process'
 import { test } from 'node:test'
 
 import {
+  acapReviewCandidate,
+  acapTaskSnapshot,
   addCandidate,
   addTaskRef,
   adoptCandidate,
@@ -829,4 +831,24 @@ test('adoption uses the exported DXF name and format on a DWG baseline', () =>
       drawing.versions.map(v => v.format),
       ['dwg', 'dxf']
     )
+  }))
+
+test('draft snapshot is session scoped and does not advance the drawing', () =>
+  withHome(async () => {
+    const original = await registerDrawing({
+      sessionId: 's',
+      name: 'draft.dxf',
+      source: { attachmentId: 'draft' },
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const task = await createTask({
+      sessionId: 's',
+      drawingId: original.drawingId,
+      baselineVersion: 1,
+      snapshot: { id: 'a'.repeat(32), bytes: Buffer.from(V2_DXF) }
+    })
+    assert.equal(String(await acapTaskSnapshot(task.taskId, 's')), V2_DXF)
+    await assert.rejects(acapTaskSnapshot(task.taskId, 'other'))
+    assert.ok((await taskBrief(task.taskId, 's')).target.snapshotUrl)
+    assert.equal((await getDrawing(original.drawingId)).currentVersion, 1)
   }))

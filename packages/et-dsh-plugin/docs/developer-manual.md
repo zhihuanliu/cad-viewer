@@ -121,7 +121,7 @@ sequenceDiagram
     participant V as CAD 查看器
     V->>C: cad.ready
     C->>V: cad.open（ID、名称，可带字节）
-    V->>C: cad.opened 或 cad.open-failed
+    V->>C: cad.opened、cad.open-cancelled 或 cad.open-failed
     V->>C: cad.context-state（选区摘要与 revision）
     V->>C: cad.pick-confirm（用户确认的 kind）
     C->>V: cad.context-request（请求号、原图、版本、kind）
@@ -189,7 +189,7 @@ sequenceDiagram
 
 ## 9. 改图任务与版本管理
 
-第八节之前的交互把“图纸身份”交给会话附件与工作区路径。从这节开始，插件还维护一条版本化的改图链路：**工作区图纸 → 不可变版本 → 聊天任务（底稿 + 轮次候选）→ 条件采用**。
+第八节之前的交互把“图纸身份”交给会话附件与工作区路径。从这节开始，插件还维护一条版本化的改图链路：**工作区图纸 → 不可变版本 → 聊天引用（保存版本或会话快照）→ 审核候选 → 编辑会话 → 主动保存**。
 
 ### 9.1 存储布局与不变式
 
@@ -207,10 +207,16 @@ sequenceDiagram
 - 图纸身份 = 附件 ID 或归一化绝对路径；同名上传（不同附件 ID）是不同图纸。
 - 上传附件时自动归档并登记 V1，本地路径图纸首次登记时创建 V1；重复登记不覆盖历史版本，原路径随后被覆盖也不影响按版本重开。
 - 版本号从 1 递增；候选和失败的交付不占用版本号。版本文件写入后一次性登记版本并推进当前指针。
-- 采用是条件更新：候选的 `baseVersion` 必须等于图纸当前版本，否则返回 409 `conflict`，调用方可以基于新版本重做；同一候选重复提交返回已经生成的版本（幂等）。
+- 旧版交付 API 的采用是条件更新：候选的 `baseVersion` 必须等于图纸当前版本，否则返回 409 `conflict`，调用方可以基于新版本重做；同一候选重复提交返回已经生成的版本（幂等）。
 - 任务记录按来源会话可见（`sessionId` 鉴权）；已采用版本与恢复属于工作区层面。采用结构化改动时，宿主会核对操作声明的图元 ID 与保留、锁定 ID。整图 DXF 需要人工审阅，当前没有几何等价性校验。
 
 图纸大小受 `host/vault.ts` 的 `MAX_DRAWING_BYTES`（128 MB）与轻量可读性校验约束：DXF 检查首段包含 `SECTION`/`ENTITIES`，DWG 检查 `AC1` 魔数；深度校验由查看器重新打开完成。
+
+**编辑与保存**
+
+`ManualEditor.state.editing` 控制读写模式，`draft` 保留同一张图纸的文档和版本基线。「完成编辑」切回 Review，继续保留历史位置与撤销、重做记录。恢复旧版时读取对应版本的字节，按整图替换记录一步修改。保存成功后才重置历史。另存为成功后用写入的 DXF 创建独立文档，在预览模式打开 V1。
+
+切换图纸前调用 `leave()`。有未保存修改时等待保存、放弃或取消。取消和保存失败均回复 `cad.open-cancelled`，客户端保留当前图纸。浏览器支持时，`AcApDraftRecovery` 将草稿 DXF 写入本机 IndexedDB，按会话、图纸和基线版本隔离。恢复前再次核对图纸与版本。保存、放弃或撤销至基线时清理草稿。
 
 ### 9.2 HTTP API（`host/api.ts`）
 
@@ -222,17 +228,21 @@ sequenceDiagram
 | `GET /et-dsh/drawings/<id>` | 图纸详情 + 版本历史 |
 | `GET /et-dsh/drawings/<id>/versions/<n>` | 不可变版本内容（历史重开 / 工作副本） |
 | `GET /et-dsh/drawings/<id>/compare?from=n&to=m` | 两版对比；有结构化变更才有对象级 diff |
-| `POST /et-dsh/drawings/<id>/restore` | 以某版本内容创建新版本，记录恢复来源 |
+| `POST /et-dsh/drawings/manual-start` | 登记或查询图纸，取得当前版本基线 |
+| `POST /et-dsh/drawings/<id>/manual-save` | 校验基线并保存下一版。携带 `copyName` 时新建独立图纸 |
+| `POST /et-dsh/drawings/<id>/restore` | 兼容旧客户端的直接升版接口。当前查看器通过读取版本内容恢复草稿 |
 | `GET/POST /et-dsh/tasks` | 会话任务列表 / 创建任务（未登记图纸自动登记 V1） |
 | `GET /et-dsh/tasks/<id>?session=…` | 任务详情（仅来源会话） |
 | `GET /et-dsh/tasks/<id>/brief?session=…` | 扩展任务简报（任务与轮次、底稿、要求、带用途引用） |
 | `POST /et-dsh/tasks/<id>/refs` | 追加带用途引用（target/reference/preserve） |
 | `POST /et-dsh/tasks/<id>/rebase` | 基于新版本重做（更新底稿） |
 | `POST /et-dsh/tasks/<id>/rounds/<n>/candidates` | 保存候选：结构化改动 / 整图 DXF（base64）/ 建议 |
-| `POST /et-dsh/tasks/<id>/adopt` | 条件 + 幂等采用，返回新版本与交付路径 |
+| `GET /et-dsh/tasks/<id>/snapshot?session=…` | 仅来源会话可读的未保存 DXF。简报有 `target.snapshotUrl` 时以此为准，版本号仅表示保存基线 |
+| `POST /et-dsh/tasks/<id>/review` | 确认时检查候选与保留对象，返回操作组、版本和快照身份。查看器核对当前文档后执行 |
+| `POST /et-dsh/tasks/<id>/adopt` | 兼容旧交付客户端。快照任务禁止直接升版 |
 | `POST /et-dsh/tasks/<id>/ext/generate` | 仅设置 `ET_DSH_ENABLE_TEST_EXTENSION=1` 时开放测试扩展（`cover-replace` / `light-placement`） |
 
-扩展（Skill/MCP 或测试占位）统一把结果走三条路径：**结构化改动**（在查看器工作副本上预览、逐组采用、导出采用）、**整图修订 DXF**（验证可读并绑定底稿，整版采用或重新生成）、**建议或检查意见**（只登记不采用）。`host/test-extension.ts` 是两个示例任务的替身：盖板替换按“目标图元删除 + 参考框插入新盖板”成组执行，布灯按等距网格在区域内新增 LIGHT 圆并跳过保留区域。
+扩展（Skill/MCP 或测试占位）统一把结果走三条路径：**结构化改动**（在查看器工作副本上预览、逐组取舍、合为一次原生事务）、**整图修订 DXF**（验证可读并绑定底稿，整版采用或重新生成）、**建议或检查意见**（只登记不采用）。`host/test-extension.ts` 是两个示例任务的替身：盖板替换按“目标图元删除 + 参考框插入新盖板”成组执行，布灯按等距网格在区域内新增 LIGHT 圆并跳过保留区域。
 
 ### 9.3 Viewer 协议扩展
 
@@ -245,7 +255,8 @@ sequenceDiagram
 | `cad.locate-ref` / `cad.ref-located` | 双侧 | 把引用选区缩放到画布并选中图元 |
 | `cad.preview-open` / `cad.preview-ready` | 双侧 | 打开底稿的隔离审阅副本并应用全部改动组 |
 | `cad.preview-apply` / `cad.preview-applied` | 双侧 | 发送 `candidateId` 和 `acceptedGroupIds`，用打开时的方案重算工作副本 |
-| `cad.preview-export` / `cad.preview-adopted` | 双侧 | 导出 DXF → 直接 POST 采用接口 |
+| `cad.replace` | 侧栏 → 查看器 | 核对整图候选，切换 CAD 文档并保留原文档以便撤销 |
+| `cad.preview-export` / `cad.preview-adopted` | 双侧 | 复核所选组并写入活动文档，不生成版本 |
 | `cad.preview-close` / `cad.preview-closed` | 双侧 | 关闭工作副本 |
 
 结构化改动的执行引擎在 `viewer/changes.ts`，通过 `host/change-schema.ts` 与宿主共用几何校验，可在 Node 中直接单测。浏览器会话由 `viewer/preview.ts` 与 `viewer/main.ts` 管理。导出走 `database.dxfOut`，与脚本运行时 `cad.file.saveDxf` 同一条序列化链路。
@@ -254,10 +265,10 @@ sequenceDiagram
 
 | 阶段 | 交付 | 验证 |
 | --- | --- | --- |
-| 任务与版本主链路 | 登记 V1、任务卡、带用途引用、修订文件保存、历史重开 | `tests/vault.test.mjs`（条件采用 / 冲突 / 幂等 / 候选不占版本号 / 恢复 / 对比 / 会话权限）、`tests/task.test.mjs`（客户端建任务 → 引用 → 采用 → 版本重开） |
-| 预览与多轮修改 | 结构化改动 + 工作副本预览 + 逐组取舍 + 导出采用；整图候选路径 | `tests/changes.test.mjs`（add/erase/move/rotate/setLayer + 导出）、`tests/ext.test.mjs`（盖板 / 布灯两个示例任务） |
+| 任务与版本主链路 | 登记 V1、聊天引用、带用途引用、修订文件保存、历史重开 | `tests/vault.test.mjs`（条件采用 / 冲突 / 幂等 / 候选不占版本号 / 恢复 / 对比 / 会话权限）、`tests/task.test.mjs`（客户端建任务 → 引用 → 采用 → 版本重开） |
+| 预览与多轮修改 | 结构化改动 + 工作副本预览 + 逐组取舍 + 写入当前会话；整图候选路径 | `tests/changes.test.mjs`（add/erase/move/rotate/setLayer + 导出）、`tests/ext.test.mjs`（盖板 / 布灯两个示例任务） |
 | 跨聊天协作与故障恢复 | 并行候选、旧底稿提示、版本对比、历史恢复 | `tests/vault.test.mjs`（并发采用至多一个成功）、浏览器测试 `tests/preview.browser.mjs`（发起 → 候选 → 预览 → 逐组调整 → 采用 → 对比 → 恢复重开） |
 
-从 API 建任务到历史重开的浏览器链路由 `tests/preview.browser.mjs` 覆盖：它先打开图纸，再通过 API 建任务并提交布灯候选，验证 `cad.preview-*` 消息、导出采用，最后对比 V1→V2 的结构化差异并恢复 V1 为 V3。真实行业 Skill/MCP 可以读取任务简报，按同一接口提交候选。盖板替换和布灯目前使用确定性测试扩展；仍需用业务样图验证真实扩展生成的对象、位置与尺寸。
+从 API 建任务到历史重开的浏览器链路由 `tests/preview.browser.mjs` 覆盖：它先打开图纸，再通过 API 建任务并提交布灯候选，验证 `cad.preview-*` 消息、撤销重做和主动保存，再验证恢复旧版、撤销和重做、主动保存、切图确认及本地草稿恢复。真实行业 Skill/MCP 可以读取任务简报，按同一接口提交候选。盖板替换和布灯目前使用确定性测试扩展；仍需用业务样图验证真实扩展生成的对象、位置与尺寸。
 
 新增内置技能、构建校验与回归步骤见[内置技能指南](./skills.md)。

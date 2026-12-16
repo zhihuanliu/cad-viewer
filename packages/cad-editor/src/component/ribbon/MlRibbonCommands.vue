@@ -289,7 +289,15 @@ const systemVars = useSystemVars(AcApDocManager.instance)
 const { isSmallViewport } = useIsMobile()
 const ribbonContainerRef = ref<HTMLElement>()
 const { isDocumentOpening, openMode: docOpenMode } = useDocument()
-const { canUndo, canRedo } = useUndoRedo()
+const nativeHistory = useUndoRedo()
+const canUndo = computed(
+  () =>
+    nativeHistory.canUndo.value || !!embeddedRibbon?.hasHistoryStep?.('undo')
+)
+const canRedo = computed(
+  () =>
+    nativeHistory.canRedo.value || !!embeddedRibbon?.hasHistoryStep?.('redo')
+)
 const { menuItems: dataSourceMenuItems, isSingleLocalOpen } = useDataSources()
 const { t, locale } = useI18n()
 const isMarkupOverlayVisible = ref(true)
@@ -328,6 +336,7 @@ const ribbonColorDisplay = ref('#7b8794')
 const ribbonLineType = ref<string | undefined>('ByLayer')
 const ribbonLineWeight = ref<AcGiLineWeight | undefined>(AcGiLineWeight.ByLayer)
 const embeddedRibbon = injectViewer<{
+  hasHistoryStep?(direction: string): boolean
   canEditDrawing(name: string): boolean
 } | null>('mlcad.embeddedRibbon', null)
 const ribbonDisplayedLayerName = ref('')

@@ -187,6 +187,7 @@ interface DrawingContext {
   currentLayer?: string
 }
 interface Task extends DrawingContext {
+  snapshotId?: string
   taskId: string
   sessionId: string
   drawingId: string
@@ -662,6 +663,7 @@ export async function getVersionFile(drawingId: string, version: number) {
 function taskSummary(publicOnly = false) {
   return (task: Task) => ({
     taskId: task.taskId,
+    ...(task.snapshotId ? { snapshotId: task.snapshotId } : {}),
     sessionId: task.sessionId,
     drawingId: task.drawingId,
     name: task.name,
@@ -690,6 +692,7 @@ export interface TaskRefInput {
 }
 
 export interface CreateTaskInput extends DrawingContext {
+  snapshot?: { id: string; bytes: Uint8Array }
   baselineVersion?: number
   sessionId: string
   name?: string
@@ -706,6 +709,7 @@ export interface CreateTaskInput extends DrawingContext {
  * (跨聊天继续、从版本历史发起),后续并发采用从该底稿开始条件推进。
  */
 export async function createTask({
+  snapshot,
   sessionId,
   name,
   source,
@@ -739,11 +743,23 @@ export async function createTask({
   if (!baseline) throw invalid('Unknown drawing version')
   const taskId = shortId(TASK_PREFIX)
   const now = new Date().toISOString()
+  if (snapshot) {
+    if (
+      !drawingId ||
+      !baselineVersion ||
+      !/^[a-f0-9-]{32,36}$/.test(snapshot.id) ||
+      !validateDrawingBytes('snapshot.dxf', snapshot.bytes).ok
+    )
+      throw invalid('Invalid draft snapshot')
+  }
   const task: Task = {
+    ...(snapshot ? { snapshotId: snapshot.id } : {}),
     taskId,
     sessionId,
     drawingId: drawing.drawingId,
-    name: baseline.fileName,
+    name: snapshot
+      ? baseline.fileName.replace(/\.dwg$/i, '.dxf')
+      : baseline.fileName,
     ...(baselineVersion !== undefined || version === 1
       ? { units, currentLayer }
       : {}),
@@ -760,6 +776,8 @@ export async function createTask({
   for (const ref of Array.isArray(refs) ? refs : []) {
     appendRef(task, ref)
   }
+  if (snapshot)
+    await writeBytesAtomically(taskFilePath(taskId) + '.dxf', snapshot.bytes)
   await writeJsonAtomically(taskFilePath(taskId), task)
   return { ...taskSummary()(task), drawing }
 }
@@ -806,6 +824,12 @@ function mutateTask<T>(
   })
 }
 
+export async function acapTaskSnapshot(taskId: string, sessionId: string) {
+  const task = await readTaskOrThrow(taskId)
+  if (task.sessionId !== sessionId) throw forbidden('task is session-scoped')
+  if (!task.snapshotId) throw notFound()
+  return readFile(taskFilePath(taskId) + '.dxf')
+}
 export async function getTask(taskId: string) {
   return readTaskOrThrow(taskId).then(taskSummary())
 }
@@ -893,6 +917,8 @@ export function rebaseTask({
       !drawing.versions.some(item => item.version === baselineVersion)
     )
       throw invalid(`baselineVersion ${baselineVersion} is not in history`)
+    if (task.snapshotId)
+      throw conflict({ currentVersion: drawing.currentVersion })
     if (task.baselineVersion !== baselineVersion) {
       // Handles can refer to unrelated geometry after a replacement.
       task.name = drawing.versions.find(
@@ -1040,6 +1066,33 @@ function selectCandidateGroups(
   return groups
 }
 
+// Validate again at confirmation time, including preserve references added during review.
+export async function acapReviewCandidate(
+  taskId: string,
+  sessionId: string,
+  candidateId: string,
+  ids: string[]
+) {
+  const task = await readTaskOrThrow(taskId)
+  if (task.sessionId !== sessionId) throw forbidden('task is session-scoped')
+  const candidate = task.rounds
+    .flatMap(r => r.candidates)
+    .find(c => c.candidateId === candidateId)
+  if (
+    !candidate ||
+    candidate.status !== 'pending' ||
+    candidate.baseVersion !== task.baselineVersion ||
+    !Array.isArray(ids)
+  )
+    throw invalid('Invalid candidate')
+  return {
+    drawingId: task.drawingId,
+    version: task.baselineVersion,
+    snapshotId: task.snapshotId,
+    groups: selectCandidateGroups(task, candidate, ids),
+    summary: candidate.summary
+  }
+}
 export interface AdoptCandidateInput {
   taskId: string
   sessionId: string
@@ -1069,6 +1122,8 @@ export function adoptCandidate({
     const task = await readTaskOrThrow(taskId)
     if (task.sessionId !== sessionId)
       throw forbidden('adoption is session-scoped')
+    if (task.snapshotId)
+      throw invalid('Draft proposals require the active editor')
     let candidate: TaskCandidate | null = null
     for (const round of task.rounds) {
       candidate =
@@ -1223,12 +1278,14 @@ function summaryOf(
 
 /** 把某版本内容物化为一个新版本(恢复),记录恢复来源并保留此后各方交付。 */
 export function restoreVersion({
+  baseVersion,
   drawingId,
   sessionId,
   version,
   taskId,
   summary
 }: {
+  baseVersion?: number
   drawingId: string
   sessionId: string
   version: number
@@ -1238,6 +1295,8 @@ export function restoreVersion({
   return withMutationLock(`drawing:${drawingId}`, async () => {
     const drawing = await getDrawing(drawingId)
     if (!drawing) throw notFound(`drawing ${drawingId}`)
+    if (baseVersion !== undefined && baseVersion !== drawing.currentVersion)
+      throw conflict({ currentVersion: drawing.currentVersion })
     const source = drawing.versions.find(item => item.version === version)
     if (!source) throw notFound(`version ${version}`)
     const file = await getVersionFile(drawingId, version)
@@ -1340,6 +1399,7 @@ export interface TaskBrief {
   units: number | null
   currentLayer?: string
   target: {
+    snapshotUrl?: string
     drawingId: string
     name: string
     format: string | null
@@ -1386,8 +1446,17 @@ export async function taskBrief(
     currentLayer: task.currentLayer,
     target: {
       drawingId: drawing.drawingId,
-      name: baseline.fileName,
-      format: baseline.format,
+      name: task.name,
+      format: task.snapshotId ? 'dxf' : baseline.format,
+      ...(task.snapshotId
+        ? {
+            snapshotUrl:
+              '/et-dsh/tasks/' +
+              taskId +
+              '/snapshot?session=' +
+              encodeURIComponent(sessionId)
+          }
+        : {}),
       baselineVersion: task.baselineVersion,
       currentVersion: drawing.currentVersion
     },

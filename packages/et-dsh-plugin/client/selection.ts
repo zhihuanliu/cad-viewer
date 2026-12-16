@@ -18,8 +18,13 @@ export function snapshotContent(
     source: {
       sessionId,
       ...(source.workspace ? {} : { attachmentId: source.attachmentId }),
-      name: source.name,
-      format: source.name.split('.').at(-1)!.toLowerCase(),
+      name: message.snapshotUrl
+        ? source.name.replace(/\.dwg$/i, '.dxf')
+        : source.name,
+      format: message.snapshotUrl
+        ? 'dxf'
+        : source.name.split('.').at(-1)!.toLowerCase(),
+      ...(message.snapshotUrl ? { snapshotUrl: message.snapshotUrl } : {}),
       ...(source.path ? { path: source.path } : {}),
       ...(message.drawingId || source.drawingId
         ? { drawingId: message.drawingId ?? source.drawingId }

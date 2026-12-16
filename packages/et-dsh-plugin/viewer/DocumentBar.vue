@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import { acapValidDrawingName } from '../host/drawing-name.ts'
+import HistoryDrawer from './HistoryDrawer.vue'
 import { acuiManualText as t, acuiWorkspaceText as w } from './locale.ts'
 import { type ManualEditor } from './manual.ts'
 
@@ -14,44 +15,79 @@ const root = ref<HTMLElement>()
 const field = ref<{ focus(): void; select(): void }>()
 const width = ref(innerWidth)
 const full = ref(false)
-const dialog = ref<'' | 'save' | 'copy'>('')
-const shareAfterSave = ref(false)
-const drawer = ref<'' | 'history'>('')
+const dialog = ref<'' | 'copy'>('')
+const drawer = ref<'' | 'history' | 'operations'>('')
 const input = ref('')
 const error = ref('')
 const checking = ref(false)
-const editing = computed(() => Boolean(s.draft))
+const editing = computed(() => s.editing)
+const hasHistory = computed(() => s.operations.length > 0)
+const showActions = computed(() => editing.value || hasHistory.value)
+const confirmDiscard = ref(false)
 const blocked = computed(() => s.busy || !!s.command)
 const extension = '.dxf'
 const copyName = (value: string) =>
   value.trim().replace(/\.dxf$/i, '') + extension
 const version = (value: number) => 'V' + value
 function shortcut(event: KeyboardEvent) {
+  // Activating a whole-drawing history step can move focus back to the canvas.
   if (
-    !editing.value ||
+    drawer.value === 'operations' &&
+    event.key === 'Escape' &&
+    !event.isComposing
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+    drawer.value = ''
+    return
+  }
+  if (
+    s.reviewing ||
+    !s.draft ||
     !(event.ctrlKey || event.metaKey) ||
     event.altKey ||
-    event.key.toLowerCase() !== 's'
+    event.isComposing
   )
     return
+  // The native command handler only sees shortcuts focused inside the canvas.
+  const key = event.key.toLowerCase()
+  if (key === 'z' || key === 'y') {
+    const target = event.target
+    if (
+      !hasHistory.value ||
+      (s.editing && drawer.value !== 'operations') ||
+      drawer.value === 'history' ||
+      dialog.value ||
+      confirmDiscard.value ||
+      (target instanceof HTMLElement &&
+        (target.isContentEditable || target.closest('input,textarea,select')))
+    )
+      return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!blocked.value && !event.repeat) {
+      const redo = key === 'y' || event.shiftKey
+      void editor.jump(s.position + (redo ? 1 : -1))
+    }
+    return
+  }
+  if (key !== 's') return
   event.preventDefault()
   event.stopPropagation()
   if (blocked.value || dialog.value || drawer.value || event.repeat) return
   if (event.shiftKey) open('copy')
-  else if (s.dirty) open('save')
+  else save()
 }
-async function collaborate() {
-  if (s.dirty) {
-    open('save', true)
-    return
-  }
-  if (editing.value && !(await editor.leave({ keepSelection: true }))) return
-  await nextTick()
-  await panel('ai')
+function save(finish = false) {
+  if (s.dirty && !blocked.value)
+    void editor.run(() => editor.save(undefined, finish))
 }
 async function panel(name: string) {
   if (document.fullscreenElement) await document.exitFullscreen()
-  window.parent.postMessage({ type: 'cad.panel', name }, location.origin)
+  window.parent.postMessage(
+    { type: 'cad.panel', name, ...(name === 'ai' ? editor.snapshot() : {}) },
+    location.origin
+  )
 }
 const resize = new ResizeObserver(entries => {
   const rect = entries[0].contentRect
@@ -69,6 +105,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', shortcut, true)
   s.confirmExit?.('cancel')
+  s.confirmRecovery?.(undefined)
   resize.disconnect()
   document.removeEventListener('fullscreenchange', resized)
 })
@@ -82,8 +119,7 @@ watch(
     dialog.value = ''
   }
 )
-function open(kind: 'save' | 'copy', share = false) {
-  shareAfterSave.value = share
+function open(kind: 'copy') {
   s.status = ''
   error.value = ''
   const now = new Date()
@@ -93,14 +129,12 @@ function open(kind: 'save' | 'copy', share = false) {
     .replace(/[-:]/g, '')
     .replace('T', '-')
   input.value =
-    kind === 'copy'
-      ? s.title
-          .split(/[\\/]/)
-          .pop()!
-          .replace(/\.(dwg|dxf)$/i, '') +
-        '-' +
-        stamp
-      : ''
+    s.title
+      .split(/[\\/]/)
+      .pop()!
+      .replace(/\.(dwg|dxf)$/i, '') +
+    '-' +
+    stamp
   dialog.value = kind
 }
 function focus() {
@@ -112,7 +146,7 @@ function focus() {
 watch([input, dialog], ([text, kind], _, cleanup) => {
   error.value = ''
   checking.value = false
-  if (!kind || kind === 'save') return
+  if (!kind) return
   const name = text.trim()
   if (!acapValidDrawingName(name) || name.length > 240) {
     error.value = w('invalid')
@@ -139,11 +173,17 @@ watch([input, dialog], ([text, kind], _, cleanup) => {
 async function submit() {
   if (checking.value || blocked.value || error.value || !dialog.value) return
   await editor.run(async () => {
-    if (dialog.value === 'copy') await editor.save(copyName(input.value))
-    else await editor.save(undefined, input.value)
+    await editor.save(copyName(input.value))
     dialog.value = ''
   })
-  if (shareAfterSave.value && !dialog.value && !s.dirty) await collaborate()
+}
+function discard() {
+  confirmDiscard.value = false
+  void editor.run(() => editor.discard())
+}
+function restore(version: number) {
+  drawer.value = ''
+  void editor.run(() => editor.restore(version))
 }
 function history() {
   editor.run(async () => {
@@ -158,38 +198,24 @@ function fullscreen() {
   })
 }
 function extra(key: string) {
+  if (key === 'save') save()
+  if (key === 'save-finish') save(true)
+  if (key === 'discard') confirmDiscard.value = true
+  if (key === 'operations') drawer.value = 'operations'
   if (key === 'copy') open(key)
-  if (key === 'ai') void collaborate()
+  if (key === 'ai') void panel('ai')
   if (key === 'history') history()
 }
 </script>
 <template>
   <section
     ref="root"
-    v-show="s.title"
+    v-show="s.title && !s.reviewing"
     class="manual-toolbar"
     :lang="locale"
     :dir="locale === 'ar' ? 'rtl' : 'ltr'"
   >
     <div class="et-doc-row">
-      <button
-        v-if="editing"
-        class="et-icon"
-        data-action="exit"
-        :title="w('back')"
-        :aria-label="w('back')"
-        :disabled="s.busy"
-        @click="editor.leave()"
-      >
-        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-          <path
-            d="M10 3L5 8l5 5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-          />
-        </svg>
-      </button>
       <button
         v-if="!editing"
         class="et-file-switch"
@@ -203,51 +229,36 @@ function extra(key: string) {
       ><strong v-else :title="s.title">{{ s.title }}</strong
       ><span class="et-version">{{ version(s.version) }}</span>
       <span
-        v-if="editing"
+        v-if="editing || s.dirty"
         class="et-state"
         :class="{ dirty: s.dirty }"
         :title="s.dirty ? w('dirty') : w('saved')"
         ><span>{{ s.dirty ? w('dirty') : w('saved') }}</span></span
       >
       <el-button
-        v-if="!editing || width >= 768"
+        v-if="!showActions || width >= 900"
         data-action="history"
         text
         :disabled="blocked"
         @click="history"
         >{{ w('history') }}</el-button
       >
-      <el-button
-        v-if="!editing || width >= 768"
-        data-action="ai"
-        text
-        :disabled="blocked"
-        @click="collaborate"
-        >{{ w('ai') }}</el-button
-      >
-      <el-button
-        v-if="!editing"
-        type="primary"
-        data-action="edit"
-        :loading="s.busy"
-        @click="editor.run(() => editor.enter())"
-        >{{ t('edit') }}</el-button
-      >
-      <template v-else>
+      <template v-if="showActions">
         <el-button
-          v-if="width >= 480"
-          data-action="copy"
+          v-if="width >= 768"
+          data-action="operations"
+          text
           :disabled="blocked"
-          @click="open('copy')"
-          >{{ t('copy') }}</el-button
+          @click="drawer = 'operations'"
+          >{{ t('operations') }}</el-button
         >
         <el-button
-          type="primary"
+          v-if="editing || s.dirty"
           data-action="save"
           :disabled="blocked || !s.dirty"
           :title="t('save')"
           :aria-label="t('save')"
-          @click="open('save')"
+          @click="save()"
           ><svg
             v-if="width < 480"
             width="16"
@@ -260,39 +271,61 @@ function extra(key: string) {
             <path d="M2 2h9l3 3v9H2zM5 2v4h6V2M5 14V9h6v5" /></svg
           ><template v-else>{{ t('save') }}</template></el-button
         >
-        <el-dropdown
-          v-if="width < 768"
-          trigger="click"
-          :disabled="blocked"
-          @command="extra"
-        >
+        <el-dropdown trigger="click" :disabled="blocked" @command="extra">
           <button class="et-icon" data-action="more" :aria-label="w('more')">
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 18 18"
-              aria-hidden="true"
-              fill="currentColor"
-            >
-              <circle v-for="x in [4, 9, 14]" :key="x" :cx="x" cy="9" r="1.5" />
-            </svg>
+            ▾
           </button>
           <template #dropdown
             ><el-dropdown-menu>
-              <el-dropdown-item
-                v-if="width < 480"
-                command="copy"
-                data-action="copy"
-                >{{ t('copy') }}</el-dropdown-item
+              <el-dropdown-item command="save" :disabled="!s.dirty"
+                >{{ t('save') }} · Ctrl+S</el-dropdown-item
               >
-              <el-dropdown-item command="history">{{
+              <el-dropdown-item
+                v-if="editing"
+                data-action="save-finish"
+                command="save-finish"
+                :disabled="!s.dirty"
+                >{{ t('saveFinish') }}</el-dropdown-item
+              >
+              <el-dropdown-item command="copy" data-action="copy"
+                >{{ t('copy') }} · Ctrl+Shift+S</el-dropdown-item
+              >
+              <el-dropdown-item command="operations">{{
+                t('operations')
+              }}</el-dropdown-item
+              ><el-dropdown-item command="history">{{
                 w('history')
               }}</el-dropdown-item>
-              <el-dropdown-item command="ai">{{ w('ai') }}</el-dropdown-item>
+              <el-dropdown-item command="ai" data-action="share">{{
+                t('share')
+              }}</el-dropdown-item>
+              <el-dropdown-item
+                v-if="s.dirty"
+                divided
+                command="discard"
+                data-action="discard"
+                >{{ t('discard') }}</el-dropdown-item
+              >
             </el-dropdown-menu></template
           ></el-dropdown
         >
       </template>
+      <el-button
+        v-if="editing"
+        type="primary"
+        data-action="finish"
+        :disabled="blocked"
+        @click="editor.run(() => editor.finish())"
+        >{{ t('finish') }}</el-button
+      >
+      <el-button
+        v-else
+        type="primary"
+        data-action="edit"
+        :loading="s.busy"
+        @click="editor.run(() => editor.enter())"
+        >{{ t('edit') }}</el-button
+      >
       <button
         class="et-icon"
         data-action="full"
@@ -322,6 +355,41 @@ function extra(key: string) {
       {{ s.status }}
     </div>
     <el-dialog
+      :model-value="!!s.confirmRecovery"
+      :title="t('recover')"
+      append-to-body
+      align-center
+      class="et-recover"
+      width="min(440px,calc(100vw - 24px))"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :show-close="false"
+    >
+      {{ t('recoverPrompt') }}
+      <template #footer>
+        <el-button @click="s.confirmRecovery?.(false)">{{
+          t('discard')
+        }}</el-button>
+        <el-button type="primary" @click="s.confirmRecovery?.(true)">{{
+          t('recover')
+        }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog
+      v-model="confirmDiscard"
+      :title="t('discard')"
+      class="et-discard"
+      append-to-body
+      align-center
+      width="min(440px, calc(100vw - 24px))"
+    >
+      {{ t('discardPrompt') }}
+      <template #footer>
+        <el-button @click="confirmDiscard = false">{{ w('cancel') }}</el-button>
+        <el-button type="danger" @click="discard">{{ t('discard') }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog
       :model-value="!!s.confirmExit"
       :title="t('exit')"
       append-to-body
@@ -346,7 +414,7 @@ function extra(key: string) {
     </el-dialog>
     <el-dialog
       :model-value="!!dialog"
-      :title="dialog === 'copy' ? t('copy') : t('save')"
+      :title="t('copy')"
       class="et-doc-dialog"
       width="min(440px, calc(100vw - 24px))"
       align-center
@@ -358,29 +426,7 @@ function extra(key: string) {
       @close="dialog = ''"
     >
       <form @submit.prevent="submit">
-        <template v-if="dialog === 'save'"
-          ><strong>{{ s.title }}</strong>
-          <p v-if="shareAfterSave">{{ t('saveFirst') }}</p>
-          <p>
-            {{
-              [
-                version(s.version) + ' → ' + version(s.version + 1),
-                w('manual'),
-                'DXF'
-              ].join(' · ')
-            }}
-          </p>
-          <el-input
-            ref="field"
-            v-model="input"
-            type="textarea"
-            maxlength="500"
-            :rows="3"
-            :placeholder="w('summary')"
-            :aria-label="w('summary')"
-            @keydown.ctrl.enter.prevent="submit"
-        /></template>
-        <template v-else
+        <template v-if="dialog"
           ><label>{{ t('name') }}</label>
           <el-input
             ref="field"
@@ -413,33 +459,16 @@ function extra(key: string) {
           :loading="s.busy"
           :disabled="!!error || checking"
           @click="submit"
-          >{{ dialog === 'copy' ? w('saveOpen') : t('save') }}</el-button
+          >{{ w('saveOpen') }}</el-button
         ></template
       >
     </el-dialog>
-    <el-drawer
-      :model-value="!!drawer"
-      :title="w('history')"
-      size="min(620px, 96vw)"
-      append-to-body
-      class="et-doc-drawer"
+    <HistoryDrawer
+      :editor="editor"
+      :mode="drawer"
       @close="drawer = ''"
-    >
-      <article
-        v-for="item in drawer === 'history' ? s.history : []"
-        :key="item.version"
-      >
-        <strong>{{ version(item.version) + ' · ' + item.fileName }}</strong>
-        <p>
-          {{
-            w(item.origin) +
-            ' · ' +
-            new Date(item.adoptedAt).toLocaleString(locale)
-          }}
-        </p>
-        {{ item.summary }}
-      </article>
-    </el-drawer>
+      @restore="restore"
+    />
   </section>
 </template>
 <style>
@@ -504,8 +533,7 @@ function extra(key: string) {
 }
 .et-doc-row .et-version,
 .et-state,
-.et-doc-dialog small,
-.et-doc-drawer p {
+.et-doc-dialog small {
   font-size: 12px;
   color: var(--dsw-alias-label-secondary, var(--el-text-color-secondary));
 }
@@ -553,11 +581,6 @@ function extra(key: string) {
   display: block;
   margin-bottom: 8px;
 }
-.et-doc-drawer article {
-  border-bottom: 1px solid var(--el-border-color-light);
-  padding: 12px 0;
-  overflow-wrap: anywhere;
-}
 .et-feedback {
   color: var(--el-color-danger);
   font-size: 12px;
@@ -581,7 +604,7 @@ function extra(key: string) {
 }
 @container (max-width:479px) {
   .et-doc-row .el-button {
-    max-width: 30%;
+    max-width: 34%;
   }
 
   .et-doc-row .et-version {

@@ -198,3 +198,24 @@ export function exportDxfBytes(db: AcDbDatabase) {
   if (typeof raw === 'string') return new TextEncoder().encode(raw)
   return raw instanceof Uint8Array ? raw : new Uint8Array(raw)
 }
+
+/** All reviewed groups share a single rollback boundary and native undo mark. */
+export function acapCommitProposal(
+  db: AcDbDatabase,
+  groups: ChangeGroup[],
+  label: string,
+  runEdit = (database: AcDbDatabase, name: string, fn: () => void) =>
+    database.runDatabaseEdit(name, fn)
+) {
+  if (!groups.length || db.transactionManager.hasTransaction())
+    throw Error('Invalid transaction')
+  const ids: string[] = []
+  runEdit(db, label, () => {
+    for (const group of groups) {
+      const result = applyChangeGroup(db, group)
+      if (result.error !== undefined) throw Error(result.error)
+      ids.push(...result.createdIds)
+    }
+  })
+  return ids
+}

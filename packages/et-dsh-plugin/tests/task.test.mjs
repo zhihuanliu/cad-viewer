@@ -1,14 +1,19 @@
 /** 在 DSH 插槽边界验证改图任务主链路：建任务、带用途引用、候选采用、历史重开。 */
-import { callRoute, services } from './host-fixture.mjs'
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers'
 import { runInNewContext } from 'node:vm'
 
-const SMALL_DXF = `0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n`
-const V2_DXF = `0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOBJECT\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n`
+import { callRoute, services } from './host-fixture.mjs'
+
+const SMALL_DXF = '0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n'
+const V2_DXF =
+  '0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOBJECT\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n'
 
 test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reopen', async () => {
   const home = await mkdtemp(join(tmpdir(), 'et-dsh-task-'))
@@ -297,12 +302,17 @@ test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reope
     assert.equal(taskState.attachmentId, 'a5')
     render()
     assert.equal(intervals.size, 1)
-    receive({ type: 'cad.panel', name: 'ai' })
+    assert.equal(
+      findNode(tree, node => node.children?.includes('newTask')),
+      null
+    )
+    receive({ type: 'cad.edit-mode', ok: true })
     render()
-    assert.equal(intervals.size, 0, 'hidden panel stops polling')
-    receive({ type: 'cad.panel', name: 'ai' })
-    render()
-    assert.equal(intervals.size, 1, 'reopened task resumes polling once')
+    assert.equal(
+      intervals.size,
+      1,
+      'chat proposals keep arriving while editing'
+    )
     const taskQuote = quotes.find(item =>
       item.text.startsWith('{"type":"cad-task/v1"')
     )
@@ -375,22 +385,35 @@ test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reope
       node => node.props?.['data-kind'] === 'primary' && node.type === 'button'
     )
 
-    // 采用整图候选：重复提交返回同一版本（幂等）。
-    // 等待客户端完成采用与交付引用，避免在原子替换任务文件时循环读取。
-    await waitFor(
-      () => quotes.some(item => item.text.startsWith('@"')),
-      'delivery quote received'
-    )
+    assert.equal(frameMessages.at(-1).type, 'cad.replace')
+    assert.equal(frameMessages.at(-1).candidateId, candidate.candidateId)
+    receive({
+      type: 'cad.preview-adopted',
+      requestId: frameMessages.at(-1).requestId
+    })
     render()
     const afterAdopt = (
       await (await fetchShim(`/et-dsh/tasks/${taskId}?session=s`)).json()
     ).task
-    assert.equal(afterAdopt.adopted.version, 2)
+    assert.equal(afterAdopt.adopted, null)
+    assert.equal(
+      quotes.some(item => item.text.startsWith('@"')),
+      false
+    )
+    // Legacy delivery API still supports explicit version creation and retries.
+    const delivery = await fetchShim(`/et-dsh/tasks/${taskId}/adopt`, {
+      method: 'POST',
+      body: JSON.stringify({
+        sessionId: 's',
+        candidateId: candidate.candidateId
+      })
+    })
+    assert.equal((await delivery.json()).version.version, 2)
     const again = await fetchShim(`/et-dsh/tasks/${taskId}/adopt`, {
       method: 'POST',
       body: JSON.stringify({
         sessionId: 's',
-        candidateId: afterAdopt.adopted.candidateId
+        candidateId: candidate.candidateId
       })
     })
     const idempotent = (await again.json()).version
@@ -399,10 +422,6 @@ test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reope
       2,
       'duplicate adoption returns the same version'
     )
-    const deliveryQuote = quotes.find(
-      item => typeof item.text === 'string' && item.text.startsWith('@"')
-    )
-    assert.ok(deliveryQuote, 'deliverable file quoted into the draft')
     const drawingsNow = await (
       await fetchShim('/et-dsh/drawings?session=s')
     ).json()

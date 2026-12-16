@@ -42,6 +42,10 @@ export function acapIsFrameRequest(value: unknown): value is FrameRequest {
         typeof data.fileName === 'string' &&
         typeof data.candidateId === 'string'
       )
+    case 'cad.replace':
+      return (
+        typeof data.taskId === 'string' && typeof data.candidateId === 'string'
+      )
     case 'cad.preview-close':
       return true
     case 'cad.preview-apply':

@@ -1,15 +1,10 @@
-/**
- * 结构化改图预览的工作副本会话(隔离、可成组取舍、可导出采用)。
- *
- * 打开底稿不可变版本的独立副本,按已接受改动组在其上重算;
- * 用户逐组取舍后导出 DXF,再通过 Host 采用接口登记版本。
- */
+/** Isolated read-only preview. Only confirmed operations reach the live drawing. */
 import type { AcApDocManager, AcApDocument } from '@mlightcad/cad-simple-viewer'
 import { AcEdOpenMode } from '@mlightcad/cad-simple-viewer'
 
 import { validateChangeGroups } from '../host/change-schema.ts'
 import type { ChangeGroup } from './changes.ts'
-import { applyChanges, exportDxfBytes } from './changes.ts'
+import { applyChanges } from './changes.ts'
 
 /** 预览会话共享的文档缓存与文档→会话身份映射。 */
 interface PreviewContext {
@@ -52,12 +47,14 @@ export class CadPreviewSession {
   async open({
     drawingId,
     baselineVersion,
+    snapshotTask,
     fileName,
     candidateId,
     changes
   }: {
     drawingId: string
     baselineVersion: number
+    snapshotTask?: string
     fileName: string
     candidateId: string
     changes: ChangeGroup[]
@@ -66,9 +63,11 @@ export class CadPreviewSession {
     if (!validateChangeGroups(changes).ok) throw Error('Invalid preview')
     this.changes = changes
     const response = await fetch(
-      `../drawings/${encodeURIComponent(drawingId)}/versions/${baselineVersion}?session=${encodeURIComponent(
-        new URLSearchParams(location.search).get('session') ?? ''
-      )}`,
+      snapshotTask
+        ? `../tasks/${encodeURIComponent(snapshotTask)}/snapshot?session=${encodeURIComponent(new URLSearchParams(location.search).get('session') ?? '')}`
+        : `../drawings/${encodeURIComponent(drawingId)}/versions/${baselineVersion}?session=${encodeURIComponent(
+            new URLSearchParams(location.search).get('session') ?? ''
+          )}`,
       { cache: 'no-store' }
     )
     if (!response.ok) throw new Error(`baseline HTTP ${response.status}`)
@@ -163,11 +162,16 @@ export class CadPreviewSession {
     )
   }
 
-  /** 导出当前工作副本为 DXF 字节。 */
-  exportBytes() {
-    if (!this.active || !this.exportable)
-      throw new Error('No successful preview to export')
-    return exportDxfBytes(this.doc!.database)
+  confirms(groups: ChangeGroup[]) {
+    return (
+      this.active &&
+      this.exportable &&
+      JSON.stringify(
+        this.changes.filter(group =>
+          this.acceptedGroupIds.includes(group.groupId)
+        )
+      ) === JSON.stringify(groups)
+    )
   }
 
   async close() {

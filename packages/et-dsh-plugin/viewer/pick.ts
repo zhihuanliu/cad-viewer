@@ -57,8 +57,6 @@ function interpolate(template: string, values: Record<string, unknown>) {
 interface PickOptions {
   /** 当前会话是否已打开可引用的图纸。 */
   editing: () => boolean
-  dirty: () => boolean
-  onUnsaved: () => void
   taskActive?: () => boolean
   onPurpose?: (purpose: string, kind: string) => void
   available: () => boolean
@@ -95,15 +93,7 @@ export class CadPickConfirmation {
 
   constructor(
     view: AcTrView2d,
-    {
-      onConfirm,
-      onPurpose,
-      taskActive,
-      available,
-      editing,
-      dirty,
-      onUnsaved
-    }: PickOptions
+    { onConfirm, onPurpose, taskActive, available, editing }: PickOptions
   ) {
     this.editing = editing
     this.onContextMenu = event => {
@@ -115,11 +105,6 @@ export class CadPickConfirmation {
         !this.pickState().count
       )
         return
-      if (dirty()) {
-        event.preventDefault()
-        onUnsaved()
-        return
-      }
       if (!available()) return
       event.preventDefault()
       this.anchor = { x: event.clientX, y: event.clientY }

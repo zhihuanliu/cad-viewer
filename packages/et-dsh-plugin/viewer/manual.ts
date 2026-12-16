@@ -1,13 +1,23 @@
-/** 隔离手工编辑草稿；普通附件和候选预览始终使用各自的文档。 */
+/** 图纸会话跨预览与编辑模式保留，候选预览使用隔离文档。 */
 import {
   AcApDocManager,
   type AcApDocument,
-  AcEdOpenMode
+  acapNotifyUndoStackChanged,
+  acapRunDatabaseEdit,
+  AcEdOpenMode,
+  getMarkupHistory,
+  getSessionUndo
 } from '@mlightcad/cad-simple-viewer'
 import type { AcDbEntity, AcDbObjectId } from '@mlightcad/data-model'
 import { shallowReactive } from 'vue'
 
-import { acapWritableLayer, exportDxfBytes } from './changes.ts'
+import { AcApDraftRecovery } from './AcApDraftRecovery.ts'
+import {
+  acapCommitProposal,
+  acapWritableLayer,
+  type ChangeGroup,
+  exportDxfBytes
+} from './changes.ts'
 import {
   acuiManualText as t,
   acuiWorkspaceText as workspaceText
@@ -78,9 +88,22 @@ export class ManualEditor {
     title: '',
     version: 1,
     busy: false,
+    confirmRecovery: undefined as
+      | ((restore: boolean | undefined) => void)
+      | undefined,
     confirmExit: undefined as
       | ((choice: 'save' | 'discard' | 'cancel') => void)
       | undefined,
+    position: 0,
+    operations: [] as Array<{
+      time: number
+      label: string
+      ai: boolean
+      swap?: { before: AcApDocument; after: AcApDocument }
+    }>,
+    editing: false,
+    reviewing: false,
+    snapshotId: undefined as string | undefined,
     dirty: false,
     command: '',
     status: '',
@@ -89,12 +112,14 @@ export class ManualEditor {
       fileName: string
       origin: 'upload' | 'manual' | 'restore' | 'ai'
       summary: string
+      restoredFrom?: number | null
       adoptedAt: string
     }>
   })
+  private recovery: AcApDraftRecovery
+  private backupId?: string
   private token?: { key: string; id: string }
-  private position = 0
-  private savedPosition = 0
+  private applying = false
   private mutated = false
   private detach?: () => void
   readonly fingerprints = new WeakMap<
@@ -113,12 +138,63 @@ export class ManualEditor {
       opened?: boolean
     ) => void
   ) {
+    this.recovery = new AcApDraftRecovery(sessionId, () => {
+      if (this.state.snapshotId) this.state.status = t('backupFailed')
+    })
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.backup()
+    })
     window.addEventListener('beforeunload', e => {
       if (this.state.dirty) {
         e.preventDefault()
         e.returnValue = ''
       }
     })
+  }
+  private backup() {
+    const { draft, snapshotId, command } = this.state
+    if (!draft || !snapshotId || snapshotId === this.backupId) return
+    if (command || draft.doc.database.transactionManager.hasTransaction()) {
+      this.recovery.schedule(() => this.backup())
+      return
+    }
+    const id = this.ids.get(draft.doc)
+    if (!id) return
+    try {
+      this.recovery.write(id, draft, exportDxfBytes(draft.doc.database))
+      this.backupId = snapshotId
+    } catch {
+      this.state.status = t('backupFailed')
+    }
+  }
+
+  async offerRecovery(id: string) {
+    const point = await this.recovery.find(id).catch(() => undefined)
+    if (
+      !point ||
+      this.state.draft ||
+      this.ids.get(this.manager.curDocument) !== id
+    )
+      return
+    const accept = await new Promise<boolean | undefined>(resolve => {
+      this.state.confirmRecovery = resolve
+    })
+    this.state.confirmRecovery = undefined
+    if (accept === undefined) return
+    if (!accept) {
+      await this.recovery.clear(point)
+      return
+    }
+    await this.enter(false)
+    const draft = this.state.draft!
+    if (draft.drawingId !== point.drawingId || draft.version !== point.version)
+      throw Error(t('stale'))
+    await this.replaceDocument(
+      new Uint8Array(point.bytes).buffer,
+      'draft.dxf',
+      t('recover'),
+      false
+    )
   }
   remember(id: string, name: string, path?: string) {
     this.sources.set(id, { name, path })
@@ -194,6 +270,22 @@ export class ManualEditor {
     ).json()
     this.state.history = result.drawing.history
   }
+  async restore(version: number) {
+    const item = this.state.history.find(row => row.version === version)
+    if (!item || this.state.command || this.state.reviewing)
+      throw Error(t('failed'))
+    if (!this.state.draft) await this.enter(false)
+    const d = this.state.draft!
+    const bytes = await (
+      await request(this.fileUrl({ ...d, version }))
+    ).arrayBuffer()
+    await this.replaceDocument(
+      bytes,
+      item.fileName,
+      workspaceText('restore') + ' · V' + version,
+      false
+    )
+  }
   async available(name: string) {
     return (
       await (
@@ -214,7 +306,23 @@ export class ManualEditor {
       encodeURIComponent(this.sessionId)
     )
   }
-  async enter() {
+  private setEditing(editing: boolean) {
+    const doc = this.state.draft!.doc
+    if (this.manager.curDocument !== doc) throw Error(t('failed'))
+    doc.switchEditingMode(editing ? AcEdOpenMode.Write : AcEdOpenMode.Review)
+    this.state.editing = editing
+    this.manager.events.documentActivated.dispatch({ doc, mode: doc.openMode })
+  }
+  finish() {
+    if (!this.state.draft || this.state.command || this.state.reviewing) return
+    this.setEditing(false)
+    this.backup()
+  }
+  async enter(editing = true) {
+    if (this.state.draft) {
+      this.setEditing(editing)
+      return
+    }
     const original = this.manager.curDocument
     const v = await this.resolveSource()
     const id = this.ids.get(original)!
@@ -240,14 +348,13 @@ export class ManualEditor {
       if (
         !(await this.manager.openDocument(v.name, bytes, {
           ...options,
-          mode: AcEdOpenMode.Write
+          mode: editing ? AcEdOpenMode.Write : AcEdOpenMode.Review
         }))
       )
         throw Error(t('failed'))
     }
     const doc = this.manager.curDocument
     this.manager.curView.selectionSet.clear()
-    if (reuse) doc.switchEditingMode(AcEdOpenMode.Write)
     const draft = {
       ...v,
       doc,
@@ -261,20 +368,43 @@ export class ManualEditor {
     })
     if (!reuse) this.changed(doc, v, undefined, true)
     this.mutated = false
-    this.position = this.savedPosition = 0
+    this.state.operations = []
+    this.state.position = 0
     this.token = undefined
+    this.bind(draft)
+    this.setEditing(editing)
+  }
+  private bind(draft: Draft) {
+    const { doc } = draft
     const state = this.state
     const db = doc.database
     doc.editPolicy = {
       get allowDirectEditing() {
-        return !state.busy
+        return state.editing && !state.reviewing && !state.busy
       },
-      allowCommand: name => !state.busy && canEditDrawing(name),
+      allowCommand: name => {
+        if (state.busy || state.reviewing) return false
+        const target = this.boundary(name)
+        if (!target) return canEditDrawing(name)
+        // Activation cancels the current command. Wait until the command dispatcher returns.
+        setTimeout(() => {
+          if (
+            this.boundary(name) === target &&
+            state.draft === draft &&
+            !state.reviewing &&
+            !state.command
+          )
+            void this.switchHistory(name, target)
+        }, 0)
+        return false
+      },
       filterSelection: (ids: AcDbObjectId[]) =>
-        ids.filter(id => {
-          const entity = db.tables.blockTable.getEntityById(id)
-          return entity && acapWritableLayer(db, entity.layer)
-        }),
+        !state.editing
+          ? ids
+          : ids.filter(id => {
+              const entity = db.tables.blockTable.getEntityById(id)
+              return entity && acapWritableLayer(db, entity.layer)
+            }),
       prepareEntity: (entity: AcDbEntity) => {
         if (!acapWritableLayer(db, db.clayer)) throw Error(t('choose'))
         entity.layer = db.clayer
@@ -294,7 +424,16 @@ export class ManualEditor {
       this.mutated = false
     }
     const mark = () => {
-      if (this.manager.curDocument !== doc || this.mutated) return
+      if (
+        (!state.editing &&
+          state.command !== 'undo' &&
+          state.command !== 'redo') ||
+        state.reviewing ||
+        this.applying ||
+        this.manager.curDocument !== doc ||
+        this.mutated
+      )
+        return
       this.mutated = true
       // Palette and grip edits can commit without a command. Coalesce their events.
       if (!this.state.command)
@@ -341,24 +480,160 @@ export class ManualEditor {
       events.commandEnded.removeEventListener(end)
       doc.editPolicy = undefined
     }
-    if (reuse)
-      this.manager.events.documentActivated.dispatch({
-        doc,
-        mode: doc.openMode
-      })
-    this.render()
   }
-  private record(command: string) {
-    if (command === 'undo') this.position--
-    else {
-      if (command !== 'redo' && this.savedPosition > this.position)
-        this.savedPosition = -1
-      this.position++
+  private retained = new Set<AcApDocument>()
+  private useDocument(doc: AcApDocument) {
+    const draft = this.state.draft!
+    const old = draft.doc
+    const id = this.ids.get(old)!
+    this.detach?.()
+    this.retained.add(old)
+    this.retained.delete(doc)
+    this.ids.delete(old)
+    this.ids.set(doc, id)
+    draft.doc = doc
+    this.bind(draft)
+    this.state.command = ''
+    this.mutated = false
+  }
+  async replace(bytes: ArrayBuffer, label: string) {
+    const draft = this.state.draft!
+    const before = draft.doc
+    if (
+      !this.state.editing ||
+      this.manager.curDocument !== before ||
+      this.state.command ||
+      this.state.busy ||
+      [...before.database.tables.layerTable.newIterator()].some(
+        layer => layer.isLocked
+      )
+    )
+      throw Error(t('failed'))
+    this.state.busy = true
+    try {
+      await this.replaceDocument(bytes, 'proposal.dxf', label, true)
+    } finally {
+      this.state.busy = false
     }
-    this.state.dirty = this.position !== this.savedPosition
-    this.token = undefined
   }
-  async leave({ keepSelection = false } = {}) {
+  // Keep the previous document and its native undo records on the other side of the swap.
+  private async replaceDocument(
+    bytes: ArrayBuffer,
+    name: string,
+    label: string,
+    ai: boolean
+  ) {
+    const before = this.state.draft!.doc
+    if (
+      this.manager.curDocument !== before ||
+      before.database.transactionManager.hasTransaction()
+    )
+      throw Error(t('failed'))
+    const options = await this.manager.resolveOpenDocumentDefaults()
+    if (
+      !(await this.manager.openDocument(name, bytes, {
+        ...options,
+        mode: ai ? AcEdOpenMode.Write : AcEdOpenMode.Review
+      }))
+    )
+      throw Error(t('failed'))
+    const after = this.manager.curDocument
+    this.useDocument(after)
+    this.record(ai ? 'ai' : 'restore', label, { before, after })
+    this.setEditing(ai)
+    if (!ai) this.backup()
+  }
+  boundary(direction: string) {
+    const s = this.state
+    return direction === 'undo'
+      ? s.operations[s.position - 1]?.swap?.before
+      : direction === 'redo'
+        ? s.operations[s.position]?.swap?.after
+        : undefined
+  }
+  private async switchHistory(direction: string, doc: AcApDocument) {
+    await this.run(async () => {
+      if (!(await this.manager.activateDocument(doc))) throw Error(t('failed'))
+      this.useDocument(doc)
+      this.record(direction)
+      this.setEditing(this.state.editing)
+    })
+  }
+  private record(
+    command: string,
+    label?: string,
+    swap?: { before: AcApDocument; after: AcApDocument }
+  ) {
+    const s = this.state
+    if (command === 'undo') s.position = Math.max(0, s.position - 1)
+    else if (command === 'redo')
+      s.position = Math.min(s.operations.length, s.position + 1)
+    else {
+      s.operations = [
+        ...s.operations.slice(0, s.position),
+        {
+          swap,
+          time: Date.now(),
+          ai: command === 'ai',
+          label:
+            label ??
+            (command === 'direct'
+              ? workspaceText('manual')
+              : command.toUpperCase())
+        }
+      ]
+      s.position++
+    }
+    s.dirty = s.position !== 0
+    s.snapshotId = s.dirty
+      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), n =>
+          n.toString(16).padStart(2, '0')
+        ).join('')
+      : undefined
+    this.token = undefined
+    if (s.dirty) this.recovery.schedule(() => this.backup())
+    else if (s.draft) void this.recovery.clear(s.draft)
+  }
+  async jump(target: number) {
+    const s = this.state
+    if (
+      s.busy ||
+      s.command ||
+      s.reviewing ||
+      !s.draft ||
+      target < 0 ||
+      target > s.operations.length
+    )
+      return
+    while (s.position !== target) {
+      const before = s.position
+      const direction = target < before ? 'undo' : 'redo'
+      const doc = this.boundary(direction)
+      if (doc) await this.switchHistory(direction, doc)
+      else await this.manager.executeCommandString(direction)
+      if (before === s.position) break
+    }
+  }
+  commit(groups: ChangeGroup[], summary: string) {
+    const { draft, busy, command } = this.state
+    if (
+      !this.state.editing ||
+      !draft ||
+      busy ||
+      command ||
+      this.manager.curDocument !== draft.doc
+    )
+      throw Error(t('failed'))
+    this.applying = true
+    try {
+      const label = summary || workspaceText('ai')
+      acapCommitProposal(draft.doc.database, groups, label, acapRunDatabaseEdit)
+      this.record('ai', label)
+    } finally {
+      this.applying = false
+    }
+  }
+  async leave() {
     if (this.state.busy) return false
     if (!this.state.draft) return true
     await this.run(async () => {
@@ -373,20 +648,36 @@ export class ManualEditor {
         if (choice === 'cancel') return
         if (choice === 'save') await this.save()
       }
-      await this.close(keepSelection)
+      await this.close()
     })
     return !this.state.draft
   }
-  private async close(keepSelection: boolean) {
+  private async clearHistory() {
+    this.state.draft!.doc.database.transactionManager.clearUndoStack()
+    getSessionUndo().clear()
+    getMarkupHistory().clear()
+    this.state.operations = []
+    this.state.position = 0
+    this.state.snapshotId = undefined
+    this.state.dirty = false
+    this.mutated = false
+    this.token = undefined
+    acapNotifyUndoStackChanged()
+    for (const old of this.retained) await this.manager.closeDocument(old)
+    this.retained.clear()
+  }
+  async discard() {
+    if (this.state.draft && this.state.dirty) await this.close()
+  }
+  private async close() {
     const draft = this.state.draft!
     const { doc } = draft
     const keep = !this.state.dirty
     if (keep) {
-      // Never expose an edit session's undo records in Review or in a later draft.
-      if (!keepSelection) this.manager.curView.selectionSet.clear()
+      this.manager.curView.selectionSet.clear()
       doc.switchEditingMode(AcEdOpenMode.Review)
-      doc.database.clayer = draft.baselineLayer
-      doc.database.transactionManager.clearUndoStack()
+      if (doc.database.tables.layerTable.getAt(draft.baselineLayer))
+        doc.database.clayer = draft.baselineLayer
     } else {
       const response = await request(this.fileUrl(draft))
       const options = await this.manager.resolveOpenDocumentDefaults()
@@ -402,9 +693,14 @@ export class ManualEditor {
     }
     this.detach?.()
     this.detach = undefined
-    if (!keep) await this.manager.closeDocument(draft.doc)
+    if (!keep) {
+      this.state.snapshotId = undefined
+      await this.recovery.clear(draft)
+    }
+    await this.clearHistory()
+    if (!keep) await this.manager.closeDocument(doc)
+    this.state.editing = false
     this.state.draft = undefined
-    this.state.dirty = false
     if (keep)
       this.manager.events.documentActivated.dispatch({
         doc,
@@ -412,7 +708,16 @@ export class ManualEditor {
       })
     this.render()
   }
-  async save(copyName?: string, summary = '') {
+  snapshot() {
+    const { draft, snapshotId } = this.state
+    if (!draft || !snapshotId) return {}
+    return {
+      snapshotId,
+      snapshotBytes: toBase64(exportDxfBytes(draft.doc.database))
+    }
+  }
+  async save(copyName?: string, finish = false) {
+    if (!copyName && !this.state.dirty) return
     const d = this.state.draft!
     if (
       this.state.command ||
@@ -426,16 +731,39 @@ export class ManualEditor {
         key,
         id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
       }
+    const bytes = exportDxfBytes(d.doc.database)
+    const last = this.state.operations[this.state.position - 1]
     const data: Version = await (
       await request('../drawings/' + d.drawingId + '/manual-save', {
         sessionId: this.sessionId,
         baseVersion: d.version,
         copyName,
-        summary,
         requestId: this.token.id,
-        bytes: toBase64(exportDxfBytes(d.doc.database))
+        summary: last?.swap && !last.ai && !copyName ? last.label : undefined,
+        bytes: toBase64(bytes)
       })
     ).json()
+    if (copyName) {
+      // Open the exact published DXF as a new native document with its own database.
+      const options = await this.manager.resolveOpenDocumentDefaults()
+      if (
+        !(await this.manager.openDocument(
+          data.name,
+          new Uint8Array(bytes).buffer,
+          {
+            ...options,
+            mode: AcEdOpenMode.Review
+          }
+        ))
+      )
+        throw Error(t('failed'))
+      this.detach?.()
+      this.retained.add(d.doc)
+      d.doc = this.manager.curDocument
+      this.bind(d)
+    }
+    this.state.snapshotId = undefined
+    await this.recovery.clear(d)
     Object.assign(d, {
       drawingId: data.drawingId,
       version: data.version,
@@ -447,8 +775,8 @@ export class ManualEditor {
       title: data.name,
       version: data.version
     })
-    this.savedPosition = this.position
-    this.token = undefined
     this.changed(d.doc, data)
+    await this.clearHistory()
+    if (copyName || finish) this.finish()
   }
 }

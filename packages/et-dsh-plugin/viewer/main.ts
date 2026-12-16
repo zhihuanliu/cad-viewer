@@ -36,10 +36,10 @@ import {
 } from './context.ts'
 import DocumentBar from './DocumentBar.vue'
 import { acapIsFrameRequest } from './frame-guard.ts'
-import { acuiManualText as manualText } from './locale.ts'
+import { acuiFollowHostLocale, acuiManualText as manualText } from './locale.ts'
 import { canEditDrawing, ManualEditor } from './manual.ts'
 import { CadPickConfirmation } from './pick.ts'
-import { CadPreviewSession, toBase64 } from './preview.ts'
+import { CadPreviewSession } from './preview.ts'
 import { referenceBounds } from './task.ts'
 
 const origin = window.location.origin
@@ -92,6 +92,7 @@ function taskIsBound() {
   const document = AcApDocManager.instance.curDocument
   return (
     !!taskBinding?.taskId &&
+    taskBinding.snapshotId === manual?.state.snapshotId &&
     Boolean(document) &&
     attachmentIds.get(document) === taskBinding.attachmentId
   )
@@ -101,7 +102,12 @@ function readContext(manager: AcApDocManager): CadContext {
   const document = manager.curDocument
   const attachmentId = attachmentIds.get(document)
   const view = manager.curView
-  if (!attachmentId || opening || manual?.state.dirty || previewSession?.active)
+  if (
+    !attachmentId ||
+    opening ||
+    manual?.state.reviewing ||
+    previewSession?.active
+  )
     return {}
   const layoutId = view.activeLayoutBtrId
   if (!layoutId || layoutId !== view.modelSpaceBtrId) {
@@ -127,6 +133,7 @@ function drawingMetadata() {
     .get(doc)
     ?.match(/^version:(d-[a-f0-9]{20}):(\d+)$/)
   return {
+    snapshotId: manual?.state.snapshotId,
     units: doc.database.insunits,
     currentLayer: doc.database.clayer,
     drawingId: draft?.drawingId ?? versionId?.[1],
@@ -187,22 +194,23 @@ function observeContext(manager: AcApDocManager) {
 let confirmation: CadPickConfirmation | undefined
 function createPickConfirmation(manager: AcApDocManager) {
   return new CadPickConfirmation(manager.curView, {
-    onConfirm: kind => reply({ type: 'cad.pick-confirm', kind }),
+    onConfirm: kind =>
+      reply({
+        type: 'cad.pick-confirm',
+        kind,
+        ...(taskIsBound() ? {} : manual?.snapshot())
+      }),
     onPurpose: (purpose, kind) =>
       reply({ type: 'cad.pick-purpose', purpose, kind }),
     taskActive: taskIsBound,
-    editing: () => !!manual?.state.draft,
-    onUnsaved: () => {
-      if (manual) manual.state.status = manualText('saveFirst')
-    },
-    dirty: () => !!manual?.state.dirty,
+    editing: () => !!manual?.state.editing,
     available: () =>
       Boolean(
         sessionId &&
         !opening &&
         !previewSession?.active &&
         !manual?.state.busy &&
-        !manual?.state.dirty &&
+        !manual?.state.reviewing &&
         attachmentIds.has(manager.curDocument)
       )
   })
@@ -278,7 +286,7 @@ function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
         }
       : { type: 'cad.context-stale', requestId }
   )
-  if (snapshot && !manual?.state.draft && confirmation?.pendingKind === kind)
+  if (snapshot && !manual?.state.editing && confirmation?.pendingKind === kind)
     confirmation?.clearSelection()
 }
 
@@ -343,6 +351,10 @@ async function openPending() {
         if (manualEditing) manual?.remember(attachmentId, name, path)
         manual?.render()
         reply({ type: 'cad.opened', requestId })
+        if (manualEditing && manual) {
+          const editor = manual
+          await editor.run(() => editor.offerRecovery(attachmentId))
+        }
       } catch (error) {
         if ((error as Error).name !== 'AbortError') {
           console.error('[et-dsh]', error)
@@ -393,10 +405,20 @@ function onCreate() {
   controller.value = manual
   if (manual)
     watch(
-      () => [manual?.state.dirty, manual?.state.draft, manual?.state.busy],
+      () => [
+        manual?.state.snapshotId,
+        manual?.state.reviewing,
+        manual?.state.dirty,
+        manual?.state.draft,
+        manual?.state.busy
+      ],
       publishContext
     )
-  manager.events.documentActivated.addEventListener(() => manual?.render())
+  manager.events.documentActivated.addEventListener(({ doc }) => {
+    const id = attachmentIds.get(doc)
+    if (id) documents.set(id, doc)
+    manual?.render()
+  })
   let mutations = Promise.resolve()
   async function handle(event: MessageEvent) {
     if (event.origin !== origin || event.source !== window.parent) return
@@ -425,15 +447,24 @@ function onCreate() {
     }
     if (!sessionId || !acapIsFrameRequest(message)) return
     if (
-      (message.type === 'cad.open' || message.type === 'cad.preview-open') &&
-      manual &&
-      !(await manual.leave())
+      message.type === 'cad.open' ||
+      message.type === 'cad.preview-close' ||
+      message.type === 'cad.preview-open'
+    )
+      await closePreview()
+    if (
+      message.type === 'cad.open' &&
+      manual?.state.draft &&
+      attachmentIds.get(manager.curDocument) === message.attachmentId
     ) {
+      reply({ type: 'cad.opened', requestId: message.requestId })
+      publishContext()
+      return
+    }
+    if (message.type === 'cad.open' && manual && !(await manual.leave())) {
+      publishContext()
       reply({
-        type:
-          message.type === 'cad.open'
-            ? 'cad.open-failed'
-            : 'cad.preview-failed',
+        type: 'cad.open-cancelled',
         requestId: message.requestId
       })
       return
@@ -458,14 +489,6 @@ function onCreate() {
       locateReference(manager, message)
       return
     }
-    if (
-      message.type === 'cad.preview-close' ||
-      message.type === 'cad.open' ||
-      message.type === 'cad.preview-open'
-    ) {
-      await previewSession?.close()
-      previewSession = null
-    }
     if (message.type === 'cad.preview-close') {
       reply({ type: 'cad.preview-closed', requestId: message.requestId })
       return
@@ -476,7 +499,83 @@ function onCreate() {
       await openPending()
       return
     }
+    if (
+      message.type === 'cad.replace' ||
+      message.type === 'cad.preview-export'
+    ) {
+      const editor = manual
+      const draft = editor?.state.draft
+      if (
+        !editor ||
+        !editor.state.editing ||
+        !draft ||
+        editor.state.busy ||
+        editor.state.command
+      )
+        throw Error(manualText('edit'))
+      const url = '../tasks/' + encodeURIComponent(message.taskId)
+      const response = await fetch(url + '/review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          candidateId: message.candidateId,
+          acceptedChangeIds:
+            message.type === 'cad.replace' ? [] : message.acceptedChangeIds
+        })
+      })
+      if (!response.ok) throw Error(manualText('failed'))
+      const result = await response.json()
+      const matches = () =>
+        editor.state.draft === draft &&
+        draft.drawingId === result.drawingId &&
+        draft.version === result.version &&
+        editor.state.snapshotId === result.snapshotId
+      if (!matches()) throw Error(manualText('stale'))
+      if (message.type === 'cad.replace') {
+        const file = await fetch(
+          url +
+            '/candidates/' +
+            encodeURIComponent(message.candidateId) +
+            '/file?session=' +
+            encodeURIComponent(sessionId)
+        )
+        if (!file.ok || result.groups !== null)
+          throw Error(manualText('failed'))
+        const bytes = await file.arrayBuffer()
+        if (!matches()) throw Error(manualText('stale'))
+        await editor.replace(bytes, result.summary)
+      } else {
+        if (
+          !previewSession?.matchesSelection(
+            message.candidateId,
+            message.acceptedChangeIds
+          ) ||
+          !previewSession.confirms(result.groups)
+        )
+          throw Error(manualText('stale'))
+        await closePreview()
+        if (!matches()) throw Error(manualText('stale'))
+        editor.commit(result.groups, result.summary)
+      }
+      reply({ type: 'cad.preview-adopted', requestId: message.requestId })
+      publishContext()
+      return
+    }
     if (message.type === 'cad.preview-open') {
+      const draft = manual?.state.draft
+      if (
+        !manual ||
+        !manual.state.editing ||
+        !draft ||
+        manual.state.command ||
+        manual.state.busy ||
+        draft.drawingId !== message.drawingId ||
+        draft.version !== message.baselineVersion ||
+        manual.state.snapshotId !== message.snapshotId
+      )
+        throw Error(manualText('stale'))
+      manual.state.reviewing = true
       previewSession = new CadPreviewSession({
         manager,
         documents,
@@ -515,46 +614,24 @@ function onCreate() {
       })
       return
     }
-    if (message.type === 'cad.preview-export') {
-      if (
-        !previewSession.matchesSelection(
-          message.candidateId,
-          message.acceptedChangeIds
-        )
-      )
-        throw Error('Preview changed')
-      const bytes = previewSession.exportBytes()
-      const response = await fetch(
-        `../tasks/${encodeURIComponent(message.taskId)}/adopt`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sessionId,
-            candidateId: message.candidateId,
-            fileName: message.fileName,
-            bytes: toBase64(bytes),
-            summary: message.summary ?? '',
-            acceptedChangeIds: message.acceptedChangeIds
-          })
-        }
-      )
-      const body = await response.json().catch(() => null)
-      if (!response.ok) {
-        throw new Error(body?.message ?? `adopt HTTP ${response.status}`)
-      }
-      reply({
-        type: 'cad.preview-adopted',
-        requestId: message.requestId,
-        ...body.version
-      })
+  }
+  async function closePreview() {
+    if (!previewSession) return
+    await previewSession.close()
+    previewSession = null
+    if (manual) {
+      const draft = manual.state.draft
+      if (draft) await manager.activateDocument(draft.doc)
+      manual.state.reviewing = false
+      publishContext()
     }
   }
   // 所有会改变活动文档的消息按到达顺序执行，避免预览与导出跨候选交错。
   window.addEventListener('message', event => {
     if (event.origin !== origin || event.source !== window.parent) return
     const run = () => handle(event)
-    mutations = mutations.then(run).catch(error => {
+    mutations = mutations.then(run).catch(async error => {
+      await closePreview()
       console.error('[et-dsh]', error)
       reply({
         type:
@@ -570,6 +647,7 @@ function onCreate() {
   observeContext(manager)
 }
 
+acuiFollowHostLocale()
 createApp({
   render: () =>
     h(
@@ -579,7 +657,9 @@ createApp({
         baseUrl: new URL('./cad-data/', window.location.href).href,
         mode,
         theme: theme.value,
-        embeddedEditing: Boolean(controller.value?.state.draft),
+        embeddedEditing: Boolean(
+          controller.value?.state.editing && !controller.value.state.reviewing
+        ),
         useMainThreadDraw: false,
         onCreate
       },
@@ -589,11 +669,19 @@ createApp({
       }
     )
 })
-  .provide('mlcad.embeddedRibbon', { canEditDrawing })
+  .provide('mlcad.embeddedRibbon', {
+    canEditDrawing,
+    hasHistoryStep: (direction: string) =>
+      !!controller.value?.state.editing &&
+      !!controller.value.boundary(direction)
+  })
   .provide(
     'mlcad.readOnlyLayers',
     computed(
-      () => !controller.value?.state.draft || controller.value.state.busy
+      () =>
+        !controller.value?.state.editing ||
+        controller.value.state.reviewing ||
+        controller.value.state.busy
     )
   )
   .use(ElementPlus)

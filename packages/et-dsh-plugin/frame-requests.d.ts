@@ -23,6 +23,7 @@ type TaskRequest =
   | { type: 'cad.task-state'; taskId: null }
   | {
       type: 'cad.task-state'
+      snapshotId?: string
       taskId: string
       drawingId: string
       baselineVersion: number
@@ -35,6 +36,8 @@ type TaskRequest =
     }
   | {
       type: 'cad.preview-open'
+      snapshotTask?: string
+      snapshotId?: string
       drawingId: string
       baselineVersion: number
       fileName: string
@@ -55,6 +58,7 @@ type TaskRequest =
       summary: string
       acceptedChangeIds: string[]
     }
+  | { type: 'cad.replace'; taskId: string; candidateId: string }
   | { type: 'cad.preview-close' }
 
 export type FrameRequest =

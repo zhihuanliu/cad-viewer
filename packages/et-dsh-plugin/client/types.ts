@@ -43,6 +43,9 @@ export interface AttachmentItem extends Drawing {
 
 /** 查看器 iframe 发回的上下文状态。 */
 export interface CadMessage {
+  snapshotId?: string
+  snapshotBytes?: string
+  snapshotUrl?: string
   drawingId?: string
   units?: number
   currentLayer?: string

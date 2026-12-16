@@ -10,6 +10,7 @@ import {
 } from '@mlightcad/data-model'
 
 import {
+  acapCommitProposal,
   applyChangeGroup,
   applyChanges,
   ensureLayer,
@@ -282,4 +283,26 @@ test('malformed geometry never creates fallback entities at the origin', () => {
     )
   }
   assert.equal([...modelSpace.newIterator()].length, 0)
+})
+test('one AI proposal is atomic and consumes one undo record', () => {
+  const { db } = makeDatabase()
+  const tx = db.transactionManager
+  const add = {
+    groupId: 'a',
+    ops: [{ op: 'add', type: 'point', data: { position: { x: 1, y: 2 } } }]
+  }
+  const bad = { groupId: 'b', ops: [{ op: 'erase', objectIds: ['missing'] }] }
+  assert.throws(() => acapCommitProposal(db, [add, bad], 'AI'))
+  assert.equal([...db.tables.blockTable.modelSpace.newIterator()].length, 0)
+  assert.equal(tx.canUndo(), false)
+  const ids = acapCommitProposal(db, [add, { ...add, groupId: 'b' }], 'AI')
+  assert.equal(ids.length, 2)
+  const present = () =>
+    ids.map(id => !!db.tables.blockTable.modelSpace.getIdAt(id))
+  assert.deepEqual(present(), [true, true])
+  assert.equal(tx.undo(), true)
+  assert.deepEqual(present(), [false, false])
+  assert.equal(tx.canUndo(), false)
+  assert.equal(tx.redo(), true)
+  assert.deepEqual(present(), [true, true])
 })

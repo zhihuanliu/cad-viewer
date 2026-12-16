@@ -18,6 +18,8 @@ import type {
   TaskRefSelection
 } from './vault.js'
 import {
+  acapReviewCandidate,
+  acapTaskSnapshot,
   addCandidate,
   addTaskRef,
   adoptCandidate,
@@ -389,6 +391,10 @@ function apiRoutes(ctx: DshHostContext) {
             if (method !== 'POST') return json(405, { error: 'method' })
             const body = payload ?? {}
             const version = await restoreVersion({
+              baseVersion:
+                typeof body.baseVersion === 'number'
+                  ? body.baseVersion
+                  : undefined,
               drawingId,
               sessionId: decodeField(body?.sessionId),
               version: Number(body?.version),
@@ -434,6 +440,17 @@ function apiRoutes(ctx: DshHostContext) {
                 ? ''
                 : drawingNameFromBody(body, source)
               const task = await createTask({
+                snapshot:
+                  body.snapshotId !== undefined ||
+                  body.snapshotBytes !== undefined
+                    ? {
+                        id: decodeField(body.snapshotId),
+                        bytes: Buffer.from(
+                          decodeField(body.snapshotBytes),
+                          'base64'
+                        )
+                      }
+                    : undefined,
                 sessionId,
                 name,
                 source: body?.drawingId ? undefined : source,
@@ -463,6 +480,34 @@ function apiRoutes(ctx: DshHostContext) {
           }
           const taskId = decodeURIComponent(segments[2])
           const sessionId = decodeField(url.searchParams.get('session'))
+          if (
+            segments.length === 4 &&
+            segments[3] === 'review' &&
+            method === 'POST'
+          ) {
+            const body = payload ?? {}
+            return json(
+              200,
+              await acapReviewCandidate(
+                taskId,
+                decodeField(body.sessionId),
+                decodeField(body.candidateId),
+                body.acceptedChangeIds as string[]
+              )
+            )
+          }
+          if (
+            segments.length === 4 &&
+            segments[3] === 'snapshot' &&
+            method === 'GET'
+          ) {
+            return new Response(await acapTaskSnapshot(taskId, sessionId), {
+              headers: {
+                'Content-Type': 'application/dxf',
+                'Cache-Control': 'no-store'
+              }
+            })
+          }
           if (segments.length === 3) {
             if (method !== 'GET') return json(405, { error: 'method' })
             if (!sessionId) return json(400, { error: 'invalid' })
