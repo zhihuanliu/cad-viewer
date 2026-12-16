@@ -5,12 +5,13 @@ import {
   AcEdOpenMode
 } from '@mlightcad/cad-simple-viewer'
 import type { AcDbEntity, AcDbObjectId } from '@mlightcad/data-model'
-import { shallowReactive } from 'vue'
 import { ElMessageBox } from 'element-plus'
+import { shallowReactive } from 'vue'
+
 import { exportDxfBytes } from './changes.ts'
-import { workspaceText } from './workspace-labels.ts'
 import { manualText as t } from './manual-labels.ts'
 import { toBase64 } from './preview.ts'
+import { workspaceText } from './workspace-labels.ts'
 
 interface Version {
   sha256?: string
@@ -25,6 +26,23 @@ interface Draft extends Version {
   baselineLayer: string
 }
 export const defaultLayer = '手工修改'
+// 与功能区共享可写命令，避免显示可点击但会被单层策略拒绝的工具。
+const drawingCommands = new Set([
+  'line',
+  'circle',
+  'rectang',
+  'pline',
+  'move',
+  'erase',
+  'rotate',
+  'copy'
+])
+
+/** 仅允许已接入草稿图层保护的绘图命令。 */
+export function canEditDrawing(name: string) {
+  return drawingCommands.has(name)
+}
+
 const editable = (layer: {
   isOff: boolean
   isFrozen: boolean
@@ -274,7 +292,13 @@ export class ManualEditor {
       allowCommand: (name: string) => {
         if (this.state.busy) return false
         if (
+          name.startsWith('markup') ||
+          name.startsWith('measure') ||
           [
+            'clearmarkups',
+            'clearmeasurements',
+            'about',
+            'options',
             'pan',
             'zoom',
             'zoomextents',
@@ -288,19 +312,7 @@ export class ManualEditor {
           ].includes(name)
         )
           return true
-        if (
-          ![
-            'line',
-            'circle',
-            'rectang',
-            'pline',
-            'move',
-            'erase',
-            'rotate',
-            'copy'
-          ].includes(name)
-        )
-          return false
+        if (!canEditDrawing(name)) return false
         if (
           this.manager.curView.activeLayoutBtrId !==
           this.manager.curView.modelSpaceBtrId

@@ -1,5 +1,4 @@
 /** 在浏览器内验证 DSH 静态路由、DWG/DXF 打开协议和工具栏。 */
-import { callRoute, services } from './host-fixture.mjs'
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
@@ -9,13 +8,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 
-import { chromium } from 'playwright'
 import {
   AcDbDatabase,
-  AcDbLine,
-  AcDbLayerTableRecord
+  AcDbLayerTableRecord,
+  AcDbLine
 } from '@mlightcad/data-model'
+import { chromium } from 'playwright'
+
 import { exportDxfBytes } from '../viewer/changes.ts'
+import { callRoute, services } from './host-fixture.mjs'
 
 const home = await mkdtemp(join(tmpdir(), 'et-dsh-preview-'))
 process.env.DSH_HOME = home
@@ -711,7 +712,25 @@ try {
   await page.waitForFunction(() =>
     window.messages.some(m => m.type === 'cad.panel' && m.name === 'files')
   )
+  await viewer.getByText('Home', { exact: true }).first().click()
+  await native('line').waitFor()
+  assert.ok(await native('line').isDisabled())
   await manualButton('edit').click()
+  await native('line').waitFor()
+  for (const label of [
+    'File',
+    'Home',
+    'Insert',
+    'View',
+    'Review',
+    'Measurement'
+  ]) {
+    await viewer.getByText(label, { exact: true }).first().waitFor()
+  }
+  assert.equal(await viewer.getByText('AI', { exact: true }).count(), 0)
+  await viewer.getByText('Measurement', { exact: true }).first().click()
+  await native('tool-measure-distance').waitFor()
+  await viewer.getByText('Home', { exact: true }).first().click()
   await native('layer').click()
   await viewer.locator('.et-doc-drawer').waitFor()
   await viewer.locator('.et-doc-drawer .el-drawer__close-btn').click()

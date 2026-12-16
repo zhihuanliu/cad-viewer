@@ -91,6 +91,7 @@ import {
   shallowRef,
   watch
 } from 'vue'
+import { inject as injectViewer } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
@@ -243,7 +244,6 @@ import {
   zoomToExtent
 } from '../../svg/toolbarIcons'
 import MlBlockInsertGallery from '../common/MlBlockInsertGallery.vue'
-import { inject as injectViewer } from 'vue'
 import MlLayerSelect from '../common/MlLayerSelect.vue'
 import MlCharacterMapDialog from '../dialog/MlCharacterMapDialog.vue'
 import MlRibbonFileName from './MlRibbonFileName.vue'
@@ -327,6 +327,9 @@ const ribbonColor = ref<AcCmColor | undefined>(new AcCmColor())
 const ribbonColorDisplay = ref('#7b8794')
 const ribbonLineType = ref<string | undefined>('ByLayer')
 const ribbonLineWeight = ref<AcGiLineWeight | undefined>(AcGiLineWeight.ByLayer)
+const embeddedRibbon = injectViewer<{
+  canEditDrawing(name: string): boolean
+} | null>('mlcad.embeddedRibbon', null)
 const layerTarget = injectViewer<{
   readonly name: string
   readonly automatic: string
@@ -336,6 +339,12 @@ const layerTarget = injectViewer<{
 }>('mlcad.layerTarget')
 const ribbonDisplayedLayerName = ref('')
 const activeRibbonTabId = ref('home')
+watch(
+  () => props.embeddedEditing,
+  editing => {
+    if (editing) activeRibbonTabId.value = 'home'
+  }
+)
 /** Whether PICKSTYLE group-selection bit is on (values 1 or 3). */
 const pickstyleGroupOn = ref(true)
 const {
@@ -2747,6 +2756,7 @@ const buildBaseTabs = (
               items: [
                 {
                   id: 'entity-color',
+                  disabled: !!embeddedRibbon,
                   type: 'custom',
                   size: 'small',
                   tooltip: ribbonTooltips.propertyColor,
@@ -2762,6 +2772,7 @@ const buildBaseTabs = (
                 },
                 {
                   id: 'entity-line-weight',
+                  disabled: !!embeddedRibbon,
                   type: 'custom',
                   size: 'small',
                   tooltip: ribbonTooltips.propertyLineWeight,
@@ -2776,6 +2787,7 @@ const buildBaseTabs = (
                 },
                 {
                   id: 'entity-line-type',
+                  disabled: !!embeddedRibbon,
                   type: 'custom',
                   size: 'small',
                   tooltip: ribbonTooltips.propertyLineType,
@@ -3623,9 +3635,35 @@ const buildBaseTabs = (
     groups: measurementGroups
   })
 
+  if (embeddedRibbon) return markComponentConfigRaw(tabs)
   tabs.push(buildAiTab(ribbonTooltips))
-
   return markComponentConfigRaw(applyOpenModeTabVisibility(tabs, openMode))
+}
+
+// Keep the native layout stable when a preview becomes a single-layer draft.
+function applyEmbeddedPermissions(
+  tabs: RibbonTabModel[],
+  commands: ReadonlyMap<string, string>
+) {
+  const groups = tabs
+    .filter(tab => tab.id === 'home' || tab.id === 'insert')
+    .flatMap(tab => tab.groups ?? [])
+  for (const group of groups) {
+    if (!props.embeddedEditing) group.footerMenuItems = []
+    const items =
+      group.collections?.flatMap(collection => collection.items) ?? []
+    for (const item of items) {
+      const command = commands.get(item.id)
+      if (!props.embeddedEditing) item.disabled = true
+      else if (
+        command &&
+        command !== 'layer' &&
+        !embeddedRibbon?.canEditDrawing(command)
+      ) {
+        item.disabled = true
+      }
+    }
+  }
 }
 
 const ribbonData = computed(() => {
@@ -3854,56 +3892,27 @@ const ribbonData = computed(() => {
     viewCubeCompassVisible,
     namedViewNames
   )
+  if (embeddedRibbon) applyEmbeddedPermissions(tabs, commandByItemId)
   const pluginRibbon = mlApplyPluginRibbon(tabs)
   if (props.embeddedEditing) {
-    // 仍用原生 Ribbon 命令模型，过滤未接入单层编辑策略的直接属性写入。
-    const tools = new Set([
-      ...(layerTarget ? ['cmd-layer', 'layer-select'] : []),
-      'cmd-line',
-      'cmd-polyline',
-      'cmd-circle',
-      'cmd-rect',
-      'cmd-move',
-      'cmd-rotate',
-      'cmd-erase',
-      'cmd-pan',
-      'cmd-zoom'
-    ])
-    const embeddedTabs = tabs.filter(
-      tab => tab.id === 'home' || tab.id === 'view'
-    )
-    for (const tab of embeddedTabs) {
-      tab.groups = (tab.groups ?? []).filter(group =>
-        ['home-layer', 'home-draw', 'home-modify', 'view-navigate'].includes(
-          group.id
-        )
-      )
-      for (const group of tab.groups) {
-        group.footerMenuItems = []
-        group.collections = (group.collections ?? [])
-          .map(collection => ({
-            ...collection,
-            items: collection.items
-              .filter(item => tools.has(item.id))
-              .map(item =>
-                item.id === 'cmd-rect' || item.id === 'cmd-circle'
-                  ? { ...item, type: 'button' as const }
-                  : item
-              )
-          }))
-          .filter(collection => collection.items.length)
-        if (group.id === 'home-modify')
-          group.collections[0].items.push({
-            id: 'cmd-copy',
-            type: 'button',
-            label: t('main.toolPalette.openFileProfile.copy'),
-            size: 'small',
-            props: { icon: CopyDocument }
-          })
-      }
-    }
+    const modify = tabs
+      .find(tab => tab.id === 'home')
+      ?.groups?.find(group => group.id === 'home-modify')
+    modify?.collections?.push({
+      id: 'home-modify-copy',
+      layout: 'column',
+      rows: 3,
+      items: [
+        {
+          id: 'cmd-copy',
+          type: 'button',
+          label: t('main.toolPalette.openFileProfile.copy'),
+          size: 'small',
+          props: { icon: CopyDocument }
+        }
+      ]
+    })
     commandByItemId.set('cmd-copy', 'copy')
-    return { tabs: embeddedTabs, commandByItemId, pluginActions: new Map() }
   }
   for (const [id, action] of pluginRibbon.actions) {
     if (action.command && !action.invoke) {
@@ -4003,7 +4012,10 @@ const fileMenuItems = computed<FileMenuItemModel[]>(() => {
       divided: true
     }
   )
-  return items
+  // The host owns opening and closing documents during a draft.
+  return props.embeddedEditing
+    ? items.filter(item => !['QNew', 'Open', 'Quit'].includes(item.id))
+    : items
 })
 
 const ribbonTexts = computed<RibbonLocaleTexts>(() => {
@@ -4168,7 +4180,7 @@ const handleFileMenuSelect = async (command: unknown) => {
       :disabled="isRibbonDisabled"
       :file-menu-items="fileMenuItems"
       :minimized="false"
-      :show-file-menu="!embeddedEditing"
+      :show-file-menu="true"
       :show-open-backstage="false"
       :tabs="ribbonData.tabs"
       :texts="ribbonTexts"

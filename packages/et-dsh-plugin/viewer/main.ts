@@ -1,9 +1,8 @@
-import { defaultLayer } from './manual.ts'
-import { manualText as layerText } from './manual-labels.ts'
 /** 初始化开源 CAD 界面,将 DSH 附件引用交给 CAD 文档管理器。 */
 import '../../cad-simple-viewer/src/i18n/index.ts'
 import './locale.ts'
 import './viewer.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import { i18n } from '@mlightcad/cad-editor/locale'
 import type { AcApDocument } from '@mlightcad/cad-simple-viewer'
@@ -16,15 +15,13 @@ import {
 import {
   AcDbDatabaseConverterManager,
   AcDbFileType,
+  acdbHostApplicationServices,
   AcGeBox2d,
-  AcGePoint2d,
-  acdbHostApplicationServices
+  AcGePoint2d
 } from '@mlightcad/data-model'
 import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter'
 import ElementPlus from 'element-plus'
-import { createApp, h, shallowRef, ref } from 'vue'
-import DocumentBar from './DocumentBar.vue'
-import 'element-plus/theme-chalk/dark/css-vars.css'
+import { createApp, h, ref, shallowRef } from 'vue'
 
 import MlCadViewer from '../../cad-editor/src/component/MlCadViewer.vue'
 import type {
@@ -38,8 +35,11 @@ import {
   selectedObjectIds,
   selectedPoint
 } from './context.ts'
-import { CadPickConfirmation } from './pick.ts'
+import DocumentBar from './DocumentBar.vue'
+import { canEditDrawing, defaultLayer } from './manual.ts'
 import { ManualEditor } from './manual.ts'
+import { manualText as layerText } from './manual-labels.ts'
+import { CadPickConfirmation } from './pick.ts'
 import { CadPreviewSession, toBase64 } from './preview.ts'
 import { referenceBounds } from './task.ts'
 
@@ -671,6 +671,7 @@ createApp({
       }
     )
 })
+  .provide('mlcad.embeddedRibbon', { canEditDrawing })
   .provide('mlcad.layerTarget', {
     get name() {
       return controller.value?.state.layer ?? ''
