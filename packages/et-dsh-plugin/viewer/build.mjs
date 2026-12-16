@@ -1,16 +1,18 @@
 /** 构建插件内的独立 CAD 页面，并将解析器资源部署到同一来源。 */
 import {
   copyFile,
+  cp,
   glob,
-  mkdir,
   lstat,
-  rm,
+  mkdir,
   readFile,
+  rm,
   stat,
   writeFile
 } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
+import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { build } from 'vite'
@@ -20,14 +22,46 @@ import {
   LIBREDWG_PARSER_WORKER_FILE,
   MTEXT_RENDERER_WORKER_FILE
 } from '../../../tools/worker-assets.mjs'
-
 import { readBundledSkills } from '../dist/package/host/skills.js'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const pluginRoot = fileURLToPath(new URL('../', import.meta.url))
-const installRoot = join(pluginRoot, 'dist/package')
+// Browser fixtures must never be picked up by pack:universal.
+const fixture = process.argv.includes('--test')
+  ? process.env.ET_DSH_TEST_FONT
+  : undefined
+const installRoot = join(
+  pluginRoot,
+  fixture ? 'dist/browser-test' : 'dist/package'
+)
+if (fixture) {
+  for (const file of [
+    'index.js',
+    'host',
+    'client.js',
+    'viewer/draft-file.js'
+  ]) {
+    const destination = join(installRoot, file)
+    await mkdir(dirname(destination), { recursive: true })
+    await cp(join(pluginRoot, 'dist/package', file), destination, {
+      recursive: true
+    })
+  }
+}
 const viewerOutput = join(installRoot, 'viewer/dist')
-const fontsRoot = join(pluginRoot, 'static/cad-data/fonts')
+const fontsRoot = join(
+  fixture ? installRoot : pluginRoot,
+  'static/cad-data/fonts'
+)
+if (fixture) {
+  const file = basename(fixture)
+  await mkdir(fontsRoot, { recursive: true })
+  await copyFile(fixture, join(fontsRoot, file))
+  await writeFile(
+    join(fontsRoot, 'fonts.json'),
+    JSON.stringify([{ name: 'Fixture', family: 'Fixture', file, type: 'ttf' }])
+  )
+}
 const fontCatalog = JSON.parse(
   await readFile(join(fontsRoot, 'fonts.json'), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error
@@ -72,12 +106,12 @@ await Promise.all(
   })
 )
 const packages = fileURLToPath(new URL('../../', import.meta.url))
-const fromDemo = createRequire(join(packages, 'cad-editor-demo/package.json'))
+const resolvePlugin = createRequire(import.meta.url)
 const { default: vue } = await import(
-  pathToFileURL(fromDemo.resolve('@vitejs/plugin-vue'))
+  pathToFileURL(resolvePlugin.resolve('@vitejs/plugin-vue'))
 )
 const { default: svgLoader } = await import(
-  pathToFileURL(fromDemo.resolve('vite-svg-loader'))
+  pathToFileURL(resolvePlugin.resolve('vite-svg-loader'))
 )
 
 const source = (pkg, entry = 'index.ts') => join(packages, pkg, 'src', entry)
@@ -140,10 +174,10 @@ await build({
 const assets = join(viewerOutput, 'assets')
 await mkdir(assets, { recursive: true })
 const dwgDist = join(
-  dirname(fromDemo.resolve('@mlightcad/libredwg-converter')),
+  dirname(resolvePlugin.resolve('@mlightcad/libredwg-converter')),
   '../dist'
 )
-const mtextDist = dirname(fromDemo.resolve('@mlightcad/mtext-renderer'))
+const mtextDist = dirname(resolvePlugin.resolve('@mlightcad/mtext-renderer'))
 await Promise.all([
   copyFile(
     join(root, 'vendor/fast-sha256/sha256.js'),
@@ -174,6 +208,7 @@ for (const [name, file] of Object.entries(manifest.exports)) {
 
 // 安装目录与归档共享同一布局。Flash 看到 build 脚本会尝试重编译预构建包。
 delete manifest.scripts
+delete manifest.devDependencies
 readBundledSkills(join(pluginRoot, 'skills'))
 await rm(join(installRoot, 'skills'), { recursive: true, force: true })
 for await (const file of glob(
@@ -187,6 +222,11 @@ for await (const file of glob(
   ],
   { cwd: pluginRoot }
 )) {
+  if (
+    fixture &&
+    file.replaceAll('\\', '/').startsWith('static/cad-data/fonts/')
+  )
+    continue
   const sourceFile = join(pluginRoot, file)
   if (file.split(/[\\/]/)[0] === 'skills') {
     for (const path of [dirname(sourceFile), sourceFile]) {
@@ -199,10 +239,11 @@ for await (const file of glob(
   await mkdir(dirname(destination), { recursive: true })
   await copyFile(sourceFile, destination)
 }
-await writeFile(
-  join(installRoot, 'package.json'),
-  JSON.stringify(manifest, null, 2) + '\n'
-)
+if (!fixture)
+  await writeFile(
+    join(installRoot, 'package.json'),
+    JSON.stringify(manifest, null, 2) + '\n'
+  )
 // 保留编译产物供重复构建及 Worker 回归测试使用，发布清单只包含 viewer/dist。
 await copyFile(
   join(installRoot, 'viewer/draft-file.js'),

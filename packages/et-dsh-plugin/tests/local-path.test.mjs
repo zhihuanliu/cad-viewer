@@ -1,9 +1,12 @@
-import { callRoute, services } from './host-fixture.mjs'
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { test } from 'node:test'
+
+import { callRoute, services } from './host-fixture.mjs'
 
 test('a quoted DWG path in a user message becomes a previewable drawing', async () => {
   const home = await mkdtemp(join(tmpdir(), 'et-dsh-test-'))
@@ -35,7 +38,7 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
       }
     }
   })
-  onEvent(
+  const pathWrite = onEvent(
     { id: 'session-test' },
     {
       type: 'user/message',
@@ -45,7 +48,7 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
       }
     }
   )
-  onEvent(
+  const uploadWrite = onEvent(
     { id: 'session-test' },
     {
       type: 'user/message',
@@ -65,16 +68,9 @@ test('a quoted DWG path in a user message becomes a previewable drawing', async 
     }
   )
   const indexFile = join(home, 'et-cad', 'attachments', 'session-test.json')
-  let refs
-  for (let attempt = 0; attempt < 30; attempt++) {
-    try {
-      refs = JSON.parse(await readFile(indexFile, 'utf8'))
-      if (refs.some(ref => ref.attachmentId === 'other')) break
-    } catch {
-      // 索引由会话监听器异步写入。
-    }
-    await new Promise(resolve => setTimeout(resolve, 20))
-  }
+  // Queue both events before awaiting the listener's writes, even on slow disks.
+  await Promise.all([pathWrite, uploadWrite])
+  const refs = JSON.parse(await readFile(indexFile, 'utf8'))
   assert.equal(refs?.length, 2)
   assert.equal(refs[0].path, drawing)
   const request = new Request(

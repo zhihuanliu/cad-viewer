@@ -6,6 +6,10 @@ title: 'Sürüme Göre Yükseltme Değişiklikleri'
 
 Bu sayfa `@mlightcad/cad-simple-viewer`, `@mlightcad/cad-editor` ve ilgili paketlerin genel API ve modül yükseltme değişikliklerini sürümlere göre kaydeder. Paket grubunun tamamını hedef sürüme yükseltme adımları için [Senkron Yükseltme Kılavuzu](./upgrade-guide) sayfasına bakın.
 
+## Latest — Gömülü CAD düzenleme
+
+Komut ilkesiyle yerel tutamaçları, bağlam menülerini ve UCS denetimlerini kullanmak için `AcApEditPolicy.allowDirectEditing` değerini `true` yapın. Mevcut kısıtlamalar varsayılan olarak korunur. DSH geçerli katmanı kullanır. Temel sürümü değiştirdiğinizde referansları yeniden seçin.
+
 ## Latest: ACEX anlık görüntü v5 köşe renkleri
 
 ::: info ACEX anlık görüntü şeması v5

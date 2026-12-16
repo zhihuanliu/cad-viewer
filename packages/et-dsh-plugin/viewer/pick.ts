@@ -56,6 +56,9 @@ function interpolate(template: string, values: Record<string, unknown>) {
 /** 选取确认条的可用开关与回填回调。 */
 interface PickOptions {
   /** 当前会话是否已打开可引用的图纸。 */
+  editing: () => boolean
+  dirty: () => boolean
+  onUnsaved: () => void
   taskActive?: () => boolean
   onPurpose?: (purpose: string, kind: string) => void
   available: () => boolean
@@ -67,6 +70,9 @@ interface PickOptions {
  * 在 CAD 命令空闲时,为已有选区提供加入聊天的画布操作。
  */
 export class CadPickConfirmation {
+  private editing: () => boolean
+  private onContextMenu: (event: MouseEvent) => void
+  private requested = false
   private taskActive: () => boolean
   private purposeEls: HTMLButtonElement[]
   private onPurpose: NonNullable<PickOptions['onPurpose']>
@@ -89,16 +95,52 @@ export class CadPickConfirmation {
 
   constructor(
     view: AcTrView2d,
-    { onConfirm, onPurpose, taskActive, available }: PickOptions
+    {
+      onConfirm,
+      onPurpose,
+      taskActive,
+      available,
+      editing,
+      dirty,
+      onUnsaved
+    }: PickOptions
   ) {
+    this.editing = editing
+    this.onContextMenu = event => {
+      if (
+        !editing() ||
+        view.isMouseNavigationGesture(event) ||
+        view.isMouseSelectionGesture(event) ||
+        AcApDocManager.instance.commandManager.activeCommand ||
+        !this.pickState().count
+      )
+        return
+      if (dirty()) {
+        event.preventDefault()
+        onUnsaved()
+        return
+      }
+      if (!available()) return
+      event.preventDefault()
+      this.anchor = { x: event.clientX, y: event.clientY }
+      this.dismissedKey = undefined
+      this.requested = true
+      this.sync()
+    }
+    view.canvas.addEventListener('contextmenu', this.onContextMenu)
     this.available = available
     this.taskActive = taskActive ?? (() => false)
     this.view = view
     this.onConfirm = onConfirm
     this.onPurpose = onPurpose ?? (() => {})
     this.trackPointer = (event: PointerEvent) => {
-      if (!this.root.contains(event.target as Node))
+      if (!this.root.contains(event.target as Node)) {
+        if (event.type === 'pointerdown' && editing()) {
+          this.requested = false
+          this.hide()
+        }
         this.anchor = { x: event.clientX, y: event.clientY }
+      }
     }
     view.container.addEventListener('pointerdown', this.trackPointer, true)
     view.container.addEventListener('pointerup', this.trackPointer, true)
@@ -146,7 +188,10 @@ export class CadPickConfirmation {
       this.root.addEventListener(type, event => event.stopPropagation())
     }
     view.container.appendChild(this.root)
-    this.onCommandStart = () => this.hide()
+    this.onCommandStart = () => {
+      this.requested = false
+      this.hide()
+    }
     this.onCommandEnd = () => {
       cancelAnimationFrame(this.refreshFrame)
       this.refreshFrame = requestAnimationFrame(() => this.sync())
@@ -163,6 +208,7 @@ export class CadPickConfirmation {
   }
 
   destroy() {
+    this.view.canvas.removeEventListener('contextmenu', this.onContextMenu)
     this.view.container.removeEventListener(
       'pointerdown',
       this.trackPointer,
@@ -185,6 +231,7 @@ export class CadPickConfirmation {
   /** 按当前选择刷新文案并定位。 */
   sync() {
     if (
+      (this.editing() && !this.requested) ||
       !this.available() ||
       AcApDocManager.instance.commandManager.activeCommand
     ) {

@@ -15,8 +15,7 @@
  * - 采用时先持久化并校验成果文件,再一次性登记版本并推进当前指针。
  * - 任务记录按来源会话可见;已采用版本属于工作区(绘图层面),恢复与查看不受任务会话限制。
  */
-import { AsyncLocalStorage } from 'node:async_hooks'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import {
   copyFile,
@@ -24,13 +23,35 @@ import {
   readdir,
   readFile,
   realpath,
-  rename,
   rm,
   writeFile
 } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 
+import { type ChangeGroup, validateChangeGroups } from './change-schema.js'
+import { acapValidDrawingName } from './drawing-name.js'
+import {
+  candidateFilePath,
+  conflict,
+  dataDir,
+  drawingFilePath,
+  forbidden,
+  homeDir,
+  invalid,
+  notFound,
+  readJson,
+  sha256Hex,
+  taskFilePath,
+  VaultError,
+  versionFileDir,
+  versionFilePath,
+  withMutationLock,
+  writeBytesAtomically,
+  writeJsonAtomically
+} from './storage.js'
+
+export { inWorkspace, VaultError, type VaultErrorCode } from './storage.js'
+export { type ChangeGroup, validateChangeGroups } from './change-schema.js'
 const DRAWING_PREFIX = 'd-'
 const TASK_PREFIX = 't-'
 const CANDIDATE_PREFIX = 'c-'
@@ -38,77 +59,6 @@ const MAX_DRAWING_BYTES = 128 * 1024 * 1024
 const FORMATS = new Set(['dwg', 'dxf'])
 const PURPOSES = new Set(['target', 'reference', 'preserve'])
 const SOURCES = new Set(['structured', 'whole-dxf', 'suggestion'])
-
-/** VaultError 的业务错误码,routes 据此映射 HTTP 状态码。 */
-export type VaultErrorCode =
-  | 'conflict'
-  | 'not-found'
-  | 'forbidden'
-  | 'invalid'
-  | 'size-limit'
-
-/** 可预料的业务错误:routes 据此映射 HTTP 状态码。 */
-export class VaultError extends Error {
-  readonly code: VaultErrorCode
-  readonly details?: unknown
-
-  constructor(code: VaultErrorCode, message: string, details?: unknown) {
-    super(message)
-    this.name = 'VaultError'
-    this.code = code
-    this.details = details
-  }
-}
-
-const forbidden = (detail?: unknown) =>
-  new VaultError('forbidden', 'forbidden', detail)
-const notFound = (detail?: unknown) =>
-  new VaultError('not-found', 'not found', detail)
-const invalid = (message: string, details?: unknown) =>
-  new VaultError('invalid', message, details)
-const conflict = (details?: unknown) =>
-  new VaultError('conflict', 'baseline version is stale', details)
-
-function homeDir() {
-  return process.env.DSH_HOME || join(homedir(), '.dsh')
-}
-const workspaceContext = new AsyncLocalStorage<string>()
-
-/** 在本次宿主请求已授权的工作区中定位版本数据。 */
-export function inWorkspace<T>(id: string, fn: () => Promise<T>): Promise<T> {
-  return workspaceContext.run(sha256Hex(id), fn)
-}
-function dataDir(): string {
-  const scope = workspaceContext.getStore()
-  return scope
-    ? join(homeDir(), 'et-cad', 'workspaces', scope)
-    : join(homeDir(), 'et-cad')
-}
-function drawingFilePath(drawingId: string) {
-  if (!/^d-[0-9a-f]{20}$/.test(drawingId)) throw invalid('Invalid drawing ID')
-  return join(dataDir(), 'drawings', `${drawingId}.json`)
-}
-function taskFilePath(taskId: string) {
-  if (!/^t-[0-9a-f]{12}$/.test(taskId)) throw notFound('Invalid task ID')
-  return join(dataDir(), 'tasks', `${taskId}.json`)
-}
-function versionFileDir(drawingId: string) {
-  return join(dataDir(), 'files', drawingId)
-}
-function versionFilePath(drawingId: string, version: number, format: string) {
-  return join(versionFileDir(drawingId), `${version}.${format}`)
-}
-function candidateFilePath(
-  drawingId: string,
-  candidateId: string,
-  format: string
-) {
-  return join(versionFileDir(drawingId), `candidate-${candidateId}.${format}`)
-}
-
-function sha256Hex(text: string) {
-  return createHash('sha256').update(text).digest('hex')
-}
 
 function normalizePath(path: string) {
   let normalized = path.replaceAll('\\', '/')
@@ -169,21 +119,6 @@ export function validateDrawingBytes(
   return { ok: true as const }
 }
 
-/**
- * 作用域内按 key 串行化异步改造,避免“读-改-写”互相覆盖。
- * 采用、任务改造和图纸登记都经由它。
- */
-const mutationQueues = new Map<string, Promise<unknown>>()
-function withMutationLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-  const previous = mutationQueues.get(key) ?? Promise.resolve()
-  const next = previous.then(fn, fn)
-  const tail: Promise<unknown> = next.catch(() => {})
-  mutationQueues.set(key, tail)
-  return next.finally(() => {
-    if (mutationQueues.get(key) === tail) mutationQueues.delete(key)
-  })
-}
-
 interface DrawingVersion {
   manualRequestId?: string
   version: number
@@ -208,25 +143,6 @@ interface Drawing {
   updatedAt: string
   currentVersion: number
   versions: DrawingVersion[]
-}
-
-interface ChangeOp {
-  op: string
-  type?: string
-  layer?: string
-  objectIds?: string[]
-  data?: Record<string, unknown>
-  dx?: number
-  dy?: number
-  center?: { x: number; y: number; z?: number }
-  angleDeg?: number
-}
-
-export interface ChangeGroup {
-  groupId: string
-  intent: string
-  label?: string
-  ops: ChangeOp[]
 }
 
 /** 引用选区:包围盒 / 单点 / 图元 ID 三选一。 */
@@ -266,7 +182,11 @@ interface TaskRound {
   candidates: TaskCandidate[]
 }
 
-interface Task {
+interface DrawingContext {
+  units?: number
+  currentLayer?: string
+}
+interface Task extends DrawingContext {
   taskId: string
   sessionId: string
   drawingId: string
@@ -280,20 +200,6 @@ interface Task {
   adopted: { candidateId: string; version: number; adoptedAt: string } | null
   createdAt: string
   updatedAt: string
-}
-
-async function readJson(
-  filePath: string
-): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = JSON.parse(await readFile(filePath, 'utf8'))
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-      throw invalid('Invalid stored JSON record')
-    return parsed as Record<string, unknown>
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
 }
 
 /** 检查读写流程必需的字段，保留历史记录中的其他字段。 */
@@ -323,29 +229,10 @@ async function readTask(filePath: string): Promise<Task | null> {
   return record as unknown as Task
 }
 
-async function writeJsonAtomically(filePath: string, value: unknown) {
-  await mkdir(dirname(filePath), { recursive: true })
-  const temp = `${filePath}.${randomUUID()}.tmp`
-  await writeFile(temp, JSON.stringify(value, null, 2), 'utf8')
-  await rename(temp, filePath)
-}
-
 /** 把字节内容统一成 Buffer(字符串按文本内容解释,不做路径读取)。 */
 function asBuffer(value: Buffer | Uint8Array | string | ArrayBuffer) {
   if (Buffer.isBuffer(value)) return value
   return Buffer.from(value as Uint8Array)
-}
-
-async function writeBytesAtomically(filePath: string, bytes: Uint8Array) {
-  await mkdir(dirname(filePath), { recursive: true })
-  const temp = `${filePath}.${randomUUID()}.tmp`
-  await writeFile(temp, bytes)
-  try {
-    await rename(temp, filePath)
-  } catch (error) {
-    await rm(temp, { force: true })
-    throw error
-  }
 }
 
 export function publicDrawing(drawing: Drawing) {
@@ -653,8 +540,7 @@ export async function publishWorkspaceDrawing(options: {
   const { root, name, bytes, sessionId, requestId, attachmentId } = options
   if (
     basename(name) !== name ||
-    /[<>:"/\\|?*\u0000-\u001f]/.test(name) ||
-    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ||
+    !acapValidDrawingName(name) ||
     (!attachmentId && extname(name).toLowerCase() !== '.dxf')
   )
     throw invalid('Invalid filename')
@@ -803,7 +689,8 @@ export interface TaskRefInput {
   label?: string
 }
 
-export interface CreateTaskInput {
+export interface CreateTaskInput extends DrawingContext {
+  baselineVersion?: number
   sessionId: string
   name?: string
   source?: { attachmentId?: string; workspaceId?: string; path?: string }
@@ -825,13 +712,18 @@ export async function createTask({
   drawingId,
   readBytes,
   requirement,
+  baselineVersion,
+  units,
+  currentLayer,
   refs
 }: CreateTaskInput) {
   if (!sessionId) throw invalid('sessionId required')
   // 任务只需图纸身份与当前版本;整张登记记录原样透出,供调用方继续使用。
   let drawing: RegisteredDrawing | Drawing
   if (drawingId) {
-    drawing = (await getDrawing(drawingId)) as Drawing
+    const record = await getDrawing(drawingId)
+    if (!record) throw notFound()
+    drawing = record
   } else {
     drawing = await registerDrawing({
       sessionId,
@@ -840,15 +732,23 @@ export async function createTask({
       readBytes
     })
   }
+  const record =
+    'versions' in drawing ? drawing : await getDrawing(drawing.drawingId)
+  const version = baselineVersion ?? drawing.currentVersion
+  const baseline = record?.versions.find(v => v.version === version)
+  if (!baseline) throw invalid('Unknown drawing version')
   const taskId = shortId(TASK_PREFIX)
   const now = new Date().toISOString()
   const task: Task = {
     taskId,
     sessionId,
     drawingId: drawing.drawingId,
-    name: drawing.name,
+    name: baseline.fileName,
+    ...(baselineVersion !== undefined || version === 1
+      ? { units, currentLayer }
+      : {}),
     requirement: typeof requirement === 'string' ? requirement : '',
-    baselineVersion: drawing.currentVersion,
+    baselineVersion: version,
     refs: [],
     lockedObjectIds: [],
     currentRound: 1,
@@ -868,6 +768,12 @@ function appendRef(task: Task, ref: TaskRefInput) {
   if (!PURPOSES.has(ref?.purpose))
     throw invalid('ref purpose must be target | reference | preserve')
   if (!ref?.selection) throw invalid('ref selection required')
+  const source = ref.sourceAttachmentId
+  if (
+    source?.startsWith('version:') &&
+    source !== 'version:' + task.drawingId + ':' + task.baselineVersion
+  )
+    throw conflict({ currentVersion: task.baselineVersion })
   task.refs.push({
     refId: `r-${task.refs.length + 1}`,
     purpose: ref.purpose,
@@ -927,8 +833,10 @@ export function addTaskRef({
   purpose,
   selection,
   label,
-  sourceAttachmentId
+  sourceAttachmentId,
+  baselineVersion
 }: {
+  baselineVersion?: number
   taskId: string
   sessionId: string
   purpose: string
@@ -939,6 +847,11 @@ export function addTaskRef({
   return mutateTask(taskId, task => {
     if (task.sessionId !== sessionId)
       throw forbidden('task refs are visible to the source session only')
+    if (
+      baselineVersion !== undefined &&
+      baselineVersion !== task.baselineVersion
+    )
+      throw conflict({ currentVersion: task.baselineVersion })
     appendRef(task, { purpose, selection, label, sourceAttachmentId })
     return taskSummary()(task)
   })
@@ -980,7 +893,17 @@ export function rebaseTask({
       !drawing.versions.some(item => item.version === baselineVersion)
     )
       throw invalid(`baselineVersion ${baselineVersion} is not in history`)
-    task.baselineVersion = baselineVersion
+    if (task.baselineVersion !== baselineVersion) {
+      // Handles can refer to unrelated geometry after a replacement.
+      task.name = drawing.versions.find(
+        v => v.version === baselineVersion
+      )!.fileName
+      delete task.units
+      delete task.currentLayer
+      task.refs = []
+      task.lockedObjectIds = []
+      task.baselineVersion = baselineVersion
+    }
     task.updatedAt = new Date().toISOString()
     return taskSummary()(task)
   })
@@ -1026,19 +949,16 @@ export function addCandidate({
       })
     const candidateId = shortId(CANDIDATE_PREFIX)
     let fileRef: string | null = null
-    if (bytes !== undefined && source !== 'whole-dxf')
-      throw invalid('File bytes belong to whole-dxf candidates')
-    if (bytes !== undefined) {
+    if (source === 'whole-dxf') {
+      if (bytes === undefined || !fileName || formatOf(fileName) !== 'dxf')
+        throw invalid('DXF file required')
       const buffer = asBuffer(bytes)
-      const format = formatOf(fileName ?? task.name)
-      if (!format) throw invalid('candidate file format is not dwg/dxf')
-      const validated = validateDrawingBytes(fileName ?? task.name, buffer)
+      const validated = validateDrawingBytes(fileName, buffer)
       if (!validated.ok) throw invalid(validated.error)
-      fileRef = candidateFilePath(task.drawingId, candidateId, format)
+      fileRef = candidateFilePath(task.drawingId, candidateId, 'dxf')
       await writeBytesAtomically(fileRef, buffer)
-    }
-    if (source === 'whole-dxf' && (!fileRef || formatOf(fileName) !== 'dxf'))
-      throw invalid('DXF file required')
+    } else if (bytes !== undefined)
+      throw invalid('File bytes belong to whole-dxf candidates')
     if (source === 'structured') {
       const checked = validateChangeGroups(changes)
       if (!checked.ok)
@@ -1077,55 +997,6 @@ export function addCandidate({
   })
 }
 
-/** 结构化改动的操作白名单与保留对象守卫(采用前由 Host 再复核一遍)。 */
-export function validateChangeGroups(
-  changes: ChangeGroup[] | null | undefined
-) {
-  const errors: string[] = []
-  const groupIds = new Set<string>()
-  if (!Array.isArray(changes) || changes.length === 0) {
-    return { ok: false as const, errors: ['changes must be a non-empty array'] }
-  }
-  const ops = ['add', 'erase', 'move', 'rotate', 'setLayer']
-  for (const group of changes) {
-    if (!group || !Array.isArray(group.ops) || !group.ops.length) {
-      errors.push('each change group needs ops')
-      continue
-    }
-    if (!group.groupId || groupIds.has(group.groupId))
-      errors.push('Missing or duplicate groupId')
-    groupIds.add(group.groupId)
-    for (const op of group.ops) {
-      if (!ops.includes(op?.op)) {
-        errors.push(`unsupported op ${op?.op}`)
-        continue
-      }
-      if (op.op === 'add') {
-        if (!op.type) errors.push('add op needs a type')
-      } else if (!Array.isArray(op.objectIds) || !op.objectIds.length) {
-        errors.push(`${op.op} op needs objectIds`)
-      }
-      if (
-        op.op === 'move' &&
-        !(Number.isFinite(op.dx) && Number.isFinite(op.dy))
-      ) {
-        errors.push('move op needs numeric dx and dy')
-      }
-      if (
-        op.op === 'rotate' &&
-        (typeof op.angleDeg !== 'number' || !op.center)
-      ) {
-        errors.push('rotate op needs angleDeg and center')
-      }
-      if (op.op === 'setLayer' && typeof op.layer !== 'string') {
-        errors.push('setLayer op needs a layer name')
-      }
-    }
-    if (!group.intent) errors.push('each change group needs an intent')
-  }
-  return { ok: errors.length === 0, errors }
-}
-
 /** 破坏性操作不得命中任务保留对象(保留引用与锁定对象)。 */
 function preservedObjectIds(task: Task) {
   const preserved = new Set<string>(task.lockedObjectIds ?? [])
@@ -1134,6 +1005,39 @@ function preservedObjectIds(task: Task) {
     for (const id of ref.selection?.objectIds ?? []) preserved.add(id)
   }
   return preserved
+}
+
+/** The host independently checks the selection against the persisted candidate. */
+function selectCandidateGroups(
+  task: Task,
+  candidate: TaskCandidate,
+  ids?: string[] | null
+) {
+  const preserved = preservedObjectIds(task)
+  if (candidate.source === 'whole-dxf') {
+    if (preserved.size || task.refs.some(ref => ref.purpose === 'preserve'))
+      throw invalid('Unverifiable preserved geometry')
+    return null
+  }
+  if (!candidate.changes || (ids != null && !Array.isArray(ids)))
+    throw invalid('Invalid accepted groups')
+  const requested = ids ? new Set(ids) : null
+  const groups = requested
+    ? candidate.changes.filter(group => requested.has(group.groupId))
+    : candidate.changes
+  if (!groups.length || (ids && groups.length !== ids.length))
+    throw invalid('Invalid accepted groups')
+  for (const group of groups) {
+    for (const op of group.ops) {
+      const hit = op.objectIds?.filter(id => preserved.has(id))
+      if (hit?.length)
+        throw invalid(
+          `preserved objects would be modified: ${hit.join(', ')}`,
+          { preserved: hit }
+        )
+    }
+  }
+  return groups
 }
 
 export interface AdoptCandidateInput {
@@ -1216,35 +1120,7 @@ export function adoptCandidate({
         currentVersion: current
       })
     }
-    // 保留对象守卫:结构化/整图候选都不得命中保留项。
-    const accepted = Array.isArray(acceptedChangeIds)
-      ? (candidate.changes?.filter(group =>
-          acceptedChangeIds.includes(group.groupId)
-        ) ?? [])
-      : (candidate.changes ?? null)
-    if (
-      candidate.changes &&
-      (!accepted!.length ||
-        (acceptedChangeIds &&
-          accepted!.length !== new Set(acceptedChangeIds).size))
-    )
-      throw invalid('Invalid accepted groups')
-    const preserved = preservedObjectIds(task)
-    if (candidate.changes) {
-      const touched = new Set<string>()
-      for (const group of accepted!) {
-        for (const op of group.ops) {
-          for (const id of op.objectIds ?? []) touched.add(id)
-        }
-      }
-      const hit = [...preserved].filter(id => touched.has(id))
-      if (hit.length) {
-        throw invalid(
-          `preserved objects would be modified: ${hit.join(', ')}`,
-          { preserved: hit }
-        )
-      }
-    }
+    const accepted = selectCandidateGroups(task, candidate, acceptedChangeIds)
     return withMutationLock(`drawing:${task.drawingId}`, async () => {
       const drawing = await getDrawing(task.drawingId)
       if (!drawing) throw notFound(`drawing ${task.drawingId}`)
@@ -1256,25 +1132,23 @@ export function adoptCandidate({
           currentVersion: drawing.currentVersion
         })
       }
-      let content
+      // The viewer serializes structured edits as DXF, including DWG baselines.
+      const originalName = candidate.fileName ?? task.name
+      const outputName =
+        candidate.source === 'whole-dxf'
+          ? originalName
+          : (fileName ?? originalName.replace(/\.dwg$/i, '.dxf'))
+      const format = formatOf(outputName)
+      if (!format) throw invalid('drawing format unknown')
+      let content: Buffer
       if (candidate.source === 'structured' && bytes !== undefined) {
         content = asBuffer(bytes)
-        const validated = validateDrawingBytes(
-          fileName ?? candidate.fileName ?? task.name,
-          content
-        )
-        if (!validated.ok) throw invalid(validated.error)
       } else if (candidate.fileRef) {
         content = await readFile(candidate.fileRef)
-      } else {
-        throw invalid('candidate has no adoptable content')
-      }
+      } else throw invalid('candidate has no adoptable content')
+      const validated = validateDrawingBytes(outputName, content)
+      if (!validated.ok) throw invalid(validated.error)
       const nextVersion = drawing.currentVersion + 1
-      const format =
-        candidate.source === 'whole-dxf' && candidate.fileRef
-          ? extname(candidate.fileRef).replace('.', '')
-          : formatOf(fileName ?? task.name)
-      if (!format) throw invalid('drawing format unknown')
       const now = new Date().toISOString()
       // 先持久化并校验成果文件,再一次性登记版本并推进指针。
       await writeBytesAtomically(
@@ -1283,7 +1157,7 @@ export function adoptCandidate({
       )
       const versionRecord: DrawingVersion = {
         version: nextVersion,
-        fileName: fileName ?? candidate.fileName ?? task.name,
+        fileName: outputName,
         format,
         parentVersion: drawing.currentVersion,
         restoredFrom: null,
@@ -1463,7 +1337,8 @@ export interface TaskBrief {
   round: number
   requirement: string
   space: 'model'
-  units: null
+  units: number | null
+  currentLayer?: string
   target: {
     drawingId: string
     name: string
@@ -1495,7 +1370,11 @@ export async function taskBrief(
   const task = await readTaskOrThrow(taskId)
   if (task.sessionId !== sessionId)
     throw forbidden('task brief is session-scoped')
-  const drawing = (await getDrawing(task.drawingId))!
+  const drawing = await getDrawing(task.drawingId)
+  const baseline = drawing?.versions.find(
+    v => v.version === task.baselineVersion
+  )
+  if (!drawing || !baseline) throw notFound()
   return {
     type: 'cad-task-brief/v1',
     taskId: task.taskId,
@@ -1503,11 +1382,12 @@ export async function taskBrief(
     round: task.currentRound,
     requirement: task.requirement,
     space: 'model',
-    units: null,
+    units: task.units ?? null,
+    currentLayer: task.currentLayer,
     target: {
       drawingId: drawing.drawingId,
-      name: drawing.name,
-      format: drawing.format,
+      name: baseline.fileName,
+      format: baseline.format,
       baselineVersion: task.baselineVersion,
       currentVersion: drawing.currentVersion
     },

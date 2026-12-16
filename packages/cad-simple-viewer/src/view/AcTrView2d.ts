@@ -1139,9 +1139,10 @@ export class AcTrView2d extends AcEdBaseView {
     this.canvas.addEventListener(
       'contextmenu',
       e => {
+        const doc = AcApDocManager.instance.curDocument
         if (
-          AcApDocManager.instance.curDocument.editPolicy ||
-          AcApDocManager.instance.curDocument.openMode !== AcEdOpenMode.Write ||
+          (doc.editPolicy && !doc.editPolicy.allowDirectEditing) ||
+          doc.openMode !== AcEdOpenMode.Write ||
           this.isMouseSelectionGesture(e) ||
           this.isMouseNavigationGesture(e)
         ) {
@@ -1270,7 +1271,11 @@ export class AcTrView2d extends AcEdBaseView {
       {
         canWrite: () => {
           const doc = AcApDocManager.tryGetInstance()?.curDocument
-          return !!doc && !doc.editPolicy && doc.openMode >= AcEdOpenMode.Write
+          return (
+            !!doc &&
+            (!doc.editPolicy || doc.editPolicy.allowDirectEditing === true) &&
+            doc.openMode >= AcEdOpenMode.Write
+          )
         },
         getDatabase: () =>
           this._renderer.context.database ??
@@ -2189,10 +2194,7 @@ export class AcTrView2d extends AcEdBaseView {
 
           threeEntity.objectId = entity.objectId
           threeEntity.ownerId = entity.ownerId
-          threeEntity.layerName = this.ensureSceneLayer(
-            entity.layer,
-            overlayDb
-          )
+          threeEntity.layerName = this.ensureSceneLayer(entity.layer, overlayDb)
           threeEntity.visible = entity.visibility !== false
           if (
             threeEntity instanceof AcTrGroup &&
@@ -2690,9 +2692,8 @@ export class AcTrView2d extends AcEdBaseView {
         e.preventDefault()
         this.selectionSet.clear()
         this.selectionSet.add(entity.objectId)
-        const { acapBlockEditSession } = await import(
-          '../command/block/AcApBlockEditSession.js'
-        )
+        const { acapBlockEditSession } =
+          await import('../command/block/AcApBlockEditSession.js')
         acapBlockEditSession.setPreferredBlockName(blockName)
         if (AcApDocManager.instance.lookupGlobalCmd('bedit')) {
           AcApDocManager.instance.sendStringToExecute('bedit')
@@ -6390,17 +6391,15 @@ export class AcTrView2d extends AcEdBaseView {
             if (clipped) {
               childBoxes = clipped.boxes
               if (clipped.aggregate) {
-                textSpatial.aggregateSpatialBbox =
-                  spatial.aggregateSpatialBbox.clone().union(clipped.aggregate)
+                textSpatial.aggregateSpatialBbox = spatial.aggregateSpatialBbox
+                  .clone()
+                  .union(clipped.aggregate)
               }
             }
           }
           if (childBoxes.length > 0) {
             textSpatial.groupChildBoxes = childBoxes
-            if (
-              !spatial.spatialClip ||
-              spatial.spatialClip.inverted
-            ) {
+            if (!spatial.spatialClip || spatial.spatialClip.inverted) {
               textSpatial.aggregateSpatialBbox = spatial.aggregateSpatialBbox
                 .clone()
                 .union(unionGroupWcsChildBoxes(group))

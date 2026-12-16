@@ -33,7 +33,7 @@
         <el-icon :size="16"><Filter /></el-icon>
       </el-button>
       <span class="ml-layer-manager-toolbar-sep" aria-hidden="true" />
-      <div class="ml-layer-manager-toolbar-layer-actions">
+      <div v-if="!readOnly" class="ml-layer-manager-toolbar-layer-actions">
         <el-button
           text
           size="small"
@@ -77,15 +77,12 @@
     </div>
 
     <div class="ml-layer-manager-body">
-      <div
-        v-show="filterPanelVisible"
-        class="ml-layer-manager-filter-panel"
-      >
+      <div v-show="filterPanelVisible" class="ml-layer-manager-filter-panel">
         <div class="ml-layer-manager-filter-panel-header">
           <span class="ml-layer-manager-filters-title">
             {{ t('main.toolPalette.layerManager.filters') }}
           </span>
-          <div class="ml-layer-manager-filter-panel-actions">
+          <div v-if="!readOnly" class="ml-layer-manager-filter-panel-actions">
             <el-button
               text
               size="small"
@@ -125,6 +122,7 @@
 
       <div class="ml-layer-manager-list">
         <MlLayerTable
+          :readonly="readOnly"
           ref="layerTableRef"
           :layers="displayedLayers"
           :current-layer-name="currentLayerName"
@@ -143,16 +141,8 @@
 </template>
 
 <script setup lang="ts">
-import {
-  Filter,
-  FolderAdd,
-  Plus,
-  Search
-} from '@element-plus/icons-vue'
-import {
-  AcApDocManager,
-  AcApLayerService
-} from '@mlightcad/cad-simple-viewer'
+import { Filter, FolderAdd, Plus, Search } from '@element-plus/icons-vue'
+import { AcApDocManager, AcApLayerService } from '@mlightcad/cad-simple-viewer'
 import { AcCmColor, AcCmTransparency } from '@mlightcad/data-model'
 import {
   ElButton,
@@ -162,7 +152,7 @@ import {
   ElMessageBox,
   ElTree
 } from 'element-plus'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import {
@@ -200,6 +190,8 @@ interface FilterTreeNode {
 const DRAFT_CSS_COLOR = '#FFFFFF'
 
 const props = defineProps<Props>()
+// An embedded host can let reviewers inspect layers without changing the drawing.
+const readOnly = inject('mlcad.readOnlyLayers', ref(false))
 
 const {
   layers,
@@ -257,9 +249,7 @@ const currentLayerLabel = computed(() =>
   })
 )
 
-const toFilterTreeNodes = (
-  nodes: typeof filterTree
-): FilterTreeNode[] =>
+const toFilterTreeNodes = (nodes: typeof filterTree): FilterTreeNode[] =>
   nodes.map(node => ({
     id: node.id,
     label: node.name,
@@ -341,9 +331,7 @@ const selectedLayer = computed(
 watch(displayedLayers, rows => {
   if (
     selectedLayerName.value &&
-    !rows.some(
-      row => !row.isDraft && row.name === selectedLayerName.value
-    )
+    !rows.some(row => !row.isDraft && row.name === selectedLayerName.value)
   ) {
     selectedLayerName.value = null
   }
@@ -519,6 +507,7 @@ const cancelDraftLayer = () => {
 }
 
 const commitDraftLayer = () => {
+  if (readOnly.value) return cancelDraftLayer()
   if (cancellingDraft || committingDraft || !isDraftingNewLayer.value) return
 
   const name = draftLayerName.value.trim()
@@ -573,6 +562,10 @@ const commitDraftLayer = () => {
   }
 }
 
+watch(readOnly, locked => {
+  if (locked) cancelDraftLayer()
+})
+
 const handleNewLayer = () => {
   if (isDraftingNewLayer.value) {
     void focusDraftInput()
@@ -616,9 +609,12 @@ const handleDeleteLayer = () => {
 
   const result = new AcApLayerService(db).deleteLayer(layer.name)
   if (!result.ok) {
-    let message = t('main.toolPalette.layerManager.messages.layerDeleteFailed', {
-      name: layer.name
-    })
+    let message = t(
+      'main.toolPalette.layerManager.messages.layerDeleteFailed',
+      {
+        name: layer.name
+      }
+    )
     if (result.reason === 'layer_0') {
       message = t('main.toolPalette.layerManager.messages.cannotDeleteLayer0')
     } else if (result.reason === 'current_layer') {

@@ -20,7 +20,9 @@ import { callRoute, services } from './host-fixture.mjs'
 
 const home = await mkdtemp(join(tmpdir(), 'et-dsh-preview-'))
 process.env.DSH_HOME = home
-const { apply } = await import('../dist/package/index.js')
+const { apply } = process.env.ET_DSH_TEST_FONT
+  ? await import('../dist/browser-test/index.js')
+  : await import('../dist/package/index.js')
 const sessionId = 'preview'
 const drawings = [
   {
@@ -510,25 +512,17 @@ try {
 
   // 第二轮调整：先撤销整组（只看底稿），再重新采用。
   await page.evaluate(
-    async ({ taskId, drawingId, baselineVersion, candidateId, changes }) => {
+    candidateId =>
       document.querySelector('iframe').contentWindow.postMessage(
         {
           type: 'cad.preview-apply',
           requestId: 21,
-          changes,
+          candidateId,
           acceptedGroupIds: []
         },
         location.origin
-      )
-      return { taskId, drawingId, baselineVersion, candidateId, changes }
-    },
-    {
-      taskId: task.taskId,
-      drawingId: task.drawingId,
-      baselineVersion: task.baselineVersion,
-      candidateId: candidate.candidateId,
-      changes: candidate.changes
-    }
+      ),
+    candidate.candidateId
   )
   await page.waitForFunction(
     () =>
@@ -546,17 +540,17 @@ try {
     )
   )
   assert.equal(toggled.state.groups[0].accepted, false)
-  await page.evaluate(changes => {
+  await page.evaluate(candidateId => {
     document.querySelector('iframe').contentWindow.postMessage(
       {
         type: 'cad.preview-apply',
         requestId: 22,
-        changes,
+        candidateId,
         acceptedGroupIds: ['g-lights']
       },
       location.origin
     )
-  }, candidate.changes)
+  }, candidate.candidateId)
   await page.waitForFunction(
     () =>
       window.messages.some(
@@ -715,6 +709,16 @@ try {
   await viewer.getByText('Home', { exact: true }).first().click()
   await native('line').waitFor()
   assert.ok(await native('line').isDisabled())
+  await native('layer').click()
+  await viewer.locator('.ml-layer-table').waitFor()
+  assert.equal(
+    await viewer
+      .locator('.ml-layer-manager-toolbar-layer-actions button:enabled')
+      .count(),
+    0,
+    'Preview must not edit the layer table'
+  )
+  await viewer.locator('.ml-tool-palette-action-close:visible').first().click()
   await manualButton('edit').click()
   await native('line').waitFor()
   for (const label of [
@@ -727,13 +731,13 @@ try {
   ]) {
     await viewer.getByText(label, { exact: true }).first().waitFor()
   }
-  assert.equal(await viewer.getByText('AI', { exact: true }).count(), 0)
+  assert.ok(await manualButton('ai').isVisible())
   await viewer.getByText('Measurement', { exact: true }).first().click()
   await native('tool-measure-distance').waitFor()
   await viewer.getByText('Home', { exact: true }).first().click()
   await native('layer').click()
-  await viewer.locator('.et-doc-drawer').waitFor()
-  await viewer.locator('.et-doc-drawer .el-drawer__close-btn').click()
+  await viewer.locator('.ml-layer-table').waitFor()
+  await viewer.locator('.ml-tool-palette-action-close:visible').first().click()
   await viewer.locator('.et-doc-drawer').waitFor({ state: 'hidden' })
   await native('line').waitFor()
   const layers = viewer.locator('.ml-layer-select .el-select')
@@ -758,17 +762,14 @@ try {
     await viewer.locator('.et-doc-dialog [data-action=submit]').click()
     await viewer.locator('.et-doc-dialog').waitFor({ state: 'hidden' })
   }
-  await native('move').click()
-  await viewer
-    .locator('.manual-toolbar [role=status]')
-    .filter({ hasText: /layer/i })
-    .waitFor()
+  assert.ok(await native('move').isEnabled())
+  const initialLayer = await layers.innerText()
   await line()
-  await layers.getByText('手工修改', { exact: true }).waitFor()
+  assert.equal(await layers.innerText(), initialLayer)
   await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').click()
   await viewer.locator('.manual-toolbar [data-action=save]:disabled').waitFor()
   await viewer.locator('.ml-ribbon-tabs-after [data-action=redo]').click()
-  await manualButton('save').click()
+  await page.keyboard.press('Control+s')
   await viewer.locator('.et-doc-dialog textarea').fill('manual line')
   await viewer.locator('.et-doc-dialog [data-action=submit]').click()
   await page.waitForFunction(() =>
@@ -793,7 +794,7 @@ try {
   )
   await saveCopy('result.dxf')
   await page.unroute('**/drawings/check-name')
-  await manualButton('copy').click()
+  await page.keyboard.press('Control+Shift+s')
   await viewer.locator('.et-doc-dialog input').fill('result')
   await viewer
     .locator('.et-doc-dialog [role=alert]')
@@ -859,7 +860,7 @@ try {
   )
   assert.match(
     await readFile(join(home, 'drawings', 'result.dxf'), 'utf8'),
-    /手工修改|\\U\+624B/i
+    /\bLINE\b/i
   )
   await manualButton('exit').click()
   await manualButton('edit').waitFor()
@@ -874,7 +875,8 @@ try {
   fixture.clayer = '墙体'
   for (const [layer, y] of [
     ['墙体', 0],
-    ['门窗', 2]
+    ['门窗', 2],
+    ['手工修改', 1]
   ]) {
     const line = new AcDbLine({ x: 0, y, z: 0 }, { x: 10, y, z: 0 })
     line.layer = layer
@@ -916,9 +918,9 @@ try {
   await selectLayer('墙体')
   await line()
   await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').click()
-  await selectLayer('Create automatically')
+  await selectLayer('门窗')
   await line()
-  await layers.getByText('手工修改-3', { exact: true }).waitFor()
+  await layers.getByText('门窗', { exact: true }).waitFor()
   await selectLayer('墙体')
   const selectAllVisible = async () => {
     const box = await canvas.boundingBox()
@@ -928,6 +930,7 @@ try {
     await page.mouse.up()
   }
   await selectAllVisible()
+  assert.equal(await confirmBar.isVisible(), false)
   await native('move').click()
   await canvas.click({ position: { x: 80, y: 110 } })
   await canvas.click({ position: { x: 84, y: 114 } })
@@ -947,13 +950,10 @@ try {
     'dxf'
   )
   const entities = [...filtered.tables.blockTable.modelSpace.newIterator()]
-  const preserved = entities.find(entity => entity.layer === '门窗')
-  assert.equal(preserved.startPoint.y, 2)
+  const preserved = entities.find(entity => entity.layer === '手工修改')
+  assert.equal(preserved.startPoint.y, 1)
   assert.equal(preserved.endPoint.x, 10)
-  assert.deepEqual(
-    entities.map(e => e.layer).sort(),
-    ['手工修改-3', '门窗'].sort()
-  )
+  assert.deepEqual(entities.map(e => e.layer).sort(), ['手工修改'])
   assert.equal(filtered.tables.layerTable.getAt('手工修改').isLocked, true)
   assert.equal(filtered.tables.layerTable.getAt('手工修改-2').isFrozen, true)
   // 从原附件重进，模拟旧宿主固定返回 V1。必须读入最新 V4，再保存 V5。
@@ -1015,7 +1015,7 @@ try {
   await saveCopy('recovered')
   assert.match(
     await readFile(join(home, 'drawings', 'recovered.dxf'), 'utf8'),
-    /手工修改|\\U\+624B/i
+    /\bLINE\b/i
   )
   const reads = []
   page.on('request', request => {
@@ -1042,7 +1042,11 @@ try {
   await manualButton('edit').click()
   await line()
   await manualButton('exit').click()
-  await viewer.locator('.et-confirm .el-button--primary').click()
+  await viewer.locator('.et-confirm [data-action=cancel]').click()
+  await viewer.locator('.et-confirm').waitFor({ state: 'hidden' })
+  assert.ok(await manualButton('save').isEnabled())
+  await manualButton('exit').click()
+  await viewer.locator('.et-confirm [data-action=discard]').click()
   await manualButton('edit').waitFor()
   assert.equal(
     reads.length,
@@ -1063,6 +1067,44 @@ try {
     return [...db.tables.blockTable.modelSpace.newIterator()].length
   }
   assert.equal(await countLines('after-discard'), await countLines('recovered'))
+  await line()
+  await manualButton('exit').click()
+  await viewer.locator('.et-confirm .el-button--primary').click()
+  await manualButton('edit').waitFor()
+  await viewer.locator('.et-version').filter({ hasText: 'V2' }).waitFor()
+  await setWidth(1200)
+  await manualButton('edit').click()
+  await selectAllVisible()
+  assert.equal(await confirmBar.isVisible(), false)
+  await canvas.click({ button: 'right', position: { x: 120, y: 120 } })
+  await confirmBar.waitFor({ timeout: 5000 })
+  await page.keyboard.press('Escape')
+  await line()
+  await selectAllVisible()
+  await manualButton('ai').click()
+  await viewer.locator('.et-doc-dialog [data-action=submit]').click()
+  await manualButton('edit').waitFor()
+  await viewer.locator('.et-version').filter({ hasText: 'V3' }).waitFor()
+  await confirmBar.waitFor({ timeout: 5000 })
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.panel' && m.name === 'ai')
+  )
+  await page.evaluate(() =>
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.preview-apply',
+        candidateId: 'inactive',
+        acceptedGroupIds: [],
+        requestId: 90
+      },
+      location.origin
+    )
+  )
+  await page.waitForFunction(() =>
+    window.messages.some(
+      m => m.type === 'cad.preview-failed' && m.requestId === 90
+    )
+  )
   console.log(
     'Manual drawing survived undo, redo, version save and named workspace export.'
   )

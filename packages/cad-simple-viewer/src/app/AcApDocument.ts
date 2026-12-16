@@ -29,6 +29,8 @@ import { AcApOpenDatabaseOptions } from './AcApOpenDatabaseOptions.js'
 
 /** 嵌入式编辑器可按文档限制命令和目标图层。 */
 export interface AcApEditPolicy {
+  /** Opt into native grips, context menus and UCS editing under a host command policy. */
+  readonly allowDirectEditing?: boolean
   allowCommand(name: string): boolean
   filterSelection(ids: AcDbObjectId[]): AcDbObjectId[]
   prepareEntity(entity: AcDbEntity): void

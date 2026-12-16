@@ -4,13 +4,10 @@
  * 打开底稿不可变版本的独立副本,按已接受改动组在其上重算;
  * 用户逐组取舍后导出 DXF,再通过 Host 采用接口登记版本。
  */
-import type {
-  AcApDocManager,
-  AcApDocument,
-  AcTrView2d
-} from '@mlightcad/cad-simple-viewer'
+import type { AcApDocManager, AcApDocument } from '@mlightcad/cad-simple-viewer'
 import { AcEdOpenMode } from '@mlightcad/cad-simple-viewer'
 
+import { validateChangeGroups } from '../host/change-schema.ts'
 import type { ChangeGroup } from './changes.ts'
 import { applyChanges, exportDxfBytes } from './changes.ts'
 
@@ -26,7 +23,7 @@ interface Baseline {
   bytes: ArrayBuffer
   fileName: string
   drawingId: string
-  candidateId: string | undefined
+  candidateId: string
 }
 
 export class CadPreviewSession {
@@ -56,14 +53,18 @@ export class CadPreviewSession {
     drawingId,
     baselineVersion,
     fileName,
-    candidateId
+    candidateId,
+    changes
   }: {
     drawingId: string
     baselineVersion: number
     fileName: string
-    candidateId?: string
+    candidateId: string
+    changes: ChangeGroup[]
   }) {
     if (this.doc) await this.close()
+    if (!validateChangeGroups(changes).ok) throw Error('Invalid preview')
+    this.changes = changes
     const response = await fetch(
       `../drawings/${encodeURIComponent(drawingId)}/versions/${baselineVersion}?session=${encodeURIComponent(
         new URLSearchParams(location.search).get('session') ?? ''
@@ -81,7 +82,7 @@ export class CadPreviewSession {
   }
 
   /** CAD 导入会转移缓冲区,每次取舍都从原始字节创建独立副本。 */
-  async openCopy() {
+  private async openCopy() {
     if (this.doc) await this.close()
     const { bytes, fileName, drawingId, candidateId } = this.baseline
     const options = await this.manager.resolveOpenDocumentDefaults()
@@ -99,27 +100,40 @@ export class CadPreviewSession {
     return this.attachmentId
   }
 
-  /** 按给定改动与已接受组在工作副本上重算。 */
+  /** 取舍只能改变当前候选的组选择，不能替换方案内容。 */
   async apply(
-    changes: ChangeGroup[] | null | undefined,
-    acceptedGroupIds: string[] | null | undefined
+    candidateId: string,
+    acceptedGroupIds = this.changes.map(group => group.groupId)
   ) {
-    if (this.hasPreview) await this.openCopy()
-    this.changes = changes ?? []
-    this.acceptedGroupIds = acceptedGroupIds ?? []
     this.exportable = false
+    const ids = new Set(this.changes.map(group => group.groupId))
+    if (
+      !this.active ||
+      candidateId !== this.baseline.candidateId ||
+      new Set(acceptedGroupIds).size !== acceptedGroupIds.length ||
+      acceptedGroupIds.some(id => !ids.has(id))
+    )
+      throw Error('Invalid preview selection')
+    const view = this.manager.curView
+    const camera =
+      this.hasPreview && view.isPlanView()
+        ? { center: view.center, zoom: view.internalCamera.zoom }
+        : null
+    if (this.hasPreview) {
+      await this.openCopy()
+      if (camera) this.manager.curView.flyTo(camera.center, camera.zoom)
+    }
+
+    this.acceptedGroupIds = acceptedGroupIds
     this.hasPreview = true
     const result = applyChanges(
       this.doc!.database,
       this.changes,
       this.acceptedGroupIds
     )
-    this.exportable = !result.failed.length && !!result.applied.length
-    ;(
-      this.manager.curView as
-        | (AcTrView2d & { zoomToFitSmart?: () => void })
-        | undefined
-    )?.zoomToFitSmart?.()
+    this.exportable =
+      result.applied.length > 0 &&
+      result.applied.length === acceptedGroupIds.length
     return {
       groups: this.changes.map(group => ({
         groupId: group.groupId,

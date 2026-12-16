@@ -21,13 +21,38 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true,
     "noEmit": true,
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "paths": {
+      "@mlightcad/cad-simple-viewer": [
+        "../cad-simple-viewer/src/index.ts"
+      ],
+      "@mlightcad/three-renderer": [
+        "../three-renderer/src/index.ts"
+      ],
+      "@mlightcad/cad-simple-viewer/file-open-panel": [
+        "../cad-simple-viewer/src/file-open-panel.ts"
+      ],
+      "@mlightcad/cad-svg-converter": [
+        "../cad-svg-converter/src/index.ts"
+      ],
+      "@mlightcad/*/register": [
+        "../*/typings/register.d.ts",
+        "../*/src/register.ts"
+      ],
+      "@mlightcad/*": [
+        "../*/src/index.ts"
+      ]
+    }
   },
   "include": [
     "index.ts",
     "client.ts",
     "host/**/*.ts",
     "viewer/**/*.ts",
-    "viewer/**/*.d.ts"
+    "viewer/**/*.d.ts",
+    "client/**/*.ts",
+    "../cad-google-drive-plugin/src/googleApis.d.ts",
+    "viewer/**/*.vue",
+    "../cad-editor/src/svg/svg.d.ts"
   ]
 }

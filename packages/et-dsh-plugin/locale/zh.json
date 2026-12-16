@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "CAD 图纸预览",
-    "description": "在 DeepSeek Harness 会话侧栏用 MLightCAD 查看 DWG 和 DXF 图纸。"
+    "title": "CAD 图纸",
+    "description": "在 DeepSeek Harness 侧栏预览和编辑 DWG、DXF 图纸，与智能体协作并审核改图方案。"
   }
 }

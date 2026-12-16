@@ -330,13 +330,6 @@ const ribbonLineWeight = ref<AcGiLineWeight | undefined>(AcGiLineWeight.ByLayer)
 const embeddedRibbon = injectViewer<{
   canEditDrawing(name: string): boolean
 } | null>('mlcad.embeddedRibbon', null)
-const layerTarget = injectViewer<{
-  readonly name: string
-  readonly automatic: string
-  readonly blocked: boolean
-  choose(name: string): void
-  manage(): void
-}>('mlcad.layerTarget')
 const ribbonDisplayedLayerName = ref('')
 const activeRibbonTabId = ref('home')
 watch(
@@ -2611,33 +2604,13 @@ const buildBaseTabs = (
                   props: {
                     width: 'full',
                     component: MlLayerSelect,
-                    componentProps:
-                      props.embeddedEditing && layerTarget
-                        ? {
-                            targetOnly: true,
-                            modelValue: layerTarget.name || '*auto',
-                            options: [
-                              {
-                                value: '*auto',
-                                name: layerTarget.automatic,
-                                cssColor: 'transparent',
-                                isOn: true,
-                                isLocked: false,
-                                isFrozen: false
-                              },
-                              ...ribbonLayerOptions.value
-                            ],
-                            disabled: layerTarget.blocked,
-                            'onUpdate:modelValue': (name: string) =>
-                              layerTarget.choose(name === '*auto' ? '' : name)
-                          }
-                        : {
-                            modelValue: ribbonDisplayedLayerName.value,
-                            options: ribbonLayerOptions.value,
-                            disabled: ribbonLayerOptions.value.length === 0,
-                            'onUpdate:modelValue': handleRibbonLayerChange,
-                            onLayerStateToggle: handleRibbonLayerStateToggle
-                          }
+                    componentProps: {
+                      modelValue: ribbonDisplayedLayerName.value,
+                      options: ribbonLayerOptions.value,
+                      disabled: ribbonLayerOptions.value.length === 0,
+                      'onUpdate:modelValue': handleRibbonLayerChange,
+                      onLayerStateToggle: handleRibbonLayerStateToggle
+                    }
                   }
                 },
                 {
@@ -2756,7 +2729,7 @@ const buildBaseTabs = (
               items: [
                 {
                   id: 'entity-color',
-                  disabled: !!embeddedRibbon,
+                  disabled: !!embeddedRibbon && !props.embeddedEditing,
                   type: 'custom',
                   size: 'small',
                   tooltip: ribbonTooltips.propertyColor,
@@ -2772,7 +2745,7 @@ const buildBaseTabs = (
                 },
                 {
                   id: 'entity-line-weight',
-                  disabled: !!embeddedRibbon,
+                  disabled: !!embeddedRibbon && !props.embeddedEditing,
                   type: 'custom',
                   size: 'small',
                   tooltip: ribbonTooltips.propertyLineWeight,
@@ -2787,7 +2760,7 @@ const buildBaseTabs = (
                 },
                 {
                   id: 'entity-line-type',
-                  disabled: !!embeddedRibbon,
+                  disabled: !!embeddedRibbon && !props.embeddedEditing,
                   type: 'custom',
                   size: 'small',
                   tooltip: ribbonTooltips.propertyLineType,
@@ -3640,7 +3613,7 @@ const buildBaseTabs = (
   return markComponentConfigRaw(applyOpenModeTabVisibility(tabs, openMode))
 }
 
-// Keep the native layout stable when a preview becomes a single-layer draft.
+// Keep the native layout stable across document mode changes.
 function applyEmbeddedPermissions(
   tabs: RibbonTabModel[],
   commands: ReadonlyMap<string, string>
@@ -3654,7 +3627,7 @@ function applyEmbeddedPermissions(
       group.collections?.flatMap(collection => collection.items) ?? []
     for (const item of items) {
       const command = commands.get(item.id)
-      if (!props.embeddedEditing) item.disabled = true
+      if (!props.embeddedEditing) item.disabled = item.id !== 'cmd-layer'
       else if (
         command &&
         command !== 'layer' &&
@@ -4013,7 +3986,7 @@ const fileMenuItems = computed<FileMenuItemModel[]>(() => {
     }
   )
   // The host owns opening and closing documents during a draft.
-  return props.embeddedEditing
+  return props.embeddedEditing || embeddedRibbon
     ? items.filter(item => !['QNew', 'Open', 'Quit'].includes(item.id))
     : items
 })
@@ -4031,10 +4004,6 @@ const handleRibbonItemClick = (payload: {
   itemId: string
 }) => {
   if (isRibbonDisabled.value) return
-  if (props.embeddedEditing && layerTarget && payload.itemId === 'cmd-layer') {
-    if (!layerTarget.blocked) layerTarget.manage()
-    return
-  }
   if (handleHatchItem(payload.itemId)) return
   if (handleMTextItem(payload.itemId)) return
   const pluginAction = ribbonData.value.pluginActions.get(payload.itemId)
@@ -4228,7 +4197,7 @@ const handleFileMenuSelect = async (command: unknown) => {
       </template>
     </ml-ribbon>
     <ml-ribbon-file-name
-      v-if="!embeddedEditing && !layerTarget"
+      v-if="!embeddedEditing && !embeddedRibbon"
       :container-el="ribbonContainerRef"
     />
     <ml-character-map-dialog

@@ -16,7 +16,8 @@
     "index.ts",
     "client.ts",
     "host/**/*.ts",
-    "viewer/draft-file.ts"
+    "viewer/draft-file.ts",
+    "client/**/*.ts"
   ],
   "exclude": [
     "viewer/main.ts",

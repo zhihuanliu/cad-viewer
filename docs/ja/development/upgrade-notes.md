@@ -6,6 +6,10 @@ title: 'リリース別アップグレード変更履歴'
 
 本書は `@mlightcad/cad-simple-viewer`、`@mlightcad/cad-editor` および関連パッケージの公開 API とモジュールのアップグレード変更をリリースごとに記録します。パッケージ一式を対象バージョンへアップグレードする手順は[同期アップグレードガイド](./upgrade-guide)を参照してください。
 
+## Latest — 埋め込み CAD 編集
+
+コマンドポリシーで標準のグリップ、コンテキストメニュー、UCS 操作を使う場合は `AcApEditPolicy.allowDirectEditing` を `true` にします。既存の制限は既定で維持されます。DSH は現在の画層を使用します。基準版を変更したら参照を選択し直してください。
+
 ## Latest: ACEX スナップショット v5 頂点色
 
 ::: info ACEX スナップショット schema v5

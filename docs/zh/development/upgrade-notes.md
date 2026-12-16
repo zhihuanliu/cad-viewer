@@ -6,6 +6,10 @@ title: '版本升级变更记录'
 
 本文按发布版本记录 `@mlightcad/cad-simple-viewer`、`@mlightcad/cad-editor` 及相关包的公开 API 与模块升级变更。如何把整组包一起升级到目标版本，见[同步升级指南](./upgrade-guide)。
 
+## Latest — 嵌入式 CAD 编辑
+
+使用命令策略时，可将 `AcApEditPolicy.allowDirectEditing` 设为 `true`，启用原生夹点、右键菜单和 UCS 控件。已有策略默认保留原有限制。DSH 现在沿用当前图层，切换任务底稿后请重新选取引用。
+
 ## Latest：ACEX 快照 v5 顶点色
 
 ::: info ACEX 快照 schema v5

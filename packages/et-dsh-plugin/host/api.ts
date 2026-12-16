@@ -5,13 +5,12 @@
  * 任务相关内容按来源会话鉴权,已采用版本与恢复按工作区可见。
  */
 import { createHash } from 'node:crypto'
-import { extname } from 'node:path'
 import { readdir } from 'node:fs/promises'
+import { extname } from 'node:path'
 import { join } from 'node:path'
 
 import { authorize, readScopedFile, workspaceOf } from './access.js'
 import { readAttachmentIndex } from './attachments.js'
-import { generateStructuredCandidate } from './test-extension.js'
 import type { DshHostContext, FileAttachmentRef, Peer } from './types.js'
 import type {
   AddCandidateInput,
@@ -34,10 +33,10 @@ import {
   listTasks,
   publicDrawing,
   publishWorkspaceDrawing,
-  registerDrawing,
-  saveManualVersion,
   rebaseTask,
+  registerDrawing,
   restoreVersion,
+  saveManualVersion,
   taskBrief,
   VaultError
 } from './vault.js'
@@ -446,6 +445,15 @@ function apiRoutes(ctx: DshHostContext) {
                   peer,
                   request.signal
                 ),
+                baselineVersion:
+                  body.drawingId && typeof body.baselineVersion === 'number'
+                    ? body.baselineVersion
+                    : undefined,
+                units:
+                  typeof body.units === 'number' && Number.isInteger(body.units)
+                    ? body.units
+                    : undefined,
+                currentLayer: decodeField(body.currentLayer) || undefined,
                 requirement: decodeField(body?.requirement),
                 refs: body?.refs as CreateTaskInput['refs']
               })
@@ -490,6 +498,10 @@ function apiRoutes(ctx: DshHostContext) {
             const task = await addTaskRef({
               taskId,
               sessionId: decodeField(body?.sessionId),
+              baselineVersion:
+                typeof body.baselineVersion === 'number'
+                  ? body.baselineVersion
+                  : undefined,
               purpose: decodeField(body?.purpose),
               selection: body?.selection as TaskRefSelection,
               sourceAttachmentId: decodeField(body?.sourceAttachmentId),
@@ -555,7 +567,13 @@ function apiRoutes(ctx: DshHostContext) {
             })
             return json(200, { version })
           }
-          if (segments[3] === 'ext' && segments[4] === 'generate') {
+          if (
+            process.env.ET_DSH_ENABLE_TEST_EXTENSION === '1' &&
+            segments[3] === 'ext' &&
+            segments[4] === 'generate'
+          ) {
+            const { generateStructuredCandidate } =
+              await import('./test-extension.js')
             if (method !== 'POST') return json(405, { error: 'method' })
             const body = payload ?? {}
             const round = Number(body?.round)

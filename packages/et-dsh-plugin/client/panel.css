@@ -1,0 +1,225 @@
+.et-cad-files {
+  display: grid;
+  gap: 4px;
+  max-height: 36vh;
+  overflow: auto;
+}
+.et-cad-files button {
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 6px 8px;
+  background: transparent;
+  color: inherit;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.et-cad-files button:hover,
+.et-cad-files button[aria-current='true'] {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.et-cad-files input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2, #aaa);
+  background: inherit;
+  color: inherit;
+  padding: 6px;
+  border-radius: 6px;
+}
+.et-cad-draft-toolbar {
+  padding: 10px 12px 9px;
+  border-bottom: 1px solid
+    var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 13%, Canvas));
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  font-size: 12px;
+  line-height: 1.5;
+  flex: none;
+  min-width: 0;
+}
+.et-cad-toolbar-note {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(
+    --dsw-alias-label-secondary,
+    color-mix(in srgb, CanvasText 72%, Canvas)
+  );
+  overflow-wrap: anywhere;
+}
+.et-cad-toolbar-note[data-tone='feedback'] {
+  color: inherit;
+}
+.et-cad-toolbar-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.et-cad-task-card {
+  flex: none;
+  max-height: 46%;
+  overflow: auto;
+  padding: 10px 12px;
+  border-bottom: 1px solid
+    var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 13%, Canvas));
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  font-size: 12px;
+  line-height: 1.5;
+  min-width: 0;
+}
+.et-cad-task-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.et-cad-task-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.et-cad-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+  white-space: nowrap;
+}
+.et-cad-badge[data-tone='accent'] {
+  background: #315fdb1a;
+  color: #315fdb;
+}
+.et-cad-badge[data-tone='warn'] {
+  background: #c2410c1a;
+  color: #c2410c;
+}
+.et-cad-task-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.et-cad-task-button {
+  box-sizing: border-box;
+  padding: 3px 10px;
+  border: 1px solid
+    var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 20%, Canvas));
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.et-cad-task-button:hover {
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+.et-cad-task-button[data-kind='primary'] {
+  background: CanvasText;
+  border-color: transparent;
+  color: Canvas;
+  font-weight: 600;
+}
+.et-cad-task-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.et-cad-ref-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  min-width: 0;
+}
+.et-cad-purpose-tag {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-weight: 600;
+}
+.et-cad-purpose-tag[data-purpose='target'] {
+  background: #b453091a;
+  color: #b45309;
+}
+.et-cad-purpose-tag[data-purpose='reference'] {
+  background: #0369a11a;
+  color: #0369a1;
+}
+.et-cad-purpose-tag[data-purpose='preserve'] {
+  background: #15803d1a;
+  color: #15803d;
+}
+.et-cad-ref-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.et-cad-candidate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.et-cad-candidate-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 60px;
+}
+.et-cad-section-label {
+  margin-top: 8px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+.et-cad-history-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.et-cad-history-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+  opacity: 0.75;
+}
+.et-cad-conflict-box {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid #c2410c55;
+  border-radius: 10px;
+  background: #c2410c12;
+}
+.et-cad-task-select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 28px;
+  padding-inline: 8px;
+  margin-top: 4px;
+  border: 1px solid
+    var(--dsw-alias-border-l3, color-mix(in srgb, CanvasText 20%, Canvas));
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base, Canvas);
+  color: inherit;
+  font: inherit;
+}
+.et-cad-compare-box {
+  margin-top: 6px;
+  border-top: 1px dashed
+    var(--dsw-alias-border-l2, color-mix(in srgb, CanvasText 13%, Canvas));
+  padding-top: 6px;
+}

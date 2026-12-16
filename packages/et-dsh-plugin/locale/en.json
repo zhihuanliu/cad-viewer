@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "CAD Drawing Preview",
-    "description": "Preview DWG and DXF drawings with MLightCAD in the DeepSeek Harness sidebar."
+    "title": "CAD Drawings",
+    "description": "Preview and edit DWG and DXF drawings in the DeepSeek Harness sidebar, collaborate with an agent and review proposed changes."
   }
 }

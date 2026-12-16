@@ -1,35 +1,38 @@
 /** 工作区图纸登记、版本条件采用、幂等、恢复、对比与任务权限的单元测试。 */
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import process from 'node:process'
 import { test } from 'node:test'
 
 import {
-  VaultError,
   addCandidate,
   addTaskRef,
   adoptCandidate,
   compareVersions,
   createTask,
   getDrawing,
-  publicDrawing,
   getTask,
   getVersionFile,
   importLegacyWorkspace,
   inWorkspace,
   listDrawings,
+  publicDrawing,
   publishWorkspaceDrawing,
   rebaseTask,
   registerDrawing,
   restoreVersion,
   saveManualVersion,
   taskBrief,
-  validateDrawingBytes
+  validateDrawingBytes,
+  VaultError
 } from '../dist/package/host/vault.js'
 
-const SMALL_DXF = `0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n`
-const V2_DXF = `0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOBJECT\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n`
+const SMALL_DXF = '0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n'
+const V2_DXF =
+  '0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOBJECT\n10\n0.0\n20\n0.0\n11\n10.0\n21\n0.0\n0\nENDSEC\n0\nEOF\n'
 
 async function withHome(run) {
   const home = await mkdtemp(join(tmpdir(), 'et-dsh-vault-'))
@@ -587,6 +590,19 @@ test('structured candidates validate ops and preserve references from destructiv
       ],
       summary: '删除旧对象'
     })
+    for (const acceptedChangeIds of [['g2', 'g2'], ['g2', 'unknown'], []]) {
+      await assert.rejects(
+        adoptCandidate({
+          taskId: task.taskId,
+          sessionId: 's1',
+          candidateId: clean.candidateId,
+          acceptedChangeIds,
+          bytes: V2_DXF,
+          fileName: 'site-exported.dxf'
+        }),
+        { code: 'invalid' }
+      )
+    }
     const adopted = await adoptCandidate({
       taskId: task.taskId,
       sessionId: 's1',
@@ -685,5 +701,132 @@ test('compare surfaces structured diffs only when reliable data exists', () =>
     await assert.rejects(
       taskBrief(task.taskId, 'stranger'),
       error => error instanceof VaultError && error.code === 'forbidden'
+    )
+  }))
+
+test('whole-file adoption cannot silently discard protected geometry', () =>
+  withHome(async () => {
+    const sessionId = 'review'
+    const task = await createTask({
+      sessionId,
+      name: 'a.dxf',
+      source: { attachmentId: 'a' },
+      readBytes: readBytes(V2_DXF)
+    })
+    const args = { sessionId, taskId: task.taskId }
+    await addTaskRef({
+      ...args,
+      purpose: 'preserve',
+      selection: { objectIds: ['AB'] }
+    })
+    const c = await addCandidate({
+      ...args,
+      source: 'whole-dxf',
+      fileName: 'empty.dxf',
+      bytes: SMALL_DXF
+    })
+    await assert.rejects(
+      adoptCandidate({ ...args, candidateId: c.candidateId }),
+      { code: 'invalid' }
+    )
+    assert.equal((await getDrawing(task.drawingId)).currentVersion, 1)
+  }))
+test('agent references and file metadata follow the immutable baseline', () =>
+  withHome(async () => {
+    const sessionId = 'review'
+    const task = await createTask({
+      sessionId,
+      name: 'a.dwg',
+      units: 4,
+      currentLayer: 'WALL',
+      source: { attachmentId: 'a' },
+      readBytes: readBytes('AC102700000000')
+    })
+    const args = { sessionId, taskId: task.taskId }
+    await addTaskRef({
+      ...args,
+      purpose: 'target',
+      selection: { objectIds: ['AB'] }
+    })
+    await saveManualVersion(
+      task.drawingId,
+      1,
+      sessionId,
+      'manual',
+      Buffer.from(V2_DXF)
+    )
+    assert.equal((await taskBrief(task.taskId, sessionId)).target.format, 'dwg')
+    const before = await taskBrief(task.taskId, sessionId)
+    assert.equal(before.units, 4)
+    assert.equal(before.currentLayer, 'WALL')
+    await rebaseTask({ ...args, baselineVersion: 2 })
+    await assert.rejects(
+      addTaskRef({
+        ...args,
+        baselineVersion: 1,
+        purpose: 'target',
+        selection: { objectIds: ['AB'] }
+      }),
+      { code: 'conflict' }
+    )
+    const brief = await taskBrief(task.taskId, sessionId)
+    assert.equal(brief.target.format, 'dxf')
+    assert.equal(brief.target.name, 'a.dxf')
+    assert.deepEqual(brief.refs, [])
+    assert.equal(brief.units, null)
+    assert.equal(brief.currentLayer, undefined)
+    await assert.rejects(
+      addCandidate({
+        ...args,
+        source: 'structured',
+        changes: [
+          {
+            groupId: 'bad',
+            intent: 'add',
+            ops: [
+              {
+                op: 'add',
+                type: 'rectangle',
+                data: { corner1: {}, corner2: { x: 1, y: 2 } }
+              }
+            ]
+          }
+        ]
+      }),
+      { code: 'invalid' }
+    )
+  }))
+
+test('adoption uses the exported DXF name and format on a DWG baseline', () =>
+  withHome(async () => {
+    const sessionId = 'review'
+    const task = await createTask({
+      sessionId,
+      name: 'floor.dwg',
+      source: { attachmentId: 'original' },
+      readBytes: readBytes('AC102700000000')
+    })
+    const args = { taskId: task.taskId, sessionId }
+    const candidate = await addCandidate({
+      ...args,
+      source: 'structured',
+      changes: [
+        {
+          groupId: 'g',
+          intent: 'move',
+          ops: [{ op: 'move', objectIds: ['AA'], dx: 2, dy: 0 }]
+        }
+      ]
+    })
+    const result = await adoptCandidate({
+      ...args,
+      candidateId: candidate.candidateId,
+      bytes: V2_DXF
+    })
+    assert.equal(result.fileName, 'floor.dxf')
+    const drawing = await getDrawing(task.drawingId)
+    assert.deepEqual(
+      drawing.versions.map(v => v.format),
+      ['dwg', 'dxf']
     )
   }))

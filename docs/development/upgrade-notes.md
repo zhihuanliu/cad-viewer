@@ -6,6 +6,10 @@ title: 'Release Upgrade Notes'
 
 This page records public API and module-level upgrade changes for `@mlightcad/cad-simple-viewer`, `@mlightcad/cad-editor`, and related packages, organized by release. For how to move the whole package set to a target version, see the [Synchronized Upgrade Guide](./upgrade-guide).
 
+## Latest — Embedded CAD editing
+
+Set `AcApEditPolicy.allowDirectEditing` to `true` to enable native grips, context menus and UCS controls under a command policy. Existing policies keep the previous restrictions by default. DSH now uses the native current layer. Re-select references when switching task baselines.
+
 ## Latest: ACEX snapshot v5 vertex colours
 
 ::: info ACEX snapshot schema v5

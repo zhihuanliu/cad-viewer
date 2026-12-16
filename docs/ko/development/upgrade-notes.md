@@ -6,6 +6,10 @@ title: '릴리스별 업그레이드 변경 기록'
 
 이 문서는 `@mlightcad/cad-simple-viewer`, `@mlightcad/cad-editor` 및 관련 패키지의 공개 API와 모듈 업그레이드 변경 사항을 릴리스별로 기록합니다. 패키지 전체를 대상 버전으로 업그레이드하는 방법은 [동기화 업그레이드 가이드](./upgrade-guide)를 참조하세요.
 
+## Latest — 내장 CAD 편집
+
+명령 정책을 적용한 상태에서 기본 그립, 바로 가기 메뉴 및 UCS 컨트롤을 사용하려면 `AcApEditPolicy.allowDirectEditing`을 `true`로 설정합니다. 기존 제한은 기본적으로 유지됩니다. DSH는 현재 도면층을 사용합니다. 기준 버전을 바꾸면 참조를 다시 선택하세요.
+
 ## Latest: ACEX 스냅샷 v5 정점 색
 
 ::: info ACEX 스냅샷 schema v5

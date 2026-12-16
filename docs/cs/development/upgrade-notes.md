@@ -6,6 +6,10 @@ title: 'Poznámky k upgradu podle verzí'
 
 Tato stránka zaznamenává změny veřejného API a modulů pro `@mlightcad/cad-simple-viewer`, `@mlightcad/cad-editor` a související balíčky, uspořádané podle vydání. Postup, jak upgradovat celou sadu balíčků na cílovou verzi, najdete v [průvodci synchronizovaným upgradem](./upgrade-guide).
 
+## Latest — Úpravy ve vloženém editoru CAD
+
+Nastavením `AcApEditPolicy.allowDirectEditing` na `true` povolíte nativní uzly, místní nabídky a ovládání USS při použití zásad příkazů. Stávající omezení zůstanou ve výchozím nastavení zachována. DSH používá aktuální hladinu. Po změně výchozí verze vyberte odkazy znovu.
+
 ## Latest: ACEX snímek v5 barvy vertexů
 
 ::: info Schéma ACEX snímku v5

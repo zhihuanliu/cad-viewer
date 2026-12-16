@@ -1,37 +1,54 @@
 <script setup lang="ts">
 /** 文档栏只负责业务操作；绘图、选择和命令提示由原生编辑器处理。 */
-import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useLayers } from '../../cad-editor/src/composable/useLayers'
-import MlLayerTable from '../../cad-editor/src/component/common/MlLayerTable.vue'
+
+import { acapValidDrawingName } from '../host/drawing-name.ts'
+import { acuiManualText as t, acuiWorkspaceText as w } from './locale.ts'
 import { type ManualEditor } from './manual.ts'
-import { manualText as t } from './manual-labels.ts'
-import { workspaceText as w } from './workspace-labels.ts'
 
 const { editor } = defineProps<{ editor: ManualEditor }>()
 const s = editor.state
-const { layers: nativeRows } = useLayers(editor.manager)
-function newLayer() {
-  drawer.value = ''
-  open('newLayer')
-}
 const { locale } = useI18n()
 const root = ref<HTMLElement>()
-const field = ref()
+const field = ref<{ focus(): void; select(): void }>()
 const width = ref(innerWidth)
 const full = ref(false)
-const dialog = ref<'' | 'save' | 'copy' | 'newLayer'>('')
-const drawer = ref<'' | 'layers' | 'history'>('')
+const dialog = ref<'' | 'save' | 'copy'>('')
+const shareAfterSave = ref(false)
+const drawer = ref<'' | 'history'>('')
 const input = ref('')
 const error = ref('')
 const checking = ref(false)
 const editing = computed(() => Boolean(s.draft))
 const blocked = computed(() => s.busy || !!s.command)
-defineExpose({
-  manageLayers() {
-    drawer.value = 'layers'
+const extension = '.dxf'
+const copyName = (value: string) =>
+  value.trim().replace(/\.dxf$/i, '') + extension
+const version = (value: number) => 'V' + value
+function shortcut(event: KeyboardEvent) {
+  if (
+    !editing.value ||
+    !(event.ctrlKey || event.metaKey) ||
+    event.altKey ||
+    event.key.toLowerCase() !== 's'
+  )
+    return
+  event.preventDefault()
+  event.stopPropagation()
+  if (blocked.value || dialog.value || drawer.value || event.repeat) return
+  if (event.shiftKey) open('copy')
+  else if (s.dirty) open('save')
+}
+async function collaborate() {
+  if (s.dirty) {
+    open('save', true)
+    return
   }
-})
+  if (editing.value && !(await editor.leave({ keepSelection: true }))) return
+  await nextTick()
+  await panel('ai')
+}
 async function panel(name: string) {
   if (document.fullscreenElement) await document.exitFullscreen()
   window.parent.postMessage({ type: 'cad.panel', name }, location.origin)
@@ -45,10 +62,13 @@ function resized() {
   full.value = !!document.fullscreenElement
 }
 onMounted(() => {
+  window.addEventListener('keydown', shortcut, true)
   resize.observe(root.value!)
   document.addEventListener('fullscreenchange', resized)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', shortcut, true)
+  s.confirmExit?.('cancel')
   resize.disconnect()
   document.removeEventListener('fullscreenchange', resized)
 })
@@ -62,7 +82,8 @@ watch(
     dialog.value = ''
   }
 )
-function open(kind: 'save' | 'copy' | 'newLayer') {
+function open(kind: 'save' | 'copy', share = false) {
+  shareAfterSave.value = share
   s.status = ''
   error.value = ''
   const now = new Date()
@@ -93,26 +114,15 @@ watch([input, dialog], ([text, kind], _, cleanup) => {
   checking.value = false
   if (!kind || kind === 'save') return
   const name = text.trim()
-  if (
-    !name ||
-    /[<>:"/\\|?*\u0000-\u001f]/.test(name) ||
-    /[. ]$/.test(name) ||
-    name.length > 240 ||
-    /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)
-  ) {
+  if (!acapValidDrawingName(name) || name.length > 240) {
     error.value = w('invalid')
-    return
-  }
-  if (kind === 'newLayer') {
-    if (s.draft?.doc.database.tables.layerTable.getAt(name))
-      error.value = w('exists')
     return
   }
   checking.value = true
   let live = true
   const timer = setTimeout(async () => {
     try {
-      const free = await editor.available(name.replace(/\.dxf$/i, '') + '.dxf')
+      const free = await editor.available(copyName(name))
       if (live && !free) error.value = w('exists')
     } catch (reason) {
       // 预检只用于提早提示；提交时宿主仍以 COPYFILE_EXCL 独占创建。
@@ -129,12 +139,11 @@ watch([input, dialog], ([text, kind], _, cleanup) => {
 async function submit() {
   if (checking.value || blocked.value || error.value || !dialog.value) return
   await editor.run(async () => {
-    if (dialog.value === 'newLayer') editor.createLayer(input.value.trim())
-    else if (dialog.value === 'copy')
-      await editor.save(input.value.trim().replace(/\.dxf$/i, '') + '.dxf')
+    if (dialog.value === 'copy') await editor.save(copyName(input.value))
     else await editor.save(undefined, input.value)
     dialog.value = ''
   })
+  if (shareAfterSave.value && !dialog.value && !s.dirty) await collaborate()
 }
 function history() {
   editor.run(async () => {
@@ -149,8 +158,8 @@ function fullscreen() {
   })
 }
 function extra(key: string) {
-  if (key === 'copy' || key === 'newLayer') open(key)
-  if (key === 'layers') drawer.value = 'layers'
+  if (key === 'copy') open(key)
+  if (key === 'ai') void collaborate()
   if (key === 'history') history()
 }
 </script>
@@ -172,7 +181,14 @@ function extra(key: string) {
         :disabled="s.busy"
         @click="editor.leave()"
       >
-        ‹
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+          <path
+            d="M10 3L5 8l5 5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          />
+        </svg>
       </button>
       <button
         v-if="!editing"
@@ -180,9 +196,12 @@ function extra(key: string) {
         :title="s.title"
         @click="panel('files')"
       >
-        <strong>{{ s.title }}</strong> ▾</button
+        <strong>{{ s.title }}</strong
+        ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+          <path d="M2 4l4 4 4-4" fill="currentColor" />
+        </svg></button
       ><strong v-else :title="s.title">{{ s.title }}</strong
-      ><span class="et-version">V{{ s.version }}</span>
+      ><span class="et-version">{{ version(s.version) }}</span>
       <span
         v-if="editing"
         class="et-state"
@@ -198,9 +217,14 @@ function extra(key: string) {
         @click="history"
         >{{ w('history') }}</el-button
       >
-      <el-button v-if="!editing" text @click="panel('ai')">{{
-        width < 480 ? 'AI' : String(locale).startsWith('zh') ? 'AI 改图' : 'AI'
-      }}</el-button>
+      <el-button
+        v-if="!editing || width >= 768"
+        data-action="ai"
+        text
+        :disabled="blocked"
+        @click="collaborate"
+        >{{ w('ai') }}</el-button
+      >
       <el-button
         v-if="!editing"
         type="primary"
@@ -243,7 +267,15 @@ function extra(key: string) {
           @command="extra"
         >
           <button class="et-icon" data-action="more" :aria-label="w('more')">
-            ⋯
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 18 18"
+              aria-hidden="true"
+              fill="currentColor"
+            >
+              <circle v-for="x in [4, 9, 14]" :key="x" :cx="x" cy="9" r="1.5" />
+            </svg>
           </button>
           <template #dropdown
             ><el-dropdown-menu>
@@ -256,12 +288,7 @@ function extra(key: string) {
               <el-dropdown-item command="history">{{
                 w('history')
               }}</el-dropdown-item>
-              <el-dropdown-item command="layers">{{
-                w('layers')
-              }}</el-dropdown-item>
-              <el-dropdown-item command="newLayer">{{
-                w('newLayer')
-              }}</el-dropdown-item>
+              <el-dropdown-item command="ai">{{ w('ai') }}</el-dropdown-item>
             </el-dropdown-menu></template
           ></el-dropdown
         >
@@ -291,22 +318,35 @@ function extra(key: string) {
         </svg>
       </button>
     </div>
-    <div
-      v-if="!dialog && (s.status || s.skipped)"
-      role="status"
-      class="et-feedback"
-    >
-      {{ s.status || w('skipped') + ' ' + s.skipped }}
+    <div v-if="!dialog && s.status" role="status" class="et-feedback">
+      {{ s.status }}
     </div>
     <el-dialog
+      :model-value="!!s.confirmExit"
+      :title="t('exit')"
+      append-to-body
+      align-center
+      class="et-confirm"
+      width="min(460px, calc(100vw - 24px))"
+      :close-on-click-modal="false"
+      @close="s.confirmExit?.('cancel')"
+    >
+      {{ t('savePrompt') }}
+      <template #footer>
+        <el-button data-action="cancel" @click="s.confirmExit?.('cancel')">{{
+          w('cancel')
+        }}</el-button>
+        <el-button data-action="discard" @click="s.confirmExit?.('discard')">{{
+          t('discard')
+        }}</el-button>
+        <el-button type="primary" @click="s.confirmExit?.('save')">{{
+          t('save')
+        }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog
       :model-value="!!dialog"
-      :title="
-        dialog === 'newLayer'
-          ? w('newLayer')
-          : dialog === 'copy'
-            ? t('copy')
-            : t('save')
-      "
+      :title="dialog === 'copy' ? t('copy') : t('save')"
       class="et-doc-dialog"
       width="min(440px, calc(100vw - 24px))"
       align-center
@@ -320,8 +360,15 @@ function extra(key: string) {
       <form @submit.prevent="submit">
         <template v-if="dialog === 'save'"
           ><strong>{{ s.title }}</strong>
+          <p v-if="shareAfterSave">{{ t('saveFirst') }}</p>
           <p>
-            V{{ s.version }} → V{{ s.version + 1 }} · {{ w('manual') }} · DXF
+            {{
+              [
+                version(s.version) + ' → ' + version(s.version + 1),
+                w('manual'),
+                'DXF'
+              ].join(' · ')
+            }}
           </p>
           <el-input
             ref="field"
@@ -334,19 +381,21 @@ function extra(key: string) {
             @keydown.ctrl.enter.prevent="submit"
         /></template>
         <template v-else
-          ><label>{{ dialog === 'copy' ? t('name') : w('newLayer') }}</label>
+          ><label>{{ t('name') }}</label>
           <el-input
             ref="field"
             v-model="input"
             :disabled="s.busy"
-            :aria-label="dialog === 'copy' ? t('name') : w('newLayer')"
-            ><template v-if="dialog === 'copy'" #append
-              >.dxf</template
-            ></el-input
+            :aria-label="t('name')"
+            ><template v-if="dialog === 'copy'" #append>{{
+              extension
+            }}</template></el-input
           >
           <template v-if="dialog === 'copy'"
-            ><p>{{ w('place') }} · {{ w('work') }} / drawings</p>
-            <p>{{ w('source') }} · {{ s.title }} V{{ s.version }}</p>
+            ><p>{{ w('place') + ' · ' + w('work') + ' / drawings' }}</p>
+            <p>
+              {{ w('source') + ' · ' + s.title + ' ' + version(s.version) }}
+            </p>
             <small>{{ w('copyInfo') }}</small></template
           ></template
         >
@@ -364,44 +413,29 @@ function extra(key: string) {
           :loading="s.busy"
           :disabled="!!error || checking"
           @click="submit"
-          >{{
-            dialog === 'copy'
-              ? w('saveOpen')
-              : dialog === 'save'
-                ? t('save')
-                : w('create')
-          }}</el-button
+          >{{ dialog === 'copy' ? w('saveOpen') : t('save') }}</el-button
         ></template
       >
     </el-dialog>
     <el-drawer
       :model-value="!!drawer"
-      :title="drawer === 'layers' ? w('layers') : w('history')"
+      :title="w('history')"
       size="min(620px, 96vw)"
       append-to-body
       class="et-doc-drawer"
       @close="drawer = ''"
     >
-      <template v-if="drawer === 'layers'"
-        ><el-button @click="newLayer">＋ {{ w('newLayer') }}</el-button>
-        <MlLayerTable
-          readonly
-          :layers="nativeRows"
-          :current-layer-name="s.layer"
-          @row-dblclick="
-            row => {
-              editor.choose(row.name)
-              drawer = ''
-            }
-          "
-      /></template>
       <article
         v-for="item in drawer === 'history' ? s.history : []"
         :key="item.version"
       >
-        <strong>V{{ item.version }} · {{ item.fileName }}</strong>
+        <strong>{{ version(item.version) + ' · ' + item.fileName }}</strong>
         <p>
-          {{ w(item.origin) }} · {{ new Date(item.adoptedAt).toLocaleString() }}
+          {{
+            w(item.origin) +
+            ' · ' +
+            new Date(item.adoptedAt).toLocaleString(locale)
+          }}
         </p>
         {{ item.summary }}
       </article>

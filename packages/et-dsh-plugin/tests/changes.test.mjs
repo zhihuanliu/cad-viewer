@@ -41,12 +41,41 @@ test('add ops create entities on the chosen layer', () => {
     groupId: 'g1',
     intent: 'add',
     ops: [
-      { op: 'add', type: 'line', data: { start: { x: 0, y: 0 }, end: { x: 10, y: 0 } }, layer: 'OBJECT' },
-      { op: 'add', type: 'circle', data: { center: { x: 5, y: 5 }, radius: 2 }, layer: 'LIGHT' },
-      { op: 'add', type: 'rectangle', data: { corner1: { x: 1, y: 1 }, corner2: { x: 4, y: 3 } } },
-      { op: 'add', type: 'polyline', data: { points: [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 0 }], closed: true } },
+      {
+        op: 'add',
+        type: 'line',
+        data: { start: { x: 0, y: 0 }, end: { x: 10, y: 0 } },
+        layer: 'OBJECT'
+      },
+      {
+        op: 'add',
+        type: 'circle',
+        data: { center: { x: 5, y: 5 }, radius: 2 },
+        layer: 'LIGHT'
+      },
+      {
+        op: 'add',
+        type: 'rectangle',
+        data: { corner1: { x: 1, y: 1 }, corner2: { x: 4, y: 3 } }
+      },
+      {
+        op: 'add',
+        type: 'polyline',
+        data: {
+          points: [
+            { x: 0, y: 0 },
+            { x: 1, y: 1 },
+            { x: 2, y: 0 }
+          ],
+          closed: true
+        }
+      },
       { op: 'add', type: 'point', data: { position: { x: 9, y: 9 } } },
-      { op: 'add', type: 'text', data: { position: { x: 0, y: 9 }, text: 'L1' } }
+      {
+        op: 'add',
+        type: 'text',
+        data: { position: { x: 0, y: 9 }, text: 'L1' }
+      }
     ]
   })
   assert.equal(result.error, undefined)
@@ -77,7 +106,9 @@ test('erase removes, move and rotate transform, setLayer reassigns', () => {
   applyChangeGroup(db, {
     groupId: 'r',
     intent: 'rotate',
-    ops: [{ op: 'rotate', objectIds: [id], center: { x: 5, y: 2 }, angleDeg: 90 }]
+    ops: [
+      { op: 'rotate', objectIds: [id], center: { x: 5, y: 2 }, angleDeg: 90 }
+    ]
   })
   box = lineCoords(db, id)
   // 绕 (5,2) 旋转 90°：横线变竖线，跨度保持不变。
@@ -90,7 +121,10 @@ test('erase removes, move and rotate transform, setLayer reassigns', () => {
     intent: 'layer',
     ops: [{ op: 'setLayer', objectIds: [id], layer: 'LIGHT' }]
   })
-  assert.equal(db.tables.blockTable.getEntityById(id).layer.toUpperCase(), 'LIGHT')
+  assert.equal(
+    db.tables.blockTable.getEntityById(id).layer.toUpperCase(),
+    'LIGHT'
+  )
 
   applyChangeGroup(db, {
     groupId: 'e',
@@ -107,8 +141,16 @@ test('accepted-group filtering applies only chosen groups', () => {
   modelSpace.appendEntity(line)
   const id = line.objectId
   const changes = [
-    { groupId: 'skip', intent: 'move', ops: [{ op: 'move', objectIds: [id], dx: 100, dy: 0 }] },
-    { groupId: 'keep', intent: 'move', ops: [{ op: 'move', objectIds: [id], dx: 7, dy: 0 }] }
+    {
+      groupId: 'skip',
+      intent: 'move',
+      ops: [{ op: 'move', objectIds: [id], dx: 100, dy: 0 }]
+    },
+    {
+      groupId: 'keep',
+      intent: 'move',
+      ops: [{ op: 'move', objectIds: [id], dx: 7, dy: 0 }]
+    }
   ]
   const applied = applyChanges(db, changes, ['keep'])
   assert.deepEqual(applied.applied, ['keep'])
@@ -191,4 +233,53 @@ test('a failed replacement restores the original geometry', () => {
   })
   assert.ok(result.error)
   assert.equal(lineCoords(db, line.objectId).minX, 0)
+})
+
+test('protected layers reject source and destination edits atomically', () => {
+  for (const flag of ['isLocked', 'isOff', 'isFrozen']) {
+    const { db, modelSpace } = makeDatabase()
+    ensureLayer(db, 'protected')
+    const line = new AcDbLine({ x: 1, y: 2 }, { x: 3, y: 4 })
+    line.layer = 'protected'
+    modelSpace.appendEntity(line)
+    db.tables.layerTable.getAt('protected')[flag] = true
+    for (const op of [
+      { op: 'move', objectIds: [line.objectId], dx: 1, dy: 1 },
+      { op: 'erase', objectIds: [line.objectId] },
+      {
+        op: 'add',
+        type: 'point',
+        layer: 'protected',
+        data: { position: { x: 1, y: 1 } }
+      }
+    ]) {
+      const result = applyChangeGroup(db, {
+        groupId: 'x',
+        intent: 'edit',
+        ops: [op]
+      })
+      assert.ok(result.error, flag + ' ' + op.op)
+    }
+    assert.equal(lineCoords(db, line.objectId).minX, 1)
+  }
+})
+test('malformed geometry never creates fallback entities at the origin', () => {
+  const { db, modelSpace } = makeDatabase()
+  for (const [type, data] of [
+    ['rectangle', { corner1: {}, corner2: { x: 1, y: 2 } }],
+    ['polyline', { points: [{}, { x: 1, y: 1 }] }],
+    ['circle', { center: { x: 1, y: 2 }, radius: -1 }],
+    ['point', { position: { x: NaN, y: 3 } }],
+    ['line', { start: { x: 2, y: 3 }, end: { x: 2, y: 3 } }]
+  ]) {
+    assert.ok(
+      applyChangeGroup(db, {
+        groupId: 'bad',
+        intent: 'add',
+        ops: [{ op: 'add', type, data }]
+      }).error,
+      type
+    )
+  }
+  assert.equal([...modelSpace.newIterator()].length, 0)
 })

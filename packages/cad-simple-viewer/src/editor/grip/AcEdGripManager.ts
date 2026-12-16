@@ -255,7 +255,7 @@ export class AcEdGripManager {
    */
   private canShowGrips(): boolean {
     const doc = AcApDocManager.instance.curDocument
-    if (doc.editPolicy) return false
+    if (doc.editPolicy && !doc.editPolicy.allowDirectEditing) return false
     const gripObjLimit = AcDbSysVarManager.instance().getVar(
       AcDbSystemVariables.GRIPOBJLIMIT,
       doc.database

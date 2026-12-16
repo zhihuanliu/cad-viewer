@@ -11,8 +11,8 @@
  */
 import { agentChrome } from '../../packages/cad-agent-plugin/src/i18n/chrome'
 import { agentCommandDescriptions } from '../../packages/cad-agent-plugin/src/i18n/command'
-import { flowMessagesByLocale } from '../../packages/cad-flow/src/i18n/messages'
 import * as diffViewerMessages from '../../packages/cad-diff-viewer/src/i18n/messages'
+import { flowMessagesByLocale } from '../../packages/cad-flow/src/i18n/messages'
 import { ACEX_HTML_MESSAGES } from '../../packages/cad-html-core/src/AcExHtmlI18n'
 import { htmlExportLabel } from '../../packages/cad-html-plugin/src/i18n/chrome'
 import { htmlExportDialogCopy } from '../../packages/cad-html-plugin/src/i18n/exportDialog'
@@ -24,6 +24,8 @@ import { scriptChrome } from '../../packages/cad-script-plugin/src/i18n/chrome'
 import { scriptCommandDescriptions } from '../../packages/cad-script-plugin/src/i18n/command'
 import { scriptExampleCopyByLocale } from '../../packages/cad-script-plugin/src/i18n/exampleCopy'
 import { svgExportLabel } from '../../packages/cad-svg-plugin/src/i18n/chrome'
+import { acuiMessages } from '../../packages/et-dsh-plugin/client/messages'
+import { acuiViewerMessages } from '../../packages/et-dsh-plugin/viewer/messages'
 
 const LOCALES = ['zh', 'ja', 'ko', 'tr', 'cs', 'ar'] as const
 type Locale = 'en' | (typeof LOCALES)[number]
@@ -42,6 +44,8 @@ const fromRecord = (record: Record<string, unknown>, locale: Locale) =>
 
 /** Per-locale loaders for each catalog. */
 const CATALOGS: Record<string, (locale: Locale) => unknown> = {
+  'et-dsh-plugin/client': l => acuiMessages[l],
+  'et-dsh-plugin/viewer': l => acuiViewerMessages[l],
   'cad-flow': l => fromRecord(flowMessagesByLocale, l),
   'cad-diff-viewer': l =>
     (diffViewerMessages as unknown as Record<Locale, unknown>)[l],

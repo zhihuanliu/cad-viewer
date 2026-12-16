@@ -1,16 +1,16 @@
 {
   "name": "@local/et-dsh-plugin",
-  "version": "1.8.2",
+  "version": "1.8.8",
   "private": true,
   "type": "module",
-  "description": "Preview DWG/DXF session attachments in DSH with the MLightCAD toolbar.",
+  "description": "Preview and edit CAD drawings, review agent proposals and manage versions in DSH.",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node viewer/build.mjs",
-    "build:host": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json",
+    "build": "pnpm build:host && node viewer/build.mjs",
+    "build:host": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
+    "typecheck": "vue-tsc -p tsconfig.json",
     "pack:universal": "pnpm build && node scripts/pack-universal.mjs",
-    "test": "tsc -p tsconfig.build.json && node --test tests/*.test.mjs",
-    "test:browser": "node tests/preview.browser.mjs"
+    "test": "pnpm build:host && node --test tests/*.test.mjs",
+    "test:browser": "pnpm build:host && node viewer/build.mjs --test && node tests/preview.browser.mjs"
   },
   "exports": {
     ".": "./dist/package/index.js",
@@ -52,5 +52,23 @@
   "wanwu": {
     "runtime": "host",
     "clientKind": "chat-sidebar"
+  },
+  "devDependencies": {
+    "@mlightcad/cad-editor": "workspace:*",
+    "@mlightcad/cad-simple-viewer": "workspace:*",
+    "@mlightcad/data-model": "1.16.24",
+    "@mlightcad/libredwg-converter": "3.16.24",
+    "@mlightcad/mtext-renderer": "0.13.18",
+    "@mlightcad/three-renderer": "workspace:*",
+    "@vitejs/plugin-vue": "^6.0.8",
+    "element-plus": "^2.13.4",
+    "esbuild": "0.25.12",
+    "playwright": "1.66.0",
+    "three": "^0.186.1",
+    "vite": "^6.4.3",
+    "vite-svg-loader": "^5.1.1",
+    "vue": "^3.4.21",
+    "vue-i18n": "^11.4.4",
+    "vue-tsc": "^2.1.6"
   }
 }

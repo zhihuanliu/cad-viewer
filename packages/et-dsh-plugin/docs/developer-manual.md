@@ -11,11 +11,11 @@
 ```sh
 pnpm install
 pnpm --filter @local/et-dsh-plugin test
-pnpm --filter @local/et-dsh-plugin build
+pnpm --filter @local/et-dsh-plugin typecheck
 pnpm --filter @local/et-dsh-plugin test:browser
 ```
 
-`--filter` 通过包名选择工作区项目。第一组测试可直接运行。浏览器测试会启动临时 HTTP 服务，从构建目录加载页面，因此要先构建。测试使用 Playwright 的 Chromium，如果使用本机 Chrome 或 Edge，可将环境变量 `ET_DSH_TEST_BROWSER` 设为浏览器可执行文件的完整路径。
+`--filter` 通过包名选择工作区项目。第一组测试可直接运行。浏览器测试会先构建，再通过临时 HTTP 服务加载页面。未配置离线字体时，可将 `ET_DSH_TEST_FONT` 设为本机 TTF 文件的绝对路径，测试资源仅写入 `dist/browser-test`。测试使用 Playwright 的 Chromium，如果使用本机 Chrome 或 Edge，可将环境变量 `ET_DSH_TEST_BROWSER` 设为浏览器可执行文件的完整路径。
 
 首次安装时，在 DSH 中让助手使用 `plugin_manager` 的 `install_bundle` 操作安装 `packages/et-dsh-plugin/dist/package` 的绝对路径。安装过源码根目录的本地插件需更新到这个构建目录。
 
@@ -45,7 +45,7 @@ pnpm --filter @local/et-dsh-plugin test:browser
 | 环境                      | 入口                                                                   | 持有的数据与能力                                                |
 | ------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------- |
 | DSH Host（Node.js）       | [index.ts](../index.ts)、[host/attachments.ts](../host/attachments.ts) | 能访问磁盘、接收会话事件、调用附件服务，并通过 HTTP 返回资源    |
-| DSH Client（侧栏，React） | [client.ts](../client.ts)                                              | 知道当前会话、用户点击的附件或文件地址，以及当前草稿的插入接口  |
+| DSH Client（侧栏，React） | [client.ts](../client.ts)、[DrawingPanel.ts](../client/DrawingPanel.ts)                                              | 知道当前会话、用户点击的附件或文件地址，以及当前草稿的插入接口  |
 | Viewer（iframe 内，Vue）  | [viewer/main.ts](../viewer/main.ts)                                    | 持有 CAD 文档、画布、选择集和批注，能把用户的选择转换为图纸坐标 |
 
 iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。侧栏用 React 渲染图纸列表和 AI 任务面板，子页面用 Vue 挂载 `MlCadViewer`。两端通过 `postMessage` 发送普通数据。两端分别核对消息来源的窗口和 origin（协议、主机、端口），同一 DSH 页面里其他 iframe 的消息也会被过滤。
@@ -165,7 +165,7 @@ sequenceDiagram
 | ---------------------- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------- |
 | 识别新消息中的图纸引用 | `host/attachments.ts` 的 `drawingRefs`                                        | 在本地路径测试中增加真实形状的消息块，查列表与读取结果            |
 | 改变选区的几何规则     | `viewer/context.ts`，同时检查 `pickState`、`readContext` 和 Client 的快照校验 | 先用纯函数测试写出预期，再用浏览器实际选择                        |
-| 修改侧栏状态或草稿文案 | `client.ts` 的 `messages` | 在 DSH 中分别切换中文和英文，检查状态与提示 |
+| 修改侧栏状态或草稿文案 | `client/DrawingPanel.ts` 和 `client/messages.ts` | 在 DSH 中分别切换中文和英文，检查状态与提示 |
 | 修改画布确认条         | `viewer/pick.ts`、`viewer/viewer.css`、`viewer/locale.ts`                     | 重建后测试确认、取消、切图和活动命令                              |
 | 修改安装信息           | `package.json`、`cordis.patch.yml`、`locale/*.json`                           | 检查分发文件清单，在 DSH 重载后检查插件、Tab 和插槽是否各出现一次 |
 
@@ -230,13 +230,13 @@ sequenceDiagram
 | `POST /et-dsh/tasks/<id>/rebase` | 基于新版本重做（更新底稿） |
 | `POST /et-dsh/tasks/<id>/rounds/<n>/candidates` | 保存候选：结构化改动 / 整图 DXF（base64）/ 建议 |
 | `POST /et-dsh/tasks/<id>/adopt` | 条件 + 幂等采用，返回新版本与交付路径 |
-| `POST /et-dsh/tasks/<id>/ext/generate` | 内置测试扩展（`cover-replace` / `light-placement`） |
+| `POST /et-dsh/tasks/<id>/ext/generate` | 仅设置 `ET_DSH_ENABLE_TEST_EXTENSION=1` 时开放测试扩展（`cover-replace` / `light-placement`） |
 
 扩展（Skill/MCP 或测试占位）统一把结果走三条路径：**结构化改动**（在查看器工作副本上预览、逐组采用、导出采用）、**整图修订 DXF**（验证可读并绑定底稿，整版采用或重新生成）、**建议或检查意见**（只登记不采用）。`host/test-extension.ts` 是两个示例任务的替身：盖板替换按“目标图元删除 + 参考框插入新盖板”成组执行，布灯按等距网格在区域内新增 LIGHT 圆并跳过保留区域。
 
 ### 9.3 Viewer 协议扩展
 
-按住“加入聊天”浮条语义不变，任务绑定后确认条多出「修改目标 / 参考 / 保留」三个用途按钮。消息一览：
+预览时选中图元会显示确认条，编辑时结束命令后右键单击画布可打开确认条。任务绑定后可选择「修改目标 / 参考 / 保留」。
 
 | 消息 | 方向 | 说明 |
 | --- | --- | --- |
@@ -244,11 +244,11 @@ sequenceDiagram
 | `cad.pick-purpose` | 查看器 → 侧栏 | 用户点用途按钮（kind + purpose） |
 | `cad.locate-ref` / `cad.ref-located` | 双侧 | 把引用选区缩放到画布并选中图元 |
 | `cad.preview-open` / `cad.preview-ready` | 双侧 | 打开底稿的隔离审阅副本并应用全部改动组 |
-| `cad.preview-apply` / `cad.preview-applied` | 双侧 | 逐组取舍后在工作副本上重算 |
+| `cad.preview-apply` / `cad.preview-applied` | 双侧 | 发送 `candidateId` 和 `acceptedGroupIds`，用打开时的方案重算工作副本 |
 | `cad.preview-export` / `cad.preview-adopted` | 双侧 | 导出 DXF → 直接 POST 采用接口 |
 | `cad.preview-close` / `cad.preview-closed` | 双侧 | 关闭工作副本 |
 
-结构化改动的执行引擎在 `viewer/changes.ts`，只依赖 `@mlightcad/data-model`，可在 Node 中直接单测；浏览器胶水在 `viewer/preview.ts` 与 `viewer/main.ts`。导出走 `database.dxfOut`，与脚本运行时 `cad.file.saveDxf` 同一条序列化链路。
+结构化改动的执行引擎在 `viewer/changes.ts`，通过 `host/change-schema.ts` 与宿主共用几何校验，可在 Node 中直接单测。浏览器会话由 `viewer/preview.ts` 与 `viewer/main.ts` 管理。导出走 `database.dxfOut`，与脚本运行时 `cad.file.saveDxf` 同一条序列化链路。
 
 ### 9.4 三阶段交付与验证
 

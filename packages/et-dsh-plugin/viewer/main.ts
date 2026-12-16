@@ -1,6 +1,5 @@
 /** 初始化开源 CAD 界面,将 DSH 附件引用交给 CAD 文档管理器。 */
 import '../../cad-simple-viewer/src/i18n/index.ts'
-import './locale.ts'
 import './viewer.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 
@@ -21,7 +20,7 @@ import {
 } from '@mlightcad/data-model'
 import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter'
 import ElementPlus from 'element-plus'
-import { createApp, h, ref, shallowRef } from 'vue'
+import { computed, createApp, h, ref, shallowRef, watch } from 'vue'
 
 import MlCadViewer from '../../cad-editor/src/component/MlCadViewer.vue'
 import type {
@@ -36,9 +35,9 @@ import {
   selectedPoint
 } from './context.ts'
 import DocumentBar from './DocumentBar.vue'
-import { canEditDrawing, defaultLayer } from './manual.ts'
-import { ManualEditor } from './manual.ts'
-import { manualText as layerText } from './manual-labels.ts'
+import { acapIsFrameRequest } from './frame-guard.ts'
+import { acuiManualText as manualText } from './locale.ts'
+import { canEditDrawing, ManualEditor } from './manual.ts'
 import { CadPickConfirmation } from './pick.ts'
 import { CadPreviewSession, toBase64 } from './preview.ts'
 import { referenceBounds } from './task.ts'
@@ -71,85 +70,8 @@ interface CadContext {
   tooMany?: boolean
 }
 
-/** 核对消息字段，避免把不完整的请求送进 CAD 命令。 */
-function isFrameRequest(value: unknown): value is FrameRequest {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    !('type' in value) ||
-    !('requestId' in value) ||
-    typeof value.requestId !== 'number'
-  )
-    return false
-  const data = value as Record<string, unknown>
-  const strings = (v: unknown) =>
-    Array.isArray(v) && v.every(id => typeof id === 'string')
-  const groups =
-    Array.isArray(data.changes) &&
-    data.changes.every(
-      g => g && typeof g.groupId === 'string' && Array.isArray(g.ops)
-    )
-  switch (value.type) {
-    case 'cad.task-state':
-      return (
-        data.taskId === null ||
-        (typeof data.taskId === 'string' &&
-          typeof data.attachmentId === 'string' &&
-          typeof data.drawingId === 'string' &&
-          Number.isInteger(data.baselineVersion))
-      )
-    case 'cad.locate-ref':
-      return (
-        typeof data.attachmentId === 'string' &&
-        !!data.selection &&
-        typeof data.selection === 'object'
-      )
-    case 'cad.preview-open':
-      return (
-        groups &&
-        (data.acceptedGroupIds === undefined ||
-          strings(data.acceptedGroupIds)) &&
-        typeof data.drawingId === 'string' &&
-        Number.isInteger(data.baselineVersion) &&
-        typeof data.fileName === 'string' &&
-        typeof data.candidateId === 'string'
-      )
-    case 'cad.preview-close':
-      return true
-    case 'cad.preview-apply':
-      return groups && strings(data.acceptedGroupIds)
-    case 'cad.preview-export':
-      return (
-        typeof data.taskId === 'string' &&
-        typeof data.candidateId === 'string' &&
-        typeof data.fileName === 'string' &&
-        typeof data.summary === 'string' &&
-        strings(data.acceptedChangeIds)
-      )
-  }
-  if (!('attachmentId' in value) || typeof value.attachmentId !== 'string')
-    return false
-  if (value.type === 'cad.context-request')
-    return (
-      'revision' in value &&
-      typeof value.revision === 'number' &&
-      'kind' in value &&
-      typeof value.kind === 'string'
-    )
-  return (
-    value.type === 'cad.open' &&
-    'name' in value &&
-    typeof value.name === 'string' &&
-    /\.(dwg|dxf)$/i.test(value.name) &&
-    (!('bytes' in value) ||
-      value.bytes === undefined ||
-      value.bytes instanceof ArrayBuffer)
-  )
-}
-
 let pending: OpenDrawingRequest | undefined
 let opening = false
-const documentBar = shallowRef<{ manageLayers(): void }>()
 const controller = shallowRef<ManualEditor>()
 const theme = ref<'dark' | 'light'>('dark')
 let manual: ManualEditor | undefined
@@ -179,7 +101,8 @@ function readContext(manager: AcApDocManager): CadContext {
   const document = manager.curDocument
   const attachmentId = attachmentIds.get(document)
   const view = manager.curView
-  if (!attachmentId || opening) return {}
+  if (!attachmentId || opening || manual?.state.dirty || previewSession?.active)
+    return {}
   const layoutId = view.activeLayoutBtrId
   if (!layoutId || layoutId !== view.modelSpaceBtrId) {
     return { attachmentId, paperSpace: true }
@@ -196,6 +119,20 @@ function readContext(manager: AcApDocManager): CadContext {
   return { attachmentId, bboxWcs, pointWcs, objectIds, tooMany }
 }
 
+function drawingMetadata() {
+  const doc = AcApDocManager.instance.curDocument
+  if (!doc) return {}
+  const draft = manual?.state.draft
+  const versionId = attachmentIds
+    .get(doc)
+    ?.match(/^version:(d-[a-f0-9]{20}):(\d+)$/)
+  return {
+    units: doc.database.insunits,
+    currentLayer: doc.database.clayer,
+    drawingId: draft?.drawingId ?? versionId?.[1],
+    version: draft?.version ?? (versionId ? Number(versionId[2]) : undefined)
+  }
+}
 function publishContext() {
   const { attachmentId, paperSpace, bboxWcs, pointWcs, objectIds, tooMany } =
     readContext(AcApDocManager.instance)
@@ -205,6 +142,7 @@ function publishContext() {
     revision: ++revision,
     attachmentId,
     paperSpace,
+    ...drawingMetadata(),
     hasBounds: Boolean(bboxWcs),
     hasPoint: Boolean(pointWcs),
     entityCount: objectIds?.length ?? 0,
@@ -253,8 +191,20 @@ function createPickConfirmation(manager: AcApDocManager) {
     onPurpose: (purpose, kind) =>
       reply({ type: 'cad.pick-purpose', purpose, kind }),
     taskActive: taskIsBound,
+    editing: () => !!manual?.state.draft,
+    onUnsaved: () => {
+      if (manual) manual.state.status = manualText('saveFirst')
+    },
+    dirty: () => !!manual?.state.dirty,
     available: () =>
-      Boolean(sessionId && !opening && attachmentIds.has(manager.curDocument))
+      Boolean(
+        sessionId &&
+        !opening &&
+        !previewSession?.active &&
+        !manual?.state.busy &&
+        !manual?.state.dirty &&
+        attachmentIds.has(manager.curDocument)
+      )
   })
 }
 
@@ -323,11 +273,12 @@ function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
           requestId,
           revision,
           attachmentId,
+          ...drawingMetadata(),
           ...selection
         }
       : { type: 'cad.context-stale', requestId }
   )
-  if (snapshot && confirmation?.pendingKind === kind)
+  if (snapshot && !manual?.state.draft && confirmation?.pendingKind === kind)
     confirmation?.clearSelection()
 }
 
@@ -414,7 +365,7 @@ function onCreate() {
       manager,
       sessionId,
       attachmentIds,
-      (doc, v, restoredFrom) => {
+      (doc, v, restoredFrom, opened) => {
         const previous = attachmentIds.get(doc)
         if (previous && documents.get(previous) === doc)
           documents.delete(previous)
@@ -431,7 +382,7 @@ function onCreate() {
         }
         manual?.remember(id, v.name)
         reply({
-          type: 'cad.manual-saved',
+          type: opened ? 'cad.version-opened' : 'cad.manual-saved',
           drawingId: v.drawingId,
           name: v.name,
           version: v.version
@@ -440,6 +391,11 @@ function onCreate() {
       }
     )
   controller.value = manual
+  if (manual)
+    watch(
+      () => [manual?.state.dirty, manual?.state.draft, manual?.state.busy],
+      publishContext
+    )
   manager.events.documentActivated.addEventListener(() => manual?.render())
   let mutations = Promise.resolve()
   async function handle(event: MessageEvent) {
@@ -467,7 +423,7 @@ function onCreate() {
       }
       return
     }
-    if (!sessionId || !isFrameRequest(message)) return
+    if (!sessionId || !acapIsFrameRequest(message)) return
     if (
       (message.type === 'cad.open' || message.type === 'cad.preview-open') &&
       manual &&
@@ -486,7 +442,7 @@ function onCreate() {
       sendSnapshot(manager, message)
       return
     }
-    if (sessionId && message?.type === 'cad.task-state') {
+    if (message.type === 'cad.task-state') {
       taskBinding = message.taskId ? message : null
       confirmation?.sync()
       if (message.requestId) {
@@ -498,68 +454,58 @@ function onCreate() {
       }
       return
     }
-    if (sessionId && message?.type === 'cad.locate-ref') {
+    if (message.type === 'cad.locate-ref') {
       locateReference(manager, message)
       return
     }
-    if (sessionId && message?.type === 'cad.preview-open') {
-      await (async () => {
-        try {
-          if (!previewSession) {
-            previewSession = new CadPreviewSession({
-              manager,
-              documents,
-              attachmentIds
-            })
-          }
-          const attachmentId = await previewSession.open({
-            drawingId: message.drawingId,
-            baselineVersion: message.baselineVersion,
-            fileName: message.fileName,
-            candidateId: message.candidateId
-          })
-          // 缺省先演示完整方案：未指定已接受组时接受全部改动组。
-          const acceptedGroupIds =
-            message.acceptedGroupIds ??
-            (message.changes ?? []).map(group => group.groupId)
-          const state = await previewSession.apply(
-            message.changes,
-            acceptedGroupIds
-          )
-          reply({
-            type: 'cad.preview-ready',
-            requestId: message.requestId,
-            attachmentId,
-            state
-          })
-        } catch (error) {
-          console.error('[et-dsh] preview open failed', error)
-          reply({
-            type: 'cad.preview-failed',
-            requestId: message.requestId,
-            reason: error instanceof Error ? error.message : 'open'
-          })
-        }
-      })()
-      return
-    }
-    if (sessionId && message?.type === 'cad.preview-close') {
-      await (async () => {
-        try {
-          await previewSession?.close()
-        } finally {
-          reply({ type: 'cad.preview-closed', requestId: message.requestId })
-        }
-      })()
-      return
-    }
     if (
-      sessionId &&
-      message?.type === 'cad.preview-apply' &&
-      previewSession?.active
+      message.type === 'cad.preview-close' ||
+      message.type === 'cad.open' ||
+      message.type === 'cad.preview-open'
     ) {
+      await previewSession?.close()
+      previewSession = null
+    }
+    if (message.type === 'cad.preview-close') {
+      reply({ type: 'cad.preview-closed', requestId: message.requestId })
+      return
+    }
+    if (message.type === 'cad.open') {
+      pending = message
+      download?.abort()
+      await openPending()
+      return
+    }
+    if (message.type === 'cad.preview-open') {
+      previewSession = new CadPreviewSession({
+        manager,
+        documents,
+        attachmentIds
+      })
+      const attachmentId = await previewSession.open(message)
       const state = await previewSession.apply(
-        message.changes,
+        message.candidateId,
+        message.acceptedGroupIds
+      )
+      reply({
+        type: 'cad.preview-ready',
+        requestId: message.requestId,
+        attachmentId,
+        state
+      })
+      return
+    }
+    if (!previewSession?.active) {
+      reply({
+        type: 'cad.preview-failed',
+        requestId: message.requestId,
+        reason: manualText('failed')
+      })
+      return
+    }
+    if (message.type === 'cad.preview-apply') {
+      const state = await previewSession.apply(
+        message.candidateId,
         message.acceptedGroupIds
       )
       reply({
@@ -569,69 +515,40 @@ function onCreate() {
       })
       return
     }
-    if (
-      sessionId &&
-      message?.type === 'cad.preview-export' &&
-      previewSession?.active
-    ) {
-      await (async () => {
-        try {
-          if (
-            !previewSession?.matchesSelection(
-              message.candidateId,
-              message.acceptedChangeIds
-            )
-          )
-            throw new Error('Preview changed')
-          const bytes = previewSession.exportBytes()
-          const response = await fetch(
-            `../tasks/${encodeURIComponent(message.taskId)}/adopt`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                sessionId,
-                candidateId: message.candidateId,
-                fileName: message.fileName,
-                bytes: toBase64(bytes),
-                summary: message.summary ?? '',
-                acceptedChangeIds: message.acceptedChangeIds
-              })
-            }
-          )
-          const body = await response.json().catch(() => null)
-          if (!response.ok) {
-            throw new Error(body?.message ?? `adopt HTTP ${response.status}`)
-          }
-          reply({
-            type: 'cad.preview-adopted',
-            requestId: message.requestId,
-            ...body.version
-          })
-        } catch (error) {
-          console.error('[et-dsh] preview export failed', error)
-          reply({
-            type: 'cad.preview-failed',
-            requestId: message.requestId,
-            reason: error instanceof Error ? error.message : 'export'
+    if (message.type === 'cad.preview-export') {
+      if (
+        !previewSession.matchesSelection(
+          message.candidateId,
+          message.acceptedChangeIds
+        )
+      )
+        throw Error('Preview changed')
+      const bytes = previewSession.exportBytes()
+      const response = await fetch(
+        `../tasks/${encodeURIComponent(message.taskId)}/adopt`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            candidateId: message.candidateId,
+            fileName: message.fileName,
+            bytes: toBase64(bytes),
+            summary: message.summary ?? '',
+            acceptedChangeIds: message.acceptedChangeIds
           })
         }
-      })()
-      return
+      )
+      const body = await response.json().catch(() => null)
+      if (!response.ok) {
+        throw new Error(body?.message ?? `adopt HTTP ${response.status}`)
+      }
+      reply({
+        type: 'cad.preview-adopted',
+        requestId: message.requestId,
+        ...body.version
+      })
     }
-    if (
-      !sessionId ||
-      message?.type !== 'cad.open' ||
-      typeof message.attachmentId !== 'string' ||
-      typeof message.name !== 'string' ||
-      (message.bytes !== undefined &&
-        !(message.bytes instanceof ArrayBuffer)) ||
-      !/\.(dwg|dxf)$/i.test(message.name)
-    )
-      return
-    pending = message
-    download?.abort()
-    await openPending()
   }
   // 所有会改变活动文档的消息按到达顺序执行，避免预览与导出跨候选交错。
   window.addEventListener('message', event => {
@@ -640,9 +557,12 @@ function onCreate() {
     mutations = mutations.then(run).catch(error => {
       console.error('[et-dsh]', error)
       reply({
-        type: 'cad.preview-failed',
+        type:
+          event.data.type === 'cad.open'
+            ? 'cad.open-failed'
+            : 'cad.preview-failed',
         requestId: event.data?.requestId,
-        reason: error.message
+        reason: error instanceof Error ? error.message : manualText('failed')
       })
     })
   })
@@ -665,34 +585,17 @@ createApp({
       },
       {
         documentBar: () =>
-          controller.value
-            ? h(DocumentBar, { ref: documentBar, editor: controller.value })
-            : null
+          controller.value ? h(DocumentBar, { editor: controller.value }) : null
       }
     )
 })
   .provide('mlcad.embeddedRibbon', { canEditDrawing })
-  .provide('mlcad.layerTarget', {
-    get name() {
-      return controller.value?.state.layer ?? ''
-    },
-    get automatic() {
-      return layerText('auto') + ' (' + defaultLayer + ')'
-    },
-    get blocked() {
-      return (
-        !controller.value ||
-        controller.value.state.busy ||
-        !!controller.value.state.command
-      )
-    },
-    choose(name: string) {
-      controller.value?.choose(name)
-    },
-    manage() {
-      documentBar.value?.manageLayers()
-    }
-  })
+  .provide(
+    'mlcad.readOnlyLayers',
+    computed(
+      () => !controller.value?.state.draft || controller.value.state.busy
+    )
+  )
   .use(ElementPlus)
   .use(i18n)
   .mount('#app')

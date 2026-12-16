@@ -44,7 +44,7 @@ type TaskRequest =
     }
   | {
       type: 'cad.preview-apply'
-      changes: ChangeGroup[]
+      candidateId: string
       acceptedGroupIds: string[]
     }
   | {

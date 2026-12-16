@@ -154,7 +154,7 @@ const emit = defineEmits<{
 
 // Define component props with their purposes
 interface Props {
-  /** 由宿主提供文档栏，仅开放已接入图层策略的工具。 */
+  /** The host manages file actions while native CAD tools edit the draft. */
   embeddedEditing?: boolean
   /** Language locale for internationalization ('en', 'zh', or 'default') */
   locale?: LocaleProp
@@ -689,13 +689,10 @@ const closeNotificationCenter = () => {
           ></div>
 
           <!-- Toolbar with common CAD operations (zoom, pan, select, etc.) -->
-          <ml-tool-bars v-if="editorRef && !embeddedEditing" />
+          <ml-tool-bars v-if="editorRef" />
 
           <!-- Layer manager palette and entity properties palette for controlling entity visibility and properties -->
-          <ml-palette-manager
-            v-if="editorRef && !embeddedEditing"
-            :editor="editor"
-          />
+          <ml-palette-manager v-if="editorRef" :editor="editor" />
 
           <!-- Dialog manager for modal dialogs and settings -->
           <ml-dialog-manager v-if="editorRef" />

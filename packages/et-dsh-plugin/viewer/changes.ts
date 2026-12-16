@@ -17,47 +17,32 @@ import {
   AcGePoint2d
 } from '@mlightcad/data-model'
 
-/** 结构化改动的操作类型。 */
-export interface ChangeOp {
-  op: string
-  type?: string
-  layer?: string
-  objectIds?: string[]
-  data?: Record<string, unknown>
-  dx?: number
-  dy?: number
-  center?: PointLike
-  angleDeg?: number
-}
+import {
+  type AcApValidatedChange,
+  acapValidOperation,
+  type ChangeGroup
+} from '../host/change-schema.ts'
+export type { ChangeGroup, ChangeOp } from '../host/change-schema.ts'
 
-export interface ChangeGroup {
-  groupId: string
-  intent: string
-  label?: string
-  ops: ChangeOp[]
+/** Apply the same protection to source and destination layers. */
+export function acapWritableLayer(db: AcDbDatabase, name: string) {
+  const layer = db.tables.layerTable.getAt(name)
+  return !!layer && !layer.isOff && !layer.isFrozen && !layer.isLocked
 }
-
-/** data-model 可用的点形状。 */
-interface PointLike {
-  x?: number
-  y?: number
-  z?: number
+function requireWritable(db: AcDbDatabase, name: string) {
+  if (!acapWritableLayer(db, name)) throw Error('Protected layer: ' + name)
 }
-
-/** 把 {x,y} 归一化为 data-model 可用的点(调用方已校验必填字段)。 */
-function pointOf(value: PointLike | undefined) {
-  if (!value) return undefined
-  return { x: value.x!, y: value.y!, z: value.z ?? 0 }
+function pointOf({ x, y, z = 0 }: { x: number; y: number; z?: number }) {
+  return { x, y, z }
 }
-
-function pointData(value: unknown): PointLike | undefined {
-  return value && typeof value === 'object' ? (value as PointLike) : undefined
+function polyline(points: { x: number; y: number }[], closed: boolean) {
+  const entity = new AcDbPolyline()
+  points.forEach(({ x, y }, index) =>
+    entity.addVertexAt(index, new AcGePoint2d(x, y))
+  )
+  entity.closed = closed
+  return entity
 }
-
-function finiteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
 /** 确保图层存在(setLayer / add 指定图层时使用)。 */
 export function ensureLayer(db: AcDbDatabase, name: unknown) {
   if (typeof name !== 'string' || !name) return
@@ -66,168 +51,93 @@ export function ensureLayer(db: AcDbDatabase, name: unknown) {
   table.add(new AcDbLayerTableRecord({ name }))
 }
 
-/**
- * 按操作类型构造图元并追加到模型空间。
- * @returns 新图元的 objectId。
- */
-export function appendEntity(db: AcDbDatabase, op: ChangeOp) {
-  const modelSpace = db.tables.blockTable.modelSpace
-  let entity: AcDbEntity
-  const data = op.data ?? {}
+type Addition = Extract<AcApValidatedChange, { op: 'add' }>
+function createEntity(op: Addition): AcDbEntity {
   switch (op.type) {
-    case 'line': {
-      const start = pointOf(pointData(data.start))
-      const end = pointOf(pointData(data.end))
-      if (!start || !end) throw new Error('line add op needs start and end')
-      entity = new AcDbLine(start, end)
-      break
-    }
-    case 'circle': {
-      const center = pointOf(pointData(data.center))
-      if (!center || !finiteNumber(data.radius)) {
-        throw new Error('circle add op needs center and radius')
-      }
-      entity = new AcDbCircle(center, data.radius)
-      break
-    }
-    case 'polyline': {
-      if (!Array.isArray(data.points) || data.points.length < 2) {
-        throw new Error('polyline add op needs at least two points')
-      }
-      const polyline = new AcDbPolyline()
-      ;(data.points as PointLike[]).forEach((item, index) => {
-        polyline.addVertexAt(index, new AcGePoint2d(item.x ?? 0, item.y ?? 0))
-      })
-      polyline.closed = data.closed === true
-      entity = polyline
-      break
-    }
+    case 'line':
+      return new AcDbLine(pointOf(op.data.start), pointOf(op.data.end))
+    case 'circle':
+      return new AcDbCircle(pointOf(op.data.center), op.data.radius)
+    case 'polyline':
+      return polyline(op.data.points, op.data.closed === true)
     case 'rectangle': {
-      const corner1 = pointOf(pointData(data.corner1))
-      const corner2 = pointOf(pointData(data.corner2))
-      if (!corner1 || !corner2) {
-        throw new Error('rectangle add op needs corner1 and corner2')
-      }
-      const minX = Math.min(corner1.x ?? 0, corner2.x ?? 0)
-      const maxX = Math.max(corner1.x ?? 0, corner2.x ?? 0)
-      const minY = Math.min(corner1.y ?? 0, corner2.y ?? 0)
-      const maxY = Math.max(corner1.y ?? 0, corner2.y ?? 0)
-      const quad = new AcDbPolyline()
-      const corners = [
-        { x: minX, y: minY },
-        { x: maxX, y: minY },
-        { x: maxX, y: maxY },
-        { x: minX, y: maxY }
-      ]
-      corners.forEach((item, index) => {
-        quad.addVertexAt(index, new AcGePoint2d(item.x, item.y))
-      })
-      quad.closed = true
-      entity = quad
-      break
+      const { corner1: a, corner2: b } = op.data
+      const minX = Math.min(a.x, b.x),
+        maxX = Math.max(a.x, b.x)
+      const minY = Math.min(a.y, b.y),
+        maxY = Math.max(a.y, b.y)
+      return polyline(
+        [
+          { x: minX, y: minY },
+          { x: maxX, y: minY },
+          { x: maxX, y: maxY },
+          { x: minX, y: maxY }
+        ],
+        true
+      )
     }
     case 'point': {
-      const position = pointOf(pointData(data.position))
-      if (!position) throw new Error('point add op needs position')
-      const point = new AcDbPoint()
-      point.position = position
-      entity = point
-      break
+      const entity = new AcDbPoint()
+      entity.position = pointOf(op.data.position)
+      return entity
     }
     case 'text': {
-      const position = pointOf(pointData(data.position))
-      if (!position || typeof data.text !== 'string') {
-        throw new Error('text add op needs position and text')
-      }
-      const mtext = new AcDbMText()
-      mtext.location = position
-      mtext.contents = data.text
-      mtext.height =
-        finiteNumber(data.height) && data.height > 0 ? data.height : 2.5
-      if (finiteNumber(data.rotationDeg)) {
-        mtext.rotation = (data.rotationDeg * Math.PI) / 180
-      }
-      entity = mtext
-      break
+      const { position, text, height = 2.5, rotationDeg = 0 } = op.data
+      const entity = new AcDbMText()
+      entity.location = pointOf(position)
+      entity.contents = text
+      entity.height = height
+      entity.rotation = (rotationDeg * Math.PI) / 180
+      return entity
     }
-    default:
-      throw new Error(`unsupported add type ${op.type}`)
   }
-  if (op.layer && typeof op.layer === 'string') {
-    ensureLayer(db, op.layer)
-    entity.layer = op.layer
-  }
-  modelSpace.appendEntity(entity)
-  return entity.objectId
 }
 
 function modelEntity(db: AcDbDatabase, id: string) {
-  const entity = db.openEntityForWrite(id)
-  if (!entity || entity.ownerId !== db.tables.blockTable.modelSpace.objectId)
-    throw new Error('Missing model-space entity: ' + id)
+  const entity =
+    db.tables.blockTable.modelSpace.getIdAt(id) && db.openEntityForWrite(id)
+  if (!entity) throw Error('Missing model-space entity: ' + id)
+  requireWritable(db, entity.layer)
   return entity
 }
 
-function transformById(
-  db: AcDbDatabase,
-  objectId: string,
-  matrix: AcGeMatrix3d
-) {
-  const entity = modelEntity(db, objectId)
-  entity.transformBy(matrix)
-  return true
-}
-
-/** 应用单个操作;抛错时由组级 try/catch 把组标记为失败。 */
-function applyOp(db: AcDbDatabase, op: ChangeOp) {
+function applyOp(db: AcDbDatabase, op: AcApValidatedChange) {
+  if (op.op === 'add' || op.op === 'setLayer') {
+    const layer = op.layer ?? db.clayer
+    ensureLayer(db, layer)
+    requireWritable(db, layer)
+    if (op.op === 'add') {
+      const entity = createEntity(op)
+      entity.layer = layer
+      db.tables.blockTable.modelSpace.appendEntity(entity)
+      return entity.objectId
+    }
+  }
+  const entities = op.objectIds.map(id => modelEntity(db, id))
   switch (op.op) {
-    case 'add':
-      return appendEntity(db, op)
     case 'erase':
-      for (const id of op.objectIds ?? []) {
-        modelEntity(db, id).erase()
-      }
-      return op.objectIds?.length ?? 0
+      for (const entity of entities)
+        if (!entity.erase()) throw Error('Erase failed: ' + entity.objectId)
+      break
+    case 'setLayer':
+      for (const entity of entities) entity.layer = op.layer
+      break
     case 'move': {
-      if (
-        typeof op.dx !== 'number' ||
-        typeof op.dy !== 'number' ||
-        !Number.isFinite(op.dx) ||
-        !Number.isFinite(op.dy)
-      ) {
-        throw new Error('move op needs dx and dy')
-      }
       const matrix = new AcGeMatrix3d().makeTranslation(op.dx, op.dy, 0)
-      for (const id of op.objectIds ?? []) transformById(db, id, matrix)
-      return op.objectIds?.length ?? 0
+      for (const entity of entities) entity.transformBy(matrix)
+      break
     }
     case 'rotate': {
-      const center = pointOf(op.center)
-      if (!center || typeof op.angleDeg !== 'number') {
-        throw new Error('rotate op needs center and angleDeg')
-      }
-      const angleRad = (op.angleDeg * Math.PI) / 180
+      const { x, y, z } = pointOf(op.center)
       const matrix = new AcGeMatrix3d()
-        .makeTranslation(center.x, center.y, center.z)
-        .multiply(new AcGeMatrix3d().makeRotationZ(angleRad))
+        .makeTranslation(x, y, z)
         .multiply(
-          new AcGeMatrix3d().makeTranslation(-center.x, -center.y, -center.z)
+          new AcGeMatrix3d().makeRotationZ((op.angleDeg * Math.PI) / 180)
         )
-      for (const id of op.objectIds ?? []) transformById(db, id, matrix)
-      return op.objectIds?.length ?? 0
+        .multiply(new AcGeMatrix3d().makeTranslation(-x, -y, -z))
+      for (const entity of entities) entity.transformBy(matrix)
+      break
     }
-    case 'setLayer': {
-      if (typeof op.layer !== 'string' || !op.layer) {
-        throw new Error('setLayer op needs a layer name')
-      }
-      ensureLayer(db, op.layer)
-      for (const id of op.objectIds ?? []) {
-        modelEntity(db, id).layer = op.layer
-      }
-      return op.objectIds?.length ?? 0
-    }
-    default:
-      throw new Error(`unsupported op ${op.op}`)
   }
 }
 
@@ -241,9 +151,9 @@ export function applyChangeGroup(db: AcDbDatabase, group: ChangeGroup) {
   tx.startTransaction()
   try {
     for (const op of group.ops ?? []) {
+      if (!acapValidOperation(op)) throw Error('Invalid operation: ' + op?.op)
       const created = applyOp(db, op)
-      // add 操作返回图元 objectId(string),其余操作返回计数。
-      if (op.op === 'add' && created) createdIds.push(created as string)
+      if (created) createdIds.push(created)
     }
     tx.commitTransaction()
     return { groupId: group.groupId, createdIds, error: undefined }

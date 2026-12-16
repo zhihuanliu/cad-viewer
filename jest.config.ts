@@ -8,12 +8,13 @@ const config: Config = {
     // Transpile-only: type-checking the `ai` / `@ai-sdk/*` graph that
     // cad-agent-plugin / cad-llm-plugin pull in exhausts the heap (see
     // cad-agent-plugin's copy-typings.mjs). Same for paddleocr-js types.
-    '^.+[\\\\/]packages[\\\\/]cad-(agent|llm|paddleocr)-plugin[\\\\/].+\\.ts$': [
-      'ts-jest',
-      {
-        tsconfig: '<rootDir>/packages/cad-agent-plugin/tsconfig.jest.json'
-      }
-    ],
+    '^.+[\\\\/]packages[\\\\/]cad-(agent|llm|paddleocr)-plugin[\\\\/].+\\.ts$':
+      [
+        'ts-jest',
+        {
+          tsconfig: '<rootDir>/packages/cad-agent-plugin/tsconfig.jest.json'
+        }
+      ],
     '^.+\\.(ts|tsx)$': [
       'ts-jest',
       {
@@ -40,15 +41,16 @@ const config: Config = {
     '[/\\\\]\\.claude[/\\\\]worktrees[/\\\\]'
   ],
   // Local agent worktrees duplicate package names and break Jest's Haste map.
-  modulePathIgnorePatterns: ['[/\\\\]\\.claude[/\\\\]worktrees[/\\\\]'],
+  modulePathIgnorePatterns: [
+    '<rootDir>/packages/et-dsh-plugin/dist/',
+    '[/\\\\]\\.claude[/\\\\]worktrees[/\\\\]'
+  ],
   moduleNameMapper: {
     // Published packages use Node-ESM `.js` specifiers; map them back to `.ts`.
     '^(\\.{1,2}/.*)\\.js$': '$1',
     '^lodash-es$': 'lodash',
-    '^@mlightcad/cad-pdf-core$':
-      '<rootDir>/packages/cad-pdf-core/src/index.ts',
-    '^@mlightcad/pdf-renderer$':
-      '<rootDir>/packages/pdf-renderer/src/index.ts',
+    '^@mlightcad/cad-pdf-core$': '<rootDir>/packages/cad-pdf-core/src/index.ts',
+    '^@mlightcad/pdf-renderer$': '<rootDir>/packages/pdf-renderer/src/index.ts',
     '^@mlightcad/cad-svg-converter$':
       '<rootDir>/packages/cad-svg-converter/src/index.ts',
     '^@mlightcad/cad-html-core$':
