@@ -58,6 +58,12 @@ export interface AcTrMaterialMetadata extends AcTrByLayerBindingFlags {
    * such as overlay markup and complex linetype strokes).
    */
   lockLineWeightDisplay?: boolean
+  /**
+   * When true, entity colour lives in a per-vertex `color` attribute and
+   * `material.color` stays white. Solid fills / plain lines use this so many
+   * true colours can share one batch material.
+   */
+  usesVertexColors?: boolean
 }
 
 /**
@@ -89,6 +95,28 @@ export function getMaterialMetadata(
   material: THREE.Material
 ): AcTrMaterialMetadataPatch {
   return asAcTrMaterial(material).userData
+}
+
+/**
+ * True when any material is marked as a canvas-background fill
+ * ({@link AcTrMaterialMetadata.isBackgroundFill}).
+ *
+ * Used by selection/hover so MTEXT background masks keep the drawing
+ * background colour while sibling glyphs take the highlight tint. Pure
+ * wipeouts (only background-fill geometry) still highlight normally.
+ */
+export function isBackgroundFillMaterial(
+  material: THREE.Material | THREE.Material[] | null | undefined
+): boolean {
+  if (material == null) {
+    return false
+  }
+  if (Array.isArray(material)) {
+    return material.some(
+      entry => getMaterialMetadata(entry).isBackgroundFill === true
+    )
+  }
+  return getMaterialMetadata(material).isBackgroundFill === true
 }
 
 /**

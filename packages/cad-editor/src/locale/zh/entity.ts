@@ -24,6 +24,7 @@ export default {
     RadialDimension: '半径标注',
     RasterImage: '光栅图像',
     Ray: '射线',
+    Region: '面域',
     RotatedDimension: '旋转标注',
     Shape: '形状',
     Spline: '拟合曲线',
@@ -47,6 +48,7 @@ export default {
     PolygonMesh: '多边形网格',
     ProxyEntity: '代理实体',
     Solid: '实体',
+    Surface: '曲面',
     UnknownEntity: '未知实体',
     Viewport: '视口',
     Wipeout: '擦除'
@@ -486,6 +488,7 @@ export default {
     doglegVectorZ: '转折向量 Z',
     ecsRotation: 'ECS 旋转',
     endWidth: '终点宽度',
+    extentsHeight: '范围高度',
     extentsWidth: '范围宽度',
     faces: '面',
     fieldLength: '字段长度',

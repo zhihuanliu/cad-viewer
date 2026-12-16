@@ -6,7 +6,7 @@ title: "Bulut DWG Web Görüntüleyici Oluşturma"
 
 Bu makale, DWG/DXF çizimlerini sunucu tarafında (veya derleme sırasında) doğrudan barındırılabilir statik kaynaklara dönüştürmek için `@mlightcad/cad-html-plugin` paketinin **çok dosyalı ACEX paketi** dışa aktarma yeteneğinin nasıl kullanılacağını tanıtır. Kullanıcılar daha sonra çizimi tarayıcıda ayrıştırmak veya geometriyi üçgenleştirmek zorunda kalmadan bir web sayfası açıp çizimi görüntüleyebilir.
 
-Biçimin kendisi hakkında ayrıntılar (manifest alanları, ACEC/ACEO ikili kodlaması vb.) için [acex-package-format.md](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-html-plugin/docs/acex-package-format.md) dosyasına bakın. Bu makale yalnızca **bu biçimi kullanarak bulut tabanlı bir çizim görüntüleyicinin nasıl oluşturulacağına** odaklanır.
+Biçimin kendisi hakkında ayrıntılar (manifest alanları, ACEC/ACEO ikili kodlaması vb.) için [acex-package-format.md](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-html-plugin/docs/acex-package-format.md) dosyasına bakın. Bu makale yalnızca **bu biçimi kullanarak bulut tabanlı bir çizim görüntüleyicinin nasıl oluşturulacağına** odaklanır.
 
 ---
 
@@ -54,7 +54,7 @@ Access stage (every time):   Browser only needs to fetch → gunzip → render d
 
 DWG Web görüntülemede bu **ön işleme + statik barındırma** yaklaşımını uygulamalı olarak hissetmek isterseniz aşağıdaki çevrimiçi demoyu doğrudan açabilirsiniz:
 
-👉 [**DWG Web Görüntüleyiciyi Çevrimiçi Deneyin**](https://mlightcad.com/cad-viewer/self-contained-html/canteen-progressive/viewer.html)
+👉 [**DWG Web Görüntüleyiciyi Çevrimiçi Deneyin**](https://mlightcad.com/mlightcad/self-contained-html/canteen-progressive/viewer.html)
 
 Bu demo, bu makalede açıklanan ön işleme yaklaşımını kullanır. DWG çizimi yayımlanmadan önce zaten ayrıştırılmış ve geometrisi üçgenleştirilmiştir. Kullanıcılar web sayfasını açtığında orijinal DWG dosyasını tekrar ayrıştırmaya gerek yoktur; görüntüleyici doğrudan önceden oluşturulmuş görüntüleme verilerini yükler.
 
@@ -90,13 +90,15 @@ Kullanıcı `viewer.html` dosyasına eriştikten sonraki yükleme sırası şöy
 
 Görüntüleyici çalışma zamanı zaten `viewer.html` içine gömülüdür, bu nedenle dizin **ek JavaScript bağımlılığı içermez**. Özellikler şunlardır: seçim / kaydırma / yakınlaştırma (sınırlar, pencere, özgün görünüm), katman paneli, yerleşim değiştirme, ölçüm, işaretleme (Design Review işaretlemesi), nesne yakalama ve Çince / İngilizce / Çekçe / Türkçe dahil yerleşik çok dilli arayüzler.
 
+Bu görüntüleyiciyi üst web uygulamasından `postMessage` ile sürmek için (katmanlar, araçlar, tema vb.) `hostBridge` ile dışa aktarın ve [HTML Görüntüleyici Ana Bilgisayar Köprüsü](./html-viewer-host-bridge) belgesini izleyin.
+
 ---
 
 ## 3. Multi Paket Oluşturmanın Üç Yolu
 
 ### Yöntem 1: cad-viewer Web Uygulamasından Elle Dışa Aktarma (Ara Sıra Yapılan Dışa Aktarımlar için Uygun)
 
-* [cad-viewer](https://mlightcad.com/cad-viewer/) içinde çizimi açın, dışa aktarma iletişim kutusunu açmak için `chtml` komutunu çalıştırın ve dışa aktarma biçimi olarak **"Multi-file Package (ZIP)"** seçin;
+* [cad-viewer](https://mlightcad.com/mlightcad/cad-editor/) içinde çizimi açın, dışa aktarma iletişim kutusunu açmak için `chtml` komutunu çalıştırın ve dışa aktarma biçimi olarak **"Multi-file Package (ZIP)"** seçin;
 * Veya komut satırından `-chtml` çalıştırıp istemleri yanıtlayın ve biçim için **Multi** seçin:
 
 ```text
@@ -118,19 +120,22 @@ npm install -D @mlightcad/cad-simple-viewer-cli
 npx playwright install chromium
 ```
 
-Dışa aktarma, `-chtml` istemlerini satır satır yanıtlayan bir `.scr` betiği gerektirir (`Single/Multi`, `Yes/No`, `Black/White/Space`, `Extents/Current`, `Measure/View`). CLI paketi kullanıma hazır bir `examples/export-html-multi.scr` dosyası içerir (npm kurulumundan sonra `node_modules/@mlightcad/cad-simple-viewer-cli/examples/` konumunda bulunur; depoda ise [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr) konumundadır):
+Dışa aktarma, `-chtml` istemlerini satır satır yanıtlayan bir `.scr` betiği gerektirir (`Single/Multi`, `Yes/No`, `Black/White/Space`, `Extents/Current`, `Measure/View`). CLI paketi kullanıma hazır bir `examples/export-html-multi.scr` dosyası içerir (npm kurulumundan sonra `node_modules/@mlightcad/cad-simple-viewer-cli/examples/` konumunda bulunur; depoda ise [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr) konumundadır):
 
 ```text
 ; Export a multi-file ACEX package (zip)
-; Prompt order: export format / hidden layers / layouts / background /
-; initial view / viewer mode / chunk size MiB / compress chunks
+; Prompt order: export format / hidden layers / layouts / empty layouts /
+; background / initial view / viewer mode / 3D navigation /
+; chunk size MiB / compress chunks
 -chtml
 Multi
 Yes
 Yes
+No
 Black
 Extents
 Measure
+No
 2
 Yes
 quit
@@ -180,7 +185,7 @@ await new AcApHtmlConvertor({ viewerRuntimeUrl: './viewer-runtime.iife.js' })
   })
 ```
 
-Daha düşük seviyeli API'ler (paketi kendiniz oluşturun ve diske yazacağınıza veya yükleyeceğinize karar verin). **Bu `acexHtml*` / `AcExHtml*` adları 1.8.0'dan itibaren geçerlidir**; 1.7.x'te karşılıkları `buildAcExPackage`, `zipAcExPackageFiles`, `unzipAcExPackageFiles` vb. idi ([yükseltme kılavuzuna](./upgrade-guide.md) bakın):
+Daha düşük seviyeli API'ler (paketi kendiniz oluşturun ve diske yazacağınıza veya yükleyeceğinize karar verin). **Bu `acexHtml*` / `AcExHtml*` adları 1.8.0'dan itibaren geçerlidir**; 1.7.x'te karşılıkları `buildAcExPackage`, `zipAcExPackageFiles`, `unzipAcExPackageFiles` vb. idi ([yükseltme kılavuzuna](./upgrade-notes.md) bakın):
 
 ```typescript
 import {
@@ -280,6 +285,7 @@ npx serve .
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `exportFormat: 'multi'` | Bu makalede açıklanan yaklaşım. `'single'` kendi kendine yeten tek dosyalı bir HTML'dir                                                                                                              |
 | `viewerMode`            | `'measure'` (varsayılan): ölçüm, işaretleme ve nesne yakalamayı içerir, `*.osnap.gz` verileriyle; `'view'`: yalnızca görüntüleme (kaydırma/yakınlaştırma/katmanlar), daha küçük paket ve daha hızlı ilk işleme sağlar |
+| `enable3DNavigation`    | `false` (default): 2D-only offline viewer; `true` adds model-space orbit / ViewCube (still opens in 2D)                                                                                              |
 | `exportLayouts`         | `true` (varsayılan) kağıt alanı yerleşimlerini dışa aktarır; `false` yalnızca model alanını dışa aktarır ve araç çubuğu yerleşim değiştirmeyi göstermez                                                                    |
 | `exportInvisibleLayers` | `true` (varsayılan) kapalı/dondurulmuş katmanları da dışa aktarır; `false` yalnızca görünür katmanları dışa aktarır ve daha küçük bir paket oluşturur                                                                                 |
 | `initialView`           | `'fit'` (varsayılan, açıldığında çizimi tam görünüme sığdırır) veya `'current'` (dışa aktarma anındaki görünüm konumunu korur)                                                                           |

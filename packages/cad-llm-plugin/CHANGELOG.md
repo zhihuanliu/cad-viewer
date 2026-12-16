@@ -1,5 +1,71 @@
 # @mlightcad/cad-llm-plugin
 
+## 1.8.8
+
+### Patch Changes
+
+- feat: adds HTML host orbit camera positioning with world-to-clip reporting, and fixes the inline MTEXT/TEXT editor so layout matches the drawing (line spacing, widthFactor, annotative alignment, no spurious wrap). Sibling TABLE/INSERT text stays visible when one glyph rebuilds, and MCP keeps the opened drawing across headed/headless visible switches
+- Updated dependencies
+  - @mlightcad/cad-simple-viewer@1.8.8
+
+## 1.8.7
+
+### Patch Changes
+
+- feat: extends the HTML host bridge with 2D camera controls (set-camera, pan, fit-bounds), opt-in camera reporting with world-to-CSS transforms, and zoom-at for anchoring zoom on a CSS pixel. Also improves the MCP server setup guide and tool auto-triggering
+- Updated dependencies
+  - @mlightcad/cad-simple-viewer@1.8.7
+
+## 1.8.6
+
+### Patch Changes
+
+- fix: preserves INSERT XCLIP on headless HTML multi-layer fragments and hardens nested clip draws under block-line coalesce, and fixes PDF Zoom Smart so a denser far stray island no longer wins over the spatially larger site when count and weight disagree. Also frames Smart/Extents from painted draw-op bounds and bumps data-model / libredwg-converter to 1.16.21 / 3.16.21
+- Updated dependencies
+  - @mlightcad/cad-simple-viewer@1.8.6
+
+## 1.8.5
+
+### Patch Changes
+
+- feat: adds AutoCAD-compatible XCLIP, CLIP, and IMAGECLIP for block and image cropping, streams text after the open overlay with optional background loading, and exposes HTML host viewer and cursor controls. ViewCube hover matches AutoCAD’s face partitions, mesh-glyph batching stays stable on large drawings, and PDF Smart framing keeps XCLIP sheets and dominant clusters on page
+- Updated dependencies [4693cf2]
+- Updated dependencies [7bbef76]
+- Updated dependencies [309586f]
+- Updated dependencies [36b4140]
+- Updated dependencies [272fb0d]
+- Updated dependencies
+- Updated dependencies [a84dcd4]
+- Updated dependencies [90200c8]
+- Updated dependencies [9d0bf5e]
+  - @mlightcad/cad-simple-viewer@1.8.5
+
+## 1.8.4
+
+### Patch Changes
+
+- feat: adds live viewer open lifecycle events with operationId correlation (documentRead, initialSceneReady, openFailed, openCancelled), queues overlapping opens, and fails fast on zero-sized canvases. Keeps MTEXT background masks readable under selection highlight, bumps data-model/libredwg/mtext stacks, and redesigns the editor demo landing with an options shell
+- Updated dependencies [244afdb]
+- Updated dependencies [a75e953]
+- Updated dependencies
+  - @mlightcad/cad-simple-viewer@1.8.4
+
+## 1.8.3
+
+### Patch Changes
+
+- 4ac51c3: Add `acapLlmSetHttpTransport` so hosts can route LLM model discovery and model requests through an injectable fetch implementation (for example, a native HTTP transport in a desktop shell). The browser default is kept when no transport is installed.
+- feat: adds an Options dialog for display, selection, and mouse bindings, plus HTML host bridge lifecycle signals and opt-in 3D navigation in exports. Open-file progress can hide branding, locale picker choices are host-configurable, and Layout PDF plot/margins are fixed. Speeds up HTML export asyncDraw and PDF group removals, restores frustum culling in the offline HTML viewer, and hardens mesh-glyph picking and runtime plugin import packaging
+- Updated dependencies [4e2c380]
+- Updated dependencies [24f7d02]
+- Updated dependencies [efa3d42]
+- Updated dependencies [1385327]
+- Updated dependencies [9736c9a]
+- Updated dependencies
+- Updated dependencies [44bc8ca]
+- Updated dependencies [b8c640e]
+  - @mlightcad/cad-simple-viewer@1.8.3
+
 ## 1.8.2
 
 ### Patch Changes

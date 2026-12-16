@@ -1,3 +1,41 @@
+export const acapMouseBindingLabels = {
+  title: '마우스 동작 지정',
+  close: '닫기',
+  mode2d: '2D 뷰',
+  mode3d: '3D 궤도 모드',
+  select: '선택 / 점 지정',
+  pan: '초점이동',
+  orbit: '궤도 회전',
+  confirm: '명령 확인',
+  button: '마우스 버튼',
+  left: '왼쪽 버튼',
+  middle: '가운데 버튼',
+  right: '오른쪽 버튼',
+  hint: '마우스 휠은 항상 줌에 사용됩니다. 클릭하면 확인하고 드래그하면 초점이동 또는 궤도 회전합니다.',
+  conflict: '다음 동작에는 같은 마우스 버튼을 지정할 수 없습니다:',
+  reset: '내장 기본값 복원',
+  cancel: '취소',
+  save: '저장'
+}
+
+export const acapViewCubeLabels = {
+  top: '위',
+  bottom: '아래',
+  front: '앞',
+  back: '뒤',
+  left: '왼쪽',
+  right: '오른쪽',
+  compassAria: 'ViewCube 나침반',
+  home: '홈 뷰',
+  setHome: '현재 뷰를 홈으로 설정',
+  rollCw: '뷰 시계 방향 회전',
+  rollCcw: '뷰 반시계 방향 회전',
+  ucsMenu: 'UCS 메뉴',
+  ucsWorld: '월드',
+  ucsPrevious: '이전',
+  ucsUnnamed: '이름 없음'
+}
+
 export default {
   document: {
     untitled: '제목 없음'
@@ -133,6 +171,40 @@ export default {
     copyright: '© {year} mlightcad. 모든 권리 보유.',
     ok: '확인'
   },
+  mouseBindings: acapMouseBindingLabels,
+  optionsDlg: {
+    title: '옵션',
+    close: '닫기',
+    ok: '확인',
+    cancel: '취소',
+    apply: '적용',
+    tabDisplay: '화면표시',
+    tabSelection: '선택',
+    windowElements: '윈도우 요소',
+    colorTheme: '색상 테마',
+    themeDark: '어둡게',
+    themeLight: '밝게',
+    showRolloverToolTips: '롤오버 툴팁 표시',
+    showRolloverToolTipsHint:
+      '커서가 객체 위에서 멈추면 객체 상세 정보를 표시합니다(ROLLOVERTIPS).',
+    layoutElements: '배치 요소',
+    displayLayoutTabs: '배치 및 모형 탭 표시',
+    crosshairSize: '십자선 크기',
+    navigationPerformance: '탐색 성능',
+    navigationQuality: '초점이동 및 궤도 품질',
+    navigationQualityPerformance: '성능 우선',
+    navigationQualityBalanced: '균형',
+    navigationQualityQuality: '품질 우선',
+    pickboxSize: '픽박스 크기',
+    gripSize: '그립 크기',
+    selectionModes: '선택 모드',
+    selectionEffectColor: '선택 효과 색상',
+    colorDefault: '기본값',
+    grips: '그립',
+    gripObjLimit: '그립 표시를 위한 객체 선택 제한',
+    on: '켜기',
+    off: '끄기'
+  },
   ucsIconDlg: {
     title: 'UCS 아이콘',
     close: '닫기',
@@ -244,21 +316,5 @@ export default {
       measurements: '측정'
     }
   },
-  viewCube: {
-    top: '위',
-    bottom: '아래',
-    front: '앞',
-    back: '뒤',
-    left: '왼쪽',
-    right: '오른쪽',
-    compassAria: 'ViewCube 나침반',
-    home: '홈 뷰',
-    setHome: '현재 뷰를 홈으로 설정',
-    rollCw: '뷰 시계 방향 회전',
-    rollCcw: '뷰 반시계 방향 회전',
-    ucsMenu: 'UCS 메뉴',
-    ucsWorld: '월드',
-    ucsPrevious: '이전',
-    ucsUnnamed: '이름 없음'
-  }
+  viewCube: acapViewCubeLabels
 }

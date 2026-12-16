@@ -82,7 +82,9 @@ export default {
     exportMenu: 'Exportovat',
     export: 'Exportovat do DXF',
     exportImage: 'Exportovat do obrázku',
-    about: 'O aplikaci'
+    options: 'Možnosti',
+    about: 'O aplikaci',
+    quit: 'Konec'
   },
   ribbon: {
     tab: {
@@ -93,7 +95,9 @@ export default {
       review: 'Kontrola',
       measurement: 'Měření',
       hatchContext: 'Šrafování',
-      mtextEditorContext: 'Editor textu'
+      mtextEditorContext: 'Editor textu',
+      refeditContext: 'Úprava reference',
+      beditContext: 'Editor bloků'
     },
     hatch: {
       group: {
@@ -306,6 +310,44 @@ export default {
         other: 'Další…'
       }
     },
+    refedit: {
+      group: {
+        editReference: 'Úprava reference'
+      },
+      command: {
+        save: 'Uložit\nzměny',
+        discard: 'Zahodit\nzměny',
+        addToWorkingSet: 'Přidat do\npracovní sady',
+        removeFromWorkingSet: 'Odebrat z\npracovní sady'
+      },
+      tooltip: {
+        save: 'Uloží změny provedené během úpravy reference na místě',
+        discard: 'Zahodí změny provedené během úpravy reference na místě',
+        addToWorkingSet:
+          'Přidá objekty do pracovní sady úpravy reference na místě',
+        removeFromWorkingSet:
+          'Odebere objekty z pracovní sady úpravy reference na místě'
+      }
+    },
+    bedit: {
+      group: {
+        openSave: 'Otevřít/Uložit',
+        close: 'Zavřít'
+      },
+      command: {
+        editBlock: 'Upravit\nblok',
+        saveBlock: 'Uložit\nblok',
+        saveBlockAs: 'Uložit blok\njako',
+        closeBlockEditor: 'Zavřít\nEditor bloků'
+      },
+      tooltip: {
+        editBlock: 'Otevře definici bloku v Editoru bloků (BEDIT).',
+        saveBlock: 'Uloží aktuální definici bloku v Editoru bloků (BSAVE).',
+        saveBlockAs:
+          'Uloží kopii aktuální definice bloku pod novým názvem (BSAVEAS).',
+        closeBlockEditor: 'Zavře Editor bloků (BCLOSE).'
+      }
+    },
     group: {
       smartBlocks: 'Chytré bloky',
       draw: 'Kreslení',
@@ -466,8 +508,13 @@ export default {
         'Připojí výkres DWG nebo DXF jako externí referenci (XATTACH).',
       attachImage:
         'Připojí rastrový obrázek jako externí referenci (IMAGEATTACH).',
+      editReference:
+        'Upraví definici bloku přímo v aktuálním výkresu (REFEDIT).',
       insert:
         'Otevře paletu Bloky pro procházení a vkládání definic bloků (INSERT).',
+      createBlock:
+        'Vytvoří definici bloku z vybraných objektů (BLOCK).',
+      editBlock: 'Otevře definici bloku v Editoru bloků (BEDIT).',
       editAttributes:
         'Otevře Rozšířený editor atributů pro úpravu hodnot a zobrazovacích vlastností atributů bloku (ATTEDIT).',
       defineAttribute:
@@ -629,7 +676,10 @@ export default {
       drawingUnits: 'Jednotky\nvýkresu',
       attachDwg: 'Připojit\nDWG',
       attachImage: 'Připojit\nobrázek',
+      editReference: 'Upravit\nreferenci',
       insert: 'Vložit',
+      createBlock: 'Vytvořit\nblok',
+      editBlock: 'Upravit\nblok',
       editAttributes: 'Upravit\natributy',
       defineAttribute: 'Definovat\natribut',
       pan: 'Posun',
@@ -1296,6 +1346,7 @@ export default {
   },
   message: {
     loadingFonts: 'Načítám fonty…',
+    loadingText: 'Načítám texty…',
     loadingDwgConverter: 'Načítám převodník DWG…',
     fontsNotFound: 'Fonty {fonts} nebyly nalezeny v úložišti fontů!',
     fontsNotLoaded: 'Fonty {fonts} se nepodařilo načíst!',

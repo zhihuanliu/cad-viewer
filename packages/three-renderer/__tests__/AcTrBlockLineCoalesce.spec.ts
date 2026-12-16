@@ -31,6 +31,44 @@ function coalescedLineSegments(group: AcTrGroup): THREE.LineSegments {
 }
 
 describe('block line coalesce', () => {
+  it('returns a real line entity inside standalone-primitive scope', () => {
+    const renderer = createRenderer()
+    renderer.beginBlockLineCoalesce()
+    renderer.beginStandalonePrimitives()
+    const frame = renderer.lines([
+      { x: 0, y: 0, z: 0 },
+      { x: 10, y: 0, z: 0 },
+      { x: 10, y: 10, z: 0 },
+      { x: 0, y: 10, z: 0 },
+      { x: 0, y: 0, z: 0 }
+    ])
+    renderer.endStandalonePrimitives()
+    expect(frame).not.toBeInstanceOf(AcTrCoalescedLineRef)
+    expect((frame as { isObject3D?: boolean }).isObject3D).toBe(true)
+    const stillCoalesced = renderer.lines([
+      { x: 0, y: 0, z: 0 },
+      { x: 1, y: 0, z: 0 }
+    ])
+    expect(stillCoalesced).toBeInstanceOf(AcTrCoalescedLineRef)
+    renderer.endBlockLineCoalesce()
+  })
+
+  it('addChild skips coalesced line refs instead of throwing', () => {
+    const renderer = createRenderer()
+    renderer.beginBlockLineCoalesce()
+    const coalesced = renderer.lines([
+      { x: 0, y: 0, z: 0 },
+      { x: 5, y: 0, z: 0 }
+    ])
+    expect(coalesced).toBeInstanceOf(AcTrCoalescedLineRef)
+    const group = new AcTrGroup([], renderer.context)
+    expect(() =>
+      group.addChild(coalesced as unknown as Parameters<AcTrGroup['addChild']>[0])
+    ).not.toThrow()
+    expect(group.children).toHaveLength(0)
+    renderer.endBlockLineCoalesce()
+  })
+
   it('merges simple block lines into one mesh and keeps a box per line', () => {
     const renderer = createRenderer()
     renderer.beginBlockLineCoalesce()
@@ -58,6 +96,42 @@ describe('block line coalesce', () => {
     const ids = group.wcsChildBoxes.map(box => box.id)
     expect(ids).toContain('line-a')
     expect(ids).toContain('line-b')
+  })
+
+  it('packs vertex colours when coalescing plain LineBasicMaterial lines', () => {
+    const renderer = createRenderer()
+    renderer.subEntityTraits.color.setRGB(255, 0, 0)
+    renderer.beginBlockLineCoalesce()
+    const first = renderer.lines([
+      { x: 0, y: 0, z: 0 },
+      { x: 10, y: 0, z: 0 }
+    ])
+    renderer.subEntityTraits.color.setRGB(0, 0, 255)
+    const second = renderer.lines([
+      { x: 0, y: 5, z: 0 },
+      { x: 10, y: 5, z: 0 }
+    ])
+    first.objectId = 'red'
+    second.objectId = 'blue'
+    first.layerName = '0'
+    second.layerName = '0'
+    const group = renderer.group([first, second])
+    renderer.endBlockLineCoalesce()
+
+    const line = coalescedLineSegments(group)
+    expect(
+      (line.material as THREE.LineBasicMaterial).vertexColors
+    ).toBe(true)
+    const color = line.geometry.getAttribute('color')
+    expect(color).toBeDefined()
+    expect(color.count).toBe(4)
+    // First segment red, second blue (two vertices each).
+    expect(color.getX(0)).toBeCloseTo(1)
+    expect(color.getY(0)).toBeCloseTo(0)
+    expect(color.getZ(0)).toBeCloseTo(0)
+    expect(color.getX(2)).toBeCloseTo(0)
+    expect(color.getY(2)).toBeCloseTo(0)
+    expect(color.getZ(2)).toBeCloseTo(1)
   })
 
   it('restarts dash phase at each original line', () => {

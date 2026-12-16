@@ -1,0 +1,471 @@
+---
+title: 'جسر مضيف عارض HTML'
+---
+
+# تضمين عارض HTML دون اتصال عبر جسر المضيف
+
+عارضات HTML دون اتصال المُصدَّرة (`chtml` / `@mlightcad/cad-html-plugin`) هي صفحات مستقلة. عند تضمين واحدة في تطبيق الويب الخاص بك، غالبًا تريد أن تتحكم **الصفحة الأم** في التنقّل والطبقات والقياس والتعليقات التوضيحية والإعدادات — مع إبقاء الرسم وحوارات الملفات داخل iframe.
+
+**جسر مضيف عارض HTML** هو قناة `postMessage` اختيارية مع التحقق من الأصل لهذا الغرض. التصدير المستقل لا يتغيّر: اترك الخيار وسيبقى الجسر متوقفًا.
+
+هذا الدليل لمطوّري تطبيقات المضيف. لحزم ACEX متعددة الملفات والاستضافة الثابتة، راجع [إنشاء عارض ويب سحابي لملفات DWG](./cloud-dwg-web-viewer). أنواع البروتوكول في `@mlightcad/cad-html-core` (`AcExHtmlHostBridge.ts`).
+
+## عرض توضيحي عبر الإنترنت
+
+جرّب صفحة أم بواجهة يملكها المضيف مقابل تصدير HTML للمقصف مفعّل بالجسر:
+
+👉 [**عرض جسر مضيف عارض HTML**](https://mlightcad.com/mlightcad/host-bridge-demo/)
+
+يغطي العرض التحكم بالكاميرا وتبديل الواجهة والقياس/الترميز والإعدادات وتقارير الكاميرا/المؤشر الاختيارية مع سجل أحداث مباشر — وليس التكبير والطبقات فقط.
+
+تُنشئ المعرض في CI ملف `canteen-bridge.html` مع `hostBridge.parentOrigin=https://mlightcad.com` (GitHub Pages يعيد التوجيه من github.io، لذلك أصل المتصفح هو هذا النطاق). محليًا أعد التصدير بـ `HOST_BRIDGE_PARENT_ORIGIN=http://localhost:3000 pnpm export:demo-html` من `packages/cad-demo-gallery`.
+
+---
+
+## متى تستخدمه
+
+استخدم جسر المضيف عندما:
+
+- غلاف منتجك يملك واجهة المستخدم (الشريط، اللوحات الجانبية، أشرطة الجوال) والعارض هو الـ canvas والأدرجة فقط داخل iframe
+- تحتاج لمزامنة السمة واللغة والطبقات واختيار التخطيط مع التطبيق المحيط
+- تريد تشغيل أوضاع القياس / التعليقات التوضيحية من واجهة المضيف دون إعادة تنفيذ العارض دون اتصال
+
+فضّل HTML مستقلًا عاديًا (أو iframe بلا جسر) عندما يفتح المستخدم الملف بنقرة مزدوجة / بريد إلكتروني، أو عندما لا تحتاج تحكمًا برمجيًا.
+
+---
+
+## البنية
+
+```mermaid
+sequenceDiagram
+  participant Host as الصفحة الأم
+  participant IFrame as عارض HTML دون اتصال
+  Note over Host,IFrame: التصدير مع hostBridge.parentOrigin = أصل المضيف
+  IFrame-->>Host: lifecycle (started / access-gate / …)
+  IFrame-->>Host: ready (state) عند فتح جسر الأوامر
+  Host->>IFrame: hello
+  IFrame-->>Host: lifecycle (الحالي) + ready (state)
+  Host->>IFrame: command + requestId
+  IFrame-->>Host: result (ok / error) + state
+  Note over IFrame: المستخدم يتحرّك / يبدّل الواجهة داخل iframe
+  IFrame-->>Host: state-changed
+```
+
+خصائص مهمة:
+
+- **اختياري.** التصدير الذي يمرّر `hostBridge: { parentOrigin }` فقط يضمّن إعداد JSON `#mlcad-host-bridge`. بدونه لا يُسجَّل أي مستمع.
+- **أصل مطابق تمامًا.** يجب أن يكون `parentOrigin` أصل `http:` / `https:` مطابقًا تمامًا (المخطط + المضيف + المنفذ غير الافتراضي). المسارات والبنيات العامة وبيانات الاعتماد والأصول `null` غير الشفافة تُرفض عند التصدير وفي وقت التشغيل.
+- **الأب المباشر فقط.** يقبل العارض الرسائل من `window.parent` فقط بهذا الأصل. لا يمكن للإطارات الشقيقة قيادة الجسر.
+- **أوامر في قائمة سماح.** الأوامر غير المعروفة أو المعطوبة تُرجع `invalid-command`. اختيار الرسم / الملفات يبقى في iframe؛ أوامر الاستيراد / التصدير تُرجع `awaiting-user` ليتأكد المستخدم داخل العارض.
+
+---
+
+## 1. تفعيل الجسر عند التصدير
+
+مرّر أصل الصفحة الأم عند التصدير. نفس الخيار يعمل لملف HTML واحد وللحزم متعددة الملفات.
+
+### إضافة المتصفح (`chtml` / `AcApHtmlConvertor`)
+
+```ts
+import type { AcApHtmlExportOptions } from '@mlightcad/cad-html-plugin'
+
+const options: AcApHtmlExportOptions = {
+  exportFormat: 'single', // أو 'multi'
+  viewerMode: 'measure',
+  hostBridge: {
+    // الأصل المطابق تمامًا للصفحة التي ستستضيف iframe
+    parentOrigin: 'https://app.example.com'
+  }
+}
+```
+
+### المُصدّر بدون واجهة (`@mlightcad/cad-html-exporter`)
+
+```ts
+await exportFileToHtml(inputPath, outputPath, {
+  hostBridge: { parentOrigin: 'https://app.example.com' }
+})
+```
+
+أدرج المنفذ غير الافتراضي عندما يُقدَّم المضيف محليًا، مثلاً `http://127.0.0.1:5173`. يُطبَّع `https://app.example.com/` (شرطة مائلة نهائية فقط) إلى `https://app.example.com`؛ أي شيء آخر في المسار خطأ.
+
+يكتب المُجمِّع سكربت JSON آمنًا في HTML:
+
+```html
+<script id="mlcad-host-bridge" type="application/json">
+  { "parentOrigin": "https://app.example.com" }
+</script>
+```
+
+---
+
+## 2. تضمين العارض وفتح القناة
+
+استضف `viewer.html` المُصدَّر (أو ملف `.html` واحد) على أصل خاص إن أمكن — يبقي حدود cookie / CSP واضحة. ضمّنه من الأب الموثوق:
+
+```html
+<iframe
+  id="viewer"
+  src="https://cdn.example.com/drawings/demo/viewer.html?toolbar=host"
+  style="width:100%;height:100%;border:0"
+></iframe>
+```
+
+`?toolbar=host` اختياري. بعد أن يرسل الأب `hello` بنجاح (أو بعد أول أمر مقبول)، يزيل العارض شريط الأدوات المدمج دون اتصال وواجهة الاختصارات ليملك غلافك تلك التحكمات. الاكتفاء بالاستماع إلى `ready` الأولي لا يكفي — أرسل `hello` مرة بعد تحميل iframe. تبقى الأدرجة (الطبقات، القياس، التعليقات) تُفتح داخل iframe عندما يرسل المضيف أوامر اللوحة. احذف الاستعلام (أو استخدم `?toolbar=native`) للإبقاء على شريط الأدوات دون اتصال مع استخدام الجسر.
+
+أقل ربط للمضيف:
+
+```ts
+import {
+  ACEX_HTML_HOST_BRIDGE_CHANNEL,
+  ACEX_HTML_HOST_BRIDGE_VERSION,
+  type AcExHtmlHostCommand,
+  type AcExHtmlHostResponse,
+  type AcExHtmlHostState
+} from '@mlightcad/cad-html-core'
+
+const CHANNEL = ACEX_HTML_HOST_BRIDGE_CHANNEL
+const VERSION = ACEX_HTML_HOST_BRIDGE_VERSION
+
+const iframe = document.querySelector<HTMLIFrameElement>('#viewer')!
+const viewerOrigin = new URL(iframe.src).origin
+
+function post(message: object) {
+  iframe.contentWindow!.postMessage(message, viewerOrigin)
+}
+
+window.addEventListener(
+  'message',
+  (event: MessageEvent<AcExHtmlHostResponse>) => {
+    if (event.source !== iframe.contentWindow) return
+    if (event.origin !== viewerOrigin) return
+    if (event.data?.channel !== CHANNEL) return
+
+    switch (event.data.type) {
+      case 'lifecycle':
+        // قدِّم تراكبات التحميل من stage / gate / failure.
+        break
+      case 'ready':
+      case 'state-changed':
+        renderHostUi(event.data.state)
+        break
+      case 'result':
+        if (event.data.ok) renderHostUi(event.data.state)
+        else console.warn(event.data.error)
+        break
+      case 'error':
+        console.warn(event.data.error)
+        break
+    }
+  }
+)
+
+// مصافحة اختيارية بعد رسم iframe. يرسل العارض `lifecycle` فور بدء
+// النص البرمجي، و`ready` عند فتح جسر الأوامر إذا كانت بوابة الوصول
+// مفتوحة. يعيد `hello` تشغيل الاثنين.
+post({ channel: CHANNEL, version: VERSION, type: 'hello' })
+
+function sendCommand(
+  command: AcExHtmlHostCommand,
+  requestId = crypto.randomUUID()
+) {
+  post({
+    channel: CHANNEL,
+    version: VERSION,
+    type: 'command',
+    requestId,
+    command
+  })
+}
+
+function renderHostUi(_state: AcExHtmlHostState) {
+  // قدِّم الشريط / شريط الحالة من لقطة الحالة القابلة للتسلسل.
+}
+```
+
+استهدف دائمًا `viewerOrigin` في `postMessage` (ليس `'*'` أبدًا). تحقق دائمًا من `event.source` و`event.origin` في الرد.
+
+---
+
+## 3. بروتوكول الرسائل
+
+| الاتجاه     | `type`          | المعنى                                                                                                                            |
+| ----------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| مضيف → عارض | `hello`         | طلب لقطة `lifecycle` الحالية و`ready` جديد (وتعليم الأب متصلاً)                                                                   |
+| مضيف → عارض | `command`       | تنفيذ عملية واحدة من قائمة السماح؛ يتطلب `requestId` (1–128 حرفًا)                                                                |
+| عارض → مضيف | `lifecycle`     | تقدّم البدء / الوصول / الفشل (`AcExHtmlHostLifecycleState`)؛ يُعاد أيضًا عند `hello`                                              |
+| عارض → مضيف | `ready`         | جسر الأوامر يعمل (أو تمت إجابة hello)؛ يتضمن `state`                                                                              |
+| عارض → مضيف | `result`        | انتهى الأمر: `ok: true` مع `outcome` + `state`، أو `ok: false` مع `error`                                                         |
+| عارض → مضيف | `state-changed` | المستخدم أو الواجهة غيّرا شيئًا بعد الاتصال؛ يتضمن `state`                                                                        |
+| عارض → مضيف | `cursor`        | موضع المؤشر بوحدات الرسم، أو `null`؛ يُرسل فقط بعد تفعيله بـ `set-cursor-reporting` (انظر [إحداثيات المؤشر](#cursor-coordinates)) |
+| عارض → مضيف | `camera`        | الكاميرا وتحويل مساحة العرض؛ يُرسل بعد تفعيل `set-camera-reporting` فقط (انظر [تقارير الكاميرا](#camera-reporting))               |
+| عارض → مضيف | `error`         | مشكلة بروتوكول / وصول غير مرتبطة بطلب                                                                                             |
+
+### مراحل دورة الحياة {#lifecycle-stages}
+
+`lifecycle.state` اتحاد مميّز (`AcExHtmlHostLifecycleState`):
+
+| `stage`               | المعنى                                                                                                                                  |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `started`             | نص العارض البرمجي يعمل؛ قد يكون الوصول ما زال معلّقًا                                                                                   |
+| `access-gate`         | بوابة كلمة المرور / القفل / انتهاء الصلاحية / مصدر الحزمة ظاهرة (`gate`: `password` \| `locked` \| `expired` \| `package-source`)       |
+| `command-ready`       | جسر الأوامر يقبل الطلبات (قد تكون الهندسة / OSNAP ما زالت تُحمَّل)                                                                      |
+| `initial-scene-ready` | حُمّلت هندسة التخطيط الأولي وجرى تصيير (بما في ذلك الرسوم الفارغة). **لا** ينتظر التخطيطات الأخرى أو فهارس OSNAP أو القوام غير المتزامن |
+| `failed`              | فشل تحميل نهائي (`failure`: `startup` \| `geometry` \| `osnap`)                                                                         |
+
+أبقِ iframe قابلاً للتصيير وبأبعاد محددة تحت تراكب تحميل المضيف. تُبلَّغ جاهزية المشهد فقط بعد أن يصبح العارض قادرًا على الرسم. قد يلي `initial-scene-ready` لاحقًا `access-gate` (انتهاء الصلاحية) أو `failed` (OSNAP بعد أول تصيير). لتجربة التراكب قدِّم `lifecycle` على استطلاع `readiness`، واستخدم `readiness` وأخطاء الأوامر لمعرفة الأدوات الآمنة.
+
+كل رسالة تحمل:
+
+```ts
+{
+  channel: 'mlightcad-html-viewer', // ACEX_HTML_HOST_BRIDGE_CHANNEL
+  version: 1                       // ACEX_HTML_HOST_BRIDGE_VERSION
+}
+```
+
+الإصدارات غير المدعومة تُرفض بـ `invalid-message`.
+
+### قيم `outcome` عند النجاح
+
+| القيمة          | المعنى                                        |
+| --------------- | --------------------------------------------- |
+| `done`          | انتهى الأمر داخل العارض                       |
+| `awaiting-user` | فُتح حوار ملف / لون / نص في iframe؛ أكمل هناك |
+
+بينما الحوار مفتوح، تفشل إجراءات الملف الإضافية عادة بـ `busy`.
+
+### رموز الخطأ
+
+| الرمز              | السبب المعتاد                                         |
+| ------------------ | ----------------------------------------------------- |
+| `invalid-message`  | إصدار خاطئ، `requestId` مفقود، …                      |
+| `invalid-command`  | شكل أمر غير معروف أو وسيطة خاطئة                      |
+| `unsupported`      | الميزة غير متاحة في هذا التصدير (مثلاً وضع العرض فقط) |
+| `not-ready`        | الهندسة / OSNAP / التحديد غير جاهزة بعد               |
+| `busy`             | إجراء modal آخر مفتوح بالفعل                          |
+| `access-blocked`   | بوابة كلمة المرور / انتهاء الصلاحية ما زالت مغلقة     |
+| `operation-failed` | فشل وقت تشغيل غير متوقع                               |
+
+الأوامر تُسلسل على جانب العارض: ينتهي تبديل التخطيط قبل تشغيل الأمر التالي.
+
+تسرد `AcExHtmlHostState.features` أوامر الكاميرا التي يدعمها هذا العارض: `set-camera` و`pan` و`fit-bounds` و`zoom-at` و`camera-reporting` و`orbit-camera`. يوضح `state.orbit.available` توفر المدار ثلاثي الأبعاد في التصدير والتخطيط النشطين. تستخدم `state.camera.centerX` / `centerY` وحدات التخطيط النشط؛ و`zoom` مقياس عرض وليس بكسلات لكل وحدة. تعمل صيغ `set-camera` ثنائية الأبعاد وأوامر `pan` و`fit-bounds` في 2D فقط؛ أما `set-camera` في المدار فيستخدم `position` و`target` و`zoom`. تُجمَّع طلبات `set-camera` المطلقة إلى أحدث قيمة ضمن إطار الرسوم المتحركة (كل `requestId` مُجمَّع ما زال يتلقى نجاحًا للكاميرا النهائية)؛ أما `pan` النسبي فلا يُجمَّع.
+
+---
+
+## 4. كتالوج الأوامر
+
+| الأمر                                                     | ملاحظات                                                                                                                                                    |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{ type: 'get-state' }` | إرجاع `AcExHtmlHostState` الحالي؛ تستخدم `camera` وحدات التخطيط النشط، و`zoom` مقياس عرض. تسرد `features` أوامر الكاميرا المدعومة؛ ويبين `orbit.available` توفر المدار ثلاثي الأبعاد في التصدير والتخطيط النشطين |
+| `{ type: 'set-navigation', mode }`                        | `'select' \| 'pan' \| 'zoom-window'`                                                                                                                       |
+| `{ type: 'set-orbit', enabled }`                          | تمكين / تعطيل المدار ثلاثي الأبعاد في مساحة النموذج (`unsupported` عند عدم توفر التصدير ثلاثي الأبعاد / التخطيط)                                           |
+| `{ type: 'set-chrome', target, visible }`                 | `'main-toolbar' \| 'shortcut-toolbar' \| 'viewcube'` — رؤية مستقلة لعناصر الواجهة                                                                          |
+| `{ type: 'set-camera', centerX, centerY, zoom }` | ضبط عرض 2D النشط بوحدات التخطيط؛ تُقيّد `zoom` بنطاق أدوات تحكم الكاميرا (`unsupported` في المدار). عند تفعيل المدار، استخدم الشكل `{ type: 'set-camera', position: { x, y, z }, target: { x, y, z }, zoom }` |
+| `{ type: 'pan', dx, dy }`                                 | تحريك بالبكسل وفق CSS؛ `dx` / `dy` الموجب يحرك محتوى الرسم يمينًا / أسفلًا. يجب أن يكون كل تغير ضمن ±1,000,000 (`unsupported` في المدار)                   |
+| `{ type: 'fit-bounds', minX, minY, maxX, maxY, margin? }` | ملاءمة مستطيل غير فارغ في التخطيط النشط؛ `margin` هو جزء مساحة العرض المراد ملؤه (الافتراضي `0.9`، والنطاق `0.1–1`؛ `unsupported` في المدار)               |
+| `{ type: 'zoom-at', factor, cssX, cssY }`                 | ضرب تكبير 2D حول نقطة ببكسلات CSS نسبةً إلى اللوحة مع تثبيت نقطة الرسم تحتها (`unsupported` في المدار)                                                     |
+| `{ type: 'zoom', mode, step? }`                           | `'saved' \| 'extents' \| 'smart'`، أو `'in' \| 'out'` مع مضاعف `step` اختياري (`> 1`، الافتراضي `1.2`)                                                     |
+| `{ type: 'cancel' }`                                      | إلغاء الأداة النشطة                                                                                                                                        |
+| `{ type: 'layer-panel', open }`                           | فتح / إغلاق درج الطبقات                                                                                                                                    |
+| `{ type: 'set-layer', name, visible }`                    | تبديل طبقة واحدة                                                                                                                                           |
+| `{ type: 'set-all-layers', visible }`                     | إظهار / إخفاء كل الطبقات                                                                                                                                   |
+| `{ type: 'zoom-layer', name }`                            | تكبير إلى مدى الطبقة                                                                                                                                       |
+| `{ type: 'set-layout', id }`                              | تبديل التخطيط بمعرّف سجل جدول الكتل                                                                                                                        |
+| `{ type: 'measure-mode', mode }`                          | `'distance' \| 'continuous' \| 'angle' \| 'arc' \| 'radius' \| 'area' \| 'coordinate'`                                                                     |
+| `{ type: 'measure-panel', open }`                         | درج القياس                                                                                                                                                 |
+| `{ type: 'measure-visible', visible }`                    | إظهار / إخفاء رسوم القياس                                                                                                                                  |
+| `{ type: 'measure-clear' }`                               | مسح القياسات                                                                                                                                               |
+| `{ type: 'measure-import' }` / `'measure-export'`         | حوار ملف في iframe → `awaiting-user`                                                                                                                       |
+| `{ type: 'markup-mode', mode }`                           | `'cloud' \| 'rect' \| 'circle' \| 'callout' \| 'arrow' \| 'text' \| 'stamp'`                                                                               |
+| `{ type: 'markup-panel', open }`                          | درج التعليقات / المراجعة                                                                                                                                   |
+| `{ type: 'markup-visible', visible }`                     | إظهار / إخفاء التعليقات                                                                                                                                    |
+| `{ type: 'markup-clear' }`                                | مسح التعليقات                                                                                                                                              |
+| `{ type: 'markup-import' }` / `'markup-export'`           | حوار ملف في iframe → `awaiting-user`                                                                                                                       |
+| `{ type: 'undo' }` / `'redo'` / `'erase'`                 | السجل / مسح التحديد                                                                                                                                        |
+| `{ type: 'selection-color' }` / `'selection-text-height'` | يفتح محرّرات داخل iframe → `awaiting-user`                                                                                                                 |
+| `{ type: 'set-theme', theme }`                            | `'dark' \| 'light'`                                                                                                                                        |
+| `{ type: 'toggle-background' }`                           | تبديل حبر اللوحة / الخلفية. مع تجاوز RGB يعكس ذلك اللون في مكانه (قابل للعكس)                                                                              |
+| `{ type: 'set-background', color }`                       | تجاوز RGB بصيغة `#RRGGBB`، أو `null` لاستعادة خلفية التخطيط الطبيعية                                                                                       |
+| `{ type: 'set-locale', locale }`                          | لغة العارض دون اتصال (`en`, `zh`, …)                                                                                                                       |
+| `{ type: 'set-simulated-mouse', enabled }`                | وضع الماوس المحاكى للمس                                                                                                                                    |
+| `{ type: 'set-ortho', enabled }`                          | وضع المتعامد                                                                                                                                               |
+| `{ type: 'polar-panel', open }`                           | لوحة زاوية القطبية                                                                                                                                         |
+| `{ type: 'set-polar', angle }`                            | `number` من قائمة زيادات القطبية، أو `null` للمسح                                                                                                          |
+| `{ type: 'mouse-settings' }` | يفتح مربع حوار أزرار الفأرة داخل iframe → `awaiting-user`. إعادة الفتح وهو مفتوح تُرجع `busy` |
+| `{ type: 'set-mouse-bindings', bindings, persist? }` | يدمج تعيينات الأزرار الجزئية ثنائية/ثلاثية الأبعاد مع الإعدادات الحالية، وتبقى الإجراءات غير المحددة كما هي. لا يُحفظ التكوين الكامل الناتج للجلسات اللاحقة إلا عند `persist: true` (الافتراضي `false`). `zoom: null` أو حذف `zoom` يعني عدم وجود زر تكبير بالسحب. هذا العارض لا يملك إيماءة تكبير بالسحب، لذا تعيين زر للتكبير يُرجع `invalid-command`. يعيد `busy` بينما مربع إعدادات الفأرة مفتوح |
+| `{ type: 'set-cursor-reporting', enabled }`               | الاشتراك في رسائل `cursor` أو إلغاؤه (معطّل افتراضيًا)                                                                                                     |
+| `{ type: 'set-camera-reporting', enabled }`               | الاشتراك في رسائل `camera` أو إلغاؤه (معطّل افتراضيًا)                                                                                                     |
+
+أوامر القياس والتعليقات تتطلب `viewerMode: 'measure'` (الافتراضي). تصدير العرض فقط يرفضها بـ `unsupported`.
+
+---
+
+## 5. لقطة الحالة
+
+`AcExHtmlHostState` ملخص قابل للتسلسل JSON مناسب لربط واجهة المضيف:
+
+```ts
+{
+  features: readonly string[] // e.g. 'set-camera' | 'pan' | 'fit-bounds' | 'zoom-at' | 'camera-reporting' | 'orbit-camera'
+  viewerMode: 'view' | 'measure'
+  readiness: { geometry: boolean; osnap: boolean }
+  exportLayouts: boolean
+  activeLayoutId: string
+  layouts: { id: string; name: string; isModelSpace: boolean }[]
+  layers: { name: string; visible: boolean }[]
+  layerPanelOpen: boolean
+  navigation: 'select' | 'pan' | 'zoom-window'
+  orbit: { available: boolean; active: boolean }
+  chrome: {
+    mainToolbar: boolean
+    shortcutToolbar: boolean
+    viewCube: { requested: boolean; effective: boolean }
+  }
+  camera: { centerX: number; centerY: number; zoom: number }
+  measurement: { mode; visible; panelOpen } | null
+  markup: { mode; visible; panelOpen } | null
+  history: { canUndo: boolean; canRedo: boolean; canErase: boolean }
+  settings: {
+    theme: 'dark' | 'light'
+    locale: string
+    simulatedMouse: boolean
+    backgroundSwapped: boolean
+    /** لون RGB المعروض فعليًا بالصيغة `#RRGGBB`. */
+    backgroundColor: string
+    /** تجاوز RGB صريح، أو null عند اتباع خلفية التخطيط. */
+    backgroundOverride: string | null
+    ortho: boolean
+    polar: boolean
+    polarAngle: number | null
+    polarPanelOpen: boolean
+    mouseBindings: {
+      '2d': { select, pan, confirm }
+      '3d': { select, pan, confirm, orbit }
+    }
+  }
+}
+```
+
+يُفضَّل انتظار `lifecycle` `initial-scene-ready` قبل إخفاء تراكب تحميل المضيف. انتظر حتى يصبح `readiness.geometry` (و`readiness.osnap` عند القياس) `true` قبل إصدار أدوات تفاعلية. قد يمسح تبديل التخطيط الجاهزية مؤقتًا أثناء تحميل الأجزاء.
+
+### إحداثيات المؤشر {#cursor-coordinates}
+
+يصف `AcExHtmlHostState.camera` العرض وليس المؤشر. لعرض قراءة X / Y / Z في واجهة المضيف، اشترك في تحديثات المؤشر:
+
+```ts
+sendCommand({ type: 'set-cursor-reporting', enabled: true })
+
+window.addEventListener('message', event => {
+  if (event.source !== iframe.contentWindow || event.origin !== viewerOrigin)
+    return
+  if (event.data?.channel === CHANNEL && event.data.type === 'cursor') {
+    const cursor: AcExHtmlHostCursor = event.data.cursor // { x, y, z } | null
+  }
+})
+```
+
+| الجانب                      | السلوك                                                                                                                                                                                                                                                                                                                                                            |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| الافتراضي                   | معطّل. وأثناء التعطيل لا يتتبع العارض حركة المؤشر ولا يرسل شيئًا                                                                                                                                                                                                                                                                                                  |
+| الرسالة                     | `{ channel, version, type: 'cursor', cursor }` حيث `cursor: { x: number; y: number; z: number \| null } \| null`                                                                                                                                                                                                                                                  |
+| `x`، `y`                    | بوحدات الرسم الخاصة بـ**التخطيط النشط**: إحداثيات نموذج WCS في فضاء النموذج، وإحداثيات فضاء الورقة في تخطيط الورقة. الرسم النموذجي الظاهر عبر إطار عرض الورقة **لا** يُحوَّل إلى إحداثيات النموذج. استخدم `activeLayoutId` / `layouts[].isModelSpace` من الحالة لتسمية القراءة. لا يملك العارض المُصدَّر نظام UCS حيًّا، لذا لا تكون هذه القيم إحداثيات UCS أبدًا |
+| `z` في 2D                   | دائمًا `0`: يُرسم عرض 2D على مستوى الإنشاء ولا تُؤخذ عينات من الهندسة المرتفعة                                                                                                                                                                                                                                                                                    |
+| `z` في المدار ثلاثي الأبعاد | `null`. لا يُجري العارض تتبع أشعة في المشهد لالتقاط العمق، لذا يكون العمق تحت المؤشر غير معروف. عندها تكون `x` / `y` نقطة تقاطع شعاع المؤشر مع المستوى `z = 0` في WCS؛ ويكون `cursor` كله `null` عندما يكون اتجاه النظر موازيًا لذلك المستوى                                                                                                                      |
+| `null`                      | المؤشر خارج اللوحة أو أُلغي، أو أُوقف التقرير للتو، أو لا يتوفر موضع                                                                                                                                                                                                                                                                                              |
+| المعدل                      | رسالة واحدة على الأكثر لكل إطار رسوم متحركة، ولا تتكرر القيم غير المتغيرة. يُعاد تقرير المؤشر الثابت بعد تغيّر العرض (تكبير بعجلة الماوس، تبديل التخطيط، المدار)                                                                                                                                                                                                  |
+| المؤشرات                    | الماوس والقلم فقط. مؤشرات اللمس ليس لها موضع تحويم فتُتجاهل                                                                                                                                                                                                                                                                                                       |
+| دورة الحياة                 | يبدأ التدفق الجديد من `null` ضمنيّ؛ وتُرسل `null` مرة عند مغادرة المؤشر للوحة ومرة عند تعطيل التقرير. لا يُعاد إرسال آخر مؤشر عند `hello`، وليس التقرير جزءًا من `AcExHtmlHostState`؛ ويبدأ العارض المُعاد تحميله معطّلًا. تُرسل الرسائل فقط إلى أصل الأب المُهيَّأ وطالما كانت بوابة الوصول مفتوحة                                                               |
+
+### تقارير الكاميرا {#camera-reporting}
+
+تصف `AcExHtmlHostState.camera` مركز العرض ومقياسه، لا تحويل الشاشة. فعّل التقارير
+عندما تحتاج طبقة المضيف إلى متابعة العرض:
+
+```ts
+sendCommand({ type: 'set-camera-reporting', enabled: true })
+```
+
+يحمل تقرير `camera` الوضع (`2d` أو `orbit`) ومعرّف التخطيط النشط، ومركز الكاميرا
+ومقياسها، وأبعاد اللوحة بوحدات CSS و`devicePixelRatio`، ورقم `frame` المتزايد
+والطابع الزمني `sentAt` من ساعة `performance.now()` المحلية للإطار.
+في 2D، تكون `pixelsPerUnit` بالبكسل لكل وحدة رسم، ويحوّل `worldToCss: [a,b,c,d,e,f]`
+إحداثيات التخطيط إلى CSS بكسل نسبيًا إلى أعلى يسار اللوحة:
+`xCss = a*x + c*y + e` و`yCss = b*x + d*y + f` (مع قلب اتجاه Y). في المدار
+ثلاثي الأبعاد تكون `pixelsPerUnit` و`worldToCss` بقيمة `null`، بينما يحتوي
+`worldToClip` على مصفوفة إسقاط-عرض من 16 عنصرًا بترتيب الأعمدة. اضرب المصفوفة
+في `[x,y,z,1]` واقسم على `w` للحصول على إحداثيات الجهاز المعيارية؛ وفي 2D تكون
+`worldToClip` بقيمة `null`.
+
+التقارير معطّلة افتراضيًا ولا تُحسب التحويلات أثناء التعطيل. يُرسل تقرير فور
+التفعيل، ثم بعد رسم تغيّر الكاميرا أو التخطيط أو مساحة العرض، مرة واحدة كحد
+أقصى لكل إطار رسوم متحركة، مع إسقاط القيم المتطابقة. تُرسل تغييرات الحجم ونسبة
+كثافة البكسل أيضًا. لا يتغير `state-changed`.
+
+تُرفض الحمولات غير الصالحة (مثل `enabled` غير المنطقية) بالرمز `invalid-command` كأي أمر آخر.
+
+---
+
+## 6. قائمة أمان
+
+- صدّر بأصل الأب **للإنتاج** — ليس `*` وليس أصل staging تنساه لاحقًا عند التدوير
+- أصول المضيف والعارض قد تختلف؛ الجسر يثبّت أصل **الأب** في HTML عند التصدير. القيمة المضمّنة `#mlcad-host-bridge` هي **مرساة ثقة على جانب العميل**: من يستطيع إعادة كتابة HTML الثابت (اختراق CDN، نشر خاطئ، MITM) يمكنه إعادة توجيه `parentOrigin`. احمِ المخرجات (تخزين خاص، عناوين URL موقّعة، فحوصات سلامة) كما تحمي حزم الرسوم المنشورة الأخرى
+- أعد التصدير (أو أعد بناء الحزم) عند تغيّر أصل الأب
+- لا تمرّر رسائل طرف ثالث غير موثوق إلى iframe
+- العارضات المحمية بكلمة مرور / منتهية تُبلغ `access-blocked` حتى تفتح البوابة؛ عالج ذلك كتوقف صارم لأتمتة المضيف
+- الرسم واختيار الملفات لا يغادران iframe أبدًا — يبقي منتقي الملفات تحت أصل العارض وإيماءة المستخدم
+- الأوامر تُنفَّذ بالتسلسل: `set-layout` البطيء يحجب الأوامر اللاحقة بما فيها `get-state`. يُفضّل انتظار كل `result` بدل الاستطلاع أثناء تحميل التخطيطات
+
+الآباء غير المصرّح لهم لا يتلقون **أي** حركة جسر. يبقى شريط الأدوات دون اتصال ظاهرًا ليبقى الرسم قابلاً للاستخدام خارج غلافك.
+
+---
+
+## 7. مثال من طرف لآخر
+
+```ts
+// 1) التصدير مرة واحدة (CI / خادم)
+await exportFileToHtml('plan.dwg', 'out/viewer.html', {
+  exportFormat: 'single',
+  viewerMode: 'measure',
+  hostBridge: { parentOrigin: 'https://app.example.com' }
+})
+
+// 2) الصفحة الأم على https://app.example.com
+const iframe = document.querySelector('iframe')!
+const origin = new URL(iframe.src).origin
+
+iframe.addEventListener('load', () => {
+  iframe.contentWindow!.postMessage(
+    {
+      channel: 'mlightcad-html-viewer',
+      version: 1,
+      type: 'hello'
+    },
+    origin
+  )
+})
+
+document.getElementById('btn-extents')!.onclick = () => {
+  iframe.contentWindow!.postMessage(
+    {
+      channel: 'mlightcad-html-viewer',
+      version: 1,
+      type: 'command',
+      requestId: crypto.randomUUID(),
+      command: { type: 'zoom', mode: 'extents' }
+    },
+    origin
+  )
+}
+```
+
+تغطية المتصفح للبروتوكول في `packages/cad-editor-demo/e2e/tests/html-host-bridge.spec.ts`.
+
+---
+
+## صفحات ذات صلة
+
+- [إنشاء عارض ويب سحابي لملفات DWG](./cloud-dwg-web-viewer) — حزم ACEX متعددة الملفات والاستضافة الثابتة
+- [الإضافات المدمجة](./built-in-plugins) — نظرة على `cad-html-plugin`
+- [نظام الإضافات](./plugin-system) — كيف تُسجَّل إضافات التصدير
+- أنواع الحزمة: [`AcExHtmlHostBridge.ts`](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-html-core/src/AcExHtmlHostBridge.ts) في `@mlightcad/cad-html-core`

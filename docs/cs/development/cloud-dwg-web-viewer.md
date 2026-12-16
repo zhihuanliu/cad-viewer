@@ -6,7 +6,7 @@ title: "Vytvoření cloudového webového prohlížeče DWG"
 
 Tento článek představuje, jak využít schopnost exportu **vícesouborového balíčku ACEX** z `@mlightcad/cad-html-plugin` k převodu výkresů DWG/DXF na přímo hostovatelné statické zdroje na straně serveru (nebo během procesu sestavení). Uživatelé pak mohou otevřít webovou stránku a prohlížet výkres, aniž by museli v prohlížeči parsovat výkres nebo triangulovat geometrii.
 
-Podrobnosti o samotném formátu (pole manifestu, binární kódování ACEC/ACEO atd.) najdete v [acex-package-format.md](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-html-plugin/docs/acex-package-format.md). Tento článek se zaměřuje pouze na **jak vytvořit cloudový prohlížeč výkresů pomocí tohoto formátu**.
+Podrobnosti o samotném formátu (pole manifestu, binární kódování ACEC/ACEO atd.) najdete v [acex-package-format.md](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-html-plugin/docs/acex-package-format.md). Tento článek se zaměřuje pouze na **jak vytvořit cloudový prohlížeč výkresů pomocí tohoto formátu**.
 
 ---
 
@@ -54,7 +54,7 @@ Access stage (every time):   Browser only needs to fetch → gunzip → render d
 
 Pokud si chcete tento přístup **předrenderování + statického hostování** k webovému prohlížení DWG vyzkoušet prakticky, můžete přímo otevřít níže uvedenou online ukázku:
 
-👉 [**Vyzkoušet webový prohlížeč DWG online**](https://mlightcad.com/cad-viewer/self-contained-html/canteen-progressive/viewer.html)
+👉 [**Vyzkoušet webový prohlížeč DWG online**](https://mlightcad.com/mlightcad/self-contained-html/canteen-progressive/viewer.html)
 
 Tato ukázka používá přístup předrenderování popsaný v tomto článku. Výkres DWG byl před publikováním již parsován a jeho geometrie triangulována. Když uživatelé otevřou webovou stránku, není nutné znovu parsovat původní soubor DWG; prohlížeč přímo načte předem vygenerovaná data pro zobrazení.
 
@@ -90,13 +90,15 @@ Pořadí načítání poté, co uživatel přistoupí na `viewer.html`:
 
 Běhové prostředí prohlížeče je již vloženo v `viewer.html`, takže adresář **neobsahuje žádné další závislosti JavaScriptu**. Mezi funkce patří: výběr / posun / přiblížení (rozsahy, okno, původní zobrazení), panel hladin, přepínání rozvržení, měření, značky (značky Design Review), objektový snapping a vestavěné vícejazyčné rozhraní v čínštině / angličtině / češtině / turečtině.
 
+Chcete-li tento prohlížeč ovládat z nadřazené webové aplikace přes `postMessage` (vrstvy, nástroje, motiv atd.), exportujte s `hostBridge` a postupujte podle [Hostitelského mostu HTML prohlížeče](./html-viewer-host-bridge).
+
 ---
 
 ## 3. Tři způsoby, jak vytvořit multi balíček
 
 ### Metoda 1: Ruční export z webové aplikace cad-viewer (vhodné pro občasné exporty)
 
-* Otevřete výkres v [cad-viewer](https://mlightcad.com/cad-viewer/), spusťte příkaz `chtml` pro otevření dialogu exportu a jako formát exportu vyberte **„Multi-file Package (ZIP)“**;
+* Otevřete výkres v [cad-viewer](https://mlightcad.com/mlightcad/cad-editor/), spusťte příkaz `chtml` pro otevření dialogu exportu a jako formát exportu vyberte **„Multi-file Package (ZIP)“**;
 * Nebo spusťte `-chtml` z příkazového řádku a odpovězte na výzvy, přičemž jako formát vyberte **Multi**:
 
 ```text
@@ -118,19 +120,22 @@ npm install -D @mlightcad/cad-simple-viewer-cli
 npx playwright install chromium
 ```
 
-Export vyžaduje skript `.scr`, který odpovídá na výzvy `-chtml` řádek po řádku (`Single/Multi`, `Yes/No`, `Black/White/Space`, `Extents/Current`, `Measure/View`). CLI balíček obsahuje připravený `examples/export-html-multi.scr` (po instalaci npm se nachází v `node_modules/@mlightcad/cad-simple-viewer-cli/examples/`; v repozitáři je umístěn v [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr)):
+Export vyžaduje skript `.scr`, který odpovídá na výzvy `-chtml` řádek po řádku (`Single/Multi`, `Yes/No`, `Black/White/Space`, `Extents/Current`, `Measure/View`). CLI balíček obsahuje připravený `examples/export-html-multi.scr` (po instalaci npm se nachází v `node_modules/@mlightcad/cad-simple-viewer-cli/examples/`; v repozitáři je umístěn v [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr)):
 
 ```text
 ; Export a multi-file ACEX package (zip)
-; Prompt order: export format / hidden layers / layouts / background /
-; initial view / viewer mode / chunk size MiB / compress chunks
+; Prompt order: export format / hidden layers / layouts / empty layouts /
+; background / initial view / viewer mode / 3D navigation /
+; chunk size MiB / compress chunks
 -chtml
 Multi
 Yes
 Yes
+No
 Black
 Extents
 Measure
+No
 2
 Yes
 quit
@@ -180,7 +185,7 @@ await new AcApHtmlConvertor({ viewerRuntimeUrl: './viewer-runtime.iife.js' })
   })
 ```
 
-API nižší úrovně (balíček sestavíte sami a rozhodnete, zda jej zapsat na disk, nebo nahrát). **Tyto názvy `acexHtml*` / `AcExHtml*` platí od verze 1.8.0**; v 1.7.x jim odpovídaly `buildAcExPackage`, `zipAcExPackageFiles`, `unzipAcExPackageFiles` a další (viz [průvodce upgradem](./upgrade-guide.md)):
+API nižší úrovně (balíček sestavíte sami a rozhodnete, zda jej zapsat na disk, nebo nahrát). **Tyto názvy `acexHtml*` / `AcExHtml*` platí od verze 1.8.0**; v 1.7.x jim odpovídaly `buildAcExPackage`, `zipAcExPackageFiles`, `unzipAcExPackageFiles` a další (viz [průvodce upgradem](./upgrade-notes.md)):
 
 ```typescript
 import {
@@ -280,6 +285,7 @@ Pokud se výkres zobrazí správně a můžete přepínat rozvržení a provád�
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `exportFormat: 'multi'` | Přístup popsaný v tomto článku. `'single'` je samostatné jednostránkové HTML                                                                                                              |
 | `viewerMode`            | `'measure'` (výchozí): zahrnuje měření, značky a objektový snapping s daty `*.osnap.gz`; `'view'`: pouze prohlížení (posun/přiblížení/hladiny), výsledkem je menší balíček a rychlejší počáteční vykreslení |
+| `enable3DNavigation`    | `false` (default): 2D-only offline viewer; `true` adds model-space orbit / ViewCube (still opens in 2D)                                                                                              |
 | `exportLayouts`         | `true` (výchozí) exportuje rozvržení papírového prostoru; `false` exportuje pouze modelový prostor a panel nástrojů nezobrazuje přepínání rozvržení                                                                    |
 | `exportInvisibleLayers` | `true` (výchozí) exportuje také vypnuté/zmrazené hladiny; `false` exportuje pouze viditelné hladiny, výsledkem je menší balíček                                                                                 |
 | `initialView`           | `'fit'` (výchozí, při otevření přizpůsobí výkres celému zobrazení) nebo `'current'` (zachová pozici zobrazení v okamžiku exportu)                                                                           |

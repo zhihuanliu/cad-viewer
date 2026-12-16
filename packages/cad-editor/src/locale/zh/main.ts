@@ -6,7 +6,9 @@ export default {
     exportMenu: '导出',
     export: '导出为DXF',
     exportImage: '导出图片',
-    about: '关于'
+    options: '选项',
+    about: '关于',
+    quit: '退出'
   },
   ribbon: {
     tab: {
@@ -17,7 +19,9 @@ export default {
       review: '审阅',
       measurement: '测量',
       hatchContext: '填充',
-      mtextEditorContext: '文字编辑器'
+      mtextEditorContext: '文字编辑器',
+      refeditContext: '编辑参照',
+      beditContext: '块编辑器'
     },
     hatch: {
       group: {
@@ -223,6 +227,41 @@ export default {
         other: '其他...'
       }
     },
+    refedit: {
+      group: {
+        editReference: '编辑参照'
+      },
+      command: {
+        save: '保存\n更改',
+        discard: '放弃\n更改',
+        addToWorkingSet: '添加到\n工作集',
+        removeFromWorkingSet: '从工作集\n移除'
+      },
+      tooltip: {
+        save: '保存在位参照编辑期间所做的更改',
+        discard: '放弃在位参照编辑期间所做的更改',
+        addToWorkingSet: '向在位参照编辑工作集添加对象',
+        removeFromWorkingSet: '从在位参照编辑工作集移除对象'
+      }
+    },
+    bedit: {
+      group: {
+        openSave: '打开/保存',
+        close: '关闭'
+      },
+      command: {
+        editBlock: '编辑\n块',
+        saveBlock: '保存\n块',
+        saveBlockAs: '另存\n块为',
+        closeBlockEditor: '关闭\n块编辑器'
+      },
+      tooltip: {
+        editBlock: '在块编辑器中打开块定义（BEDIT）。',
+        saveBlock: '在块编辑器中保存当前块定义（BSAVE）。',
+        saveBlockAs: '将当前块定义的副本另存为新名称（BSAVEAS）。',
+        closeBlockEditor: '关闭块编辑器（BCLOSE）。'
+      }
+    },
     group: {
       smartBlocks: '智能块',
       draw: '绘制',
@@ -370,7 +409,10 @@ export default {
       drawingUnits: '打开图形单位对话框，设置坐标格式、精度与插入缩放单位。',
       attachDwg: '将 DWG 或 DXF 图纸作为外部参照附着（XATTACH）。',
       attachImage: '将光栅图像作为外部参照附着（IMAGEATTACH）。',
+      editReference: '在当前图形中直接编辑块定义（REFEDIT）。',
       insert: '打开块工具选项板以浏览并插入块定义（INSERT）。',
+      createBlock: '从选定对象创建块定义（BLOCK）。',
+      editBlock: '在块编辑器中打开块定义（BEDIT）。',
       editAttributes: '打开增强属性编辑器，编辑块属性值与显示特性（ATTEDIT）。',
       defineAttribute: '创建用于块的属性定义（ATTDEF）。',
       pan: '在不改变缩放比例的情况下平移图形显示。',
@@ -509,7 +551,10 @@ export default {
       drawingUnits: '图形单位',
       attachDwg: '附着\nDWG',
       attachImage: '附着\n图像',
+      editReference: '编辑\n参照',
       insert: '插入',
+      createBlock: '创建块',
+      editBlock: '编辑\n块',
       editAttributes: '编辑属性',
       defineAttribute: '定义属性',
       pan: '平移',
@@ -1243,6 +1288,7 @@ export default {
   },
   message: {
     loadingFonts: '正在加载字体...',
+    loadingText: '正在加载文字...',
     loadingDwgConverter: '正在加载DWG转换器...',
     fontsNotFound: '在字体库中找不到字体：{fonts}。',
     fontsNotLoaded: '无法加载字体：{fonts}。',

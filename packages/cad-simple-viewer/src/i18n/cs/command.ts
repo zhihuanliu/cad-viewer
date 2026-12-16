@@ -10,6 +10,9 @@ export default {
     about: {
       description: 'Zobrazí informace o mlightcad'
     },
+    options: {
+      description: 'Přizpůsobí nastavení programu'
+    },
     acadver: {
       description:
         'Ukládá identifikátor verze databáze výkresu (pouze pro čtení)'
@@ -160,6 +163,9 @@ export default {
       description:
         'Nastaví toleranci počtu desetinných míst při porovnání dvou výkresů'
     },
+    ctab: {
+      description: 'Ukládá název aktuální karty Model nebo rozvržení'
+    },
     copy: {
       description:
         'Kopíruje vybrané objekty vytvořením kopií na nových pozicích',
@@ -173,6 +179,9 @@ export default {
     copyclip: {
       description: 'Zkopíruje vybrané objekty do schránky',
       prompt: 'Vyberte objekty'
+    },
+    cursorsize: {
+      description: 'Určuje velikost křížového kurzoru jako procento velikosti obrazovky'
     },
     cutclip: {
       description:
@@ -282,6 +291,15 @@ export default {
       description:
         'Řídí zobrazení úchytů, když je zapnutý výběr skupiny a je vybrán člen skupiny'
     },
+    block: {
+      description: 'Vytvoří definici bloku z vybraných objektů',
+      prompt: 'Vyberte objekty'
+    },
+    '-block': {
+      description:
+        'Vytvoří definici bloku z vybraných objektů (příkazový řádek)',
+      prompt: 'Vyberte objekty'
+    },
     '-bsearch': {
       description:
         'Vyhledá shodnou geometrii a převede ji na bloky (příkazový řádek)',
@@ -323,6 +341,71 @@ export default {
     xattach: {
       description:
         'Připojí výkres DWG nebo DXF jako externí referenci k aktuálnímu výkresu'
+    },
+    clip: {
+      description:
+        'Ořízne vybrané rastry, bloky nebo externí reference podle zadané hranice',
+      prompt: 'Vyberte objekty'
+    },
+    imageclip: {
+      description: 'Ořízne zobrazení vybraného rastru podle zadané hranice',
+      prompt: 'Vyberte objekty'
+    },
+    xclip: {
+      description:
+        'Ořízne zobrazení vybrané externí reference nebo reference bloku podle zadané hranice',
+      prompt: 'Vyberte objekty'
+    },
+    refedit: {
+      description: 'Upraví definici bloku přímo v aktuálním výkresu',
+      prompt: 'Vyberte referenci'
+    },
+    '-refedit': {
+      description:
+        'Upraví definici bloku přímo v aktuálním výkresu (příkazový řádek)',
+      prompt: 'Vyberte referenci'
+    },
+    refclose: {
+      description:
+        'Uloží nebo zahodí změny provedené během úpravy reference na místě'
+    },
+    refclosesave: {
+      description: 'Uloží změny provedené během úpravy reference na místě'
+    },
+    refclosediscard: {
+      description: 'Zahodí změny provedené během úpravy reference na místě'
+    },
+    refset: {
+      description:
+        'Přidá nebo odebere objekty z pracovní sady úpravy reference na místě'
+    },
+    refsetadd: {
+      description: 'Přidá objekty do pracovní sady úpravy reference na místě'
+    },
+    refsetremove: {
+      description: 'Odebere objekty z pracovní sady úpravy reference na místě'
+    },
+    bedit: {
+      description: 'Otevře definici bloku v Editoru bloků'
+    },
+    '-bedit': {
+      description: 'Otevře definici bloku v Editoru bloků (příkazový řádek)'
+    },
+    bsave: {
+      description: 'Uloží aktuální definici bloku v Editoru bloků'
+    },
+    bsaveas: {
+      description:
+        'Uloží kopii aktuální definice bloku pod novým názvem'
+    },
+    bclose: {
+      description: 'Zavře Editor bloků'
+    },
+    bclosesave: {
+      description: 'Uloží změny a zavře Editor bloků'
+    },
+    bclosediscard: {
+      description: 'Zahodí změny a zavře Editor bloků'
     },
     gripcolor: {
       description:
@@ -391,6 +474,15 @@ export default {
     hpislanddetection: {
       description:
         'Řídí, jak se nakládá s ostrůvky uvnitř nově vytvářených hranic šrafování'
+    },
+    hpislanddetectionmode: {
+      description: 'Řídí, zda se detekují ostrůvky v nových šrafováních'
+    },
+    hporigin: {
+      description: 'Nastaví výchozí počátek vzoru šrafování'
+    },
+    hporiginmode: {
+      description: 'Řídí způsob určení výchozího počátku šrafování'
     },
     hplayer: {
       description:
@@ -539,6 +631,9 @@ export default {
     },
     modelbkcolor: {
       description: 'Nastaví barvu pozadí kreslicí oblasti modelového prostoru'
+    },
+    northdirection: {
+      description: 'Určuje úhel mezi osou Y WCS a severem mřížky'
     },
     leader: {
       description: 'Vytvoří odkaz, který spojuje poznámku s prvkem'
@@ -717,6 +812,10 @@ export default {
       description:
         'Udává, zda je paleta pásu karet otevřená nebo zavřená (jen pro čtení)'
     },
+    rollovertips: {
+      description:
+        'Řídí zobrazení tipů při najetí kurzoru na objekt'
+    },
     markuptext: {
       description: 'Umístí textovou poznámku'
     },
@@ -771,6 +870,12 @@ export default {
     },
     select: {
       description: 'Vybírá objekty'
+    },
+    selectioneffect: {
+      description: 'Řídí vizuální efekt použitý při výběru objektů'
+    },
+    selectioneffectcolor: {
+      description: 'Nastaví barvu zářícího zvýraznění výběru'
     },
     shortcutmenu: {
       description: 'Řídí dostupnost místních nabídek v oblasti výkresu'

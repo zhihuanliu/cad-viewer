@@ -6,7 +6,9 @@ export default {
     exportMenu: 'تصدير',
     export: 'تصدير إلى DXF',
     exportImage: 'تصدير إلى صورة',
-    about: 'حول'
+    options: 'خيارات',
+    about: 'حول',
+    quit: 'خروج'
   },
   ribbon: {
     tab: {
@@ -17,7 +19,9 @@ export default {
       review: 'مراجعة',
       measurement: 'القياس',
       hatchContext: 'التهشير',
-      mtextEditorContext: 'محرر النص'
+      mtextEditorContext: 'محرر النص',
+      refeditContext: 'تحرير المرجع',
+      beditContext: 'محرر الكتل'
     },
     hatch: {
       group: {
@@ -227,6 +231,42 @@ export default {
         other: 'أخرى...'
       }
     },
+    refedit: {
+      group: {
+        editReference: 'تحرير المرجع'
+      },
+      command: {
+        save: 'حفظ\nالتغييرات',
+        discard: 'تجاهل\nالتغييرات',
+        addToWorkingSet: 'إضافة إلى\nمجموعة العمل',
+        removeFromWorkingSet: 'إزالة من\nمجموعة العمل'
+      },
+      tooltip: {
+        save: 'حفظ التغييرات التي أُجريت أثناء تحرير المرجع في المكان',
+        discard: 'تجاهل التغييرات التي أُجريت أثناء تحرير المرجع في المكان',
+        addToWorkingSet: 'إضافة كائنات إلى مجموعة عمل تحرير المرجع في المكان',
+        removeFromWorkingSet:
+          'إزالة كائنات من مجموعة عمل تحرير المرجع في المكان'
+      }
+    },
+    bedit: {
+      group: {
+        openSave: 'فتح/حفظ',
+        close: 'إغلاق'
+      },
+      command: {
+        editBlock: 'تحرير\nالكتلة',
+        saveBlock: 'حفظ\nالكتلة',
+        saveBlockAs: 'حفظ الكتلة\nباسم',
+        closeBlockEditor: 'إغلاق\nمحرر الكتل'
+      },
+      tooltip: {
+        editBlock: 'يفتح تعريف الكتلة في محرر الكتل (BEDIT).',
+        saveBlock: 'يحفظ تعريف الكتلة الحالي في محرر الكتل (BSAVE).',
+        saveBlockAs: 'يحفظ نسخة من تعريف الكتلة الحالي باسم جديد (BSAVEAS).',
+        closeBlockEditor: 'يغلق محرر الكتل (BCLOSE).'
+      }
+    },
     group: {
       smartBlocks: 'الكتل الذكية',
       draw: 'رسم',
@@ -383,7 +423,11 @@ export default {
         'افتح وحدات الرسم لتحديد تنسيق الإحداثيات والدقة ومقياس الإدراج.',
       attachDwg: 'أرفق رسم DWG أو DXF كمرجع خارجي (XATTACH).',
       attachImage: 'أرفق صورة نقطية كمرجع خارجي (IMAGEATTACH).',
+      editReference:
+        'تحرير تعريف كتلة مباشرةً داخل الرسم الحالي (REFEDIT).',
       insert: 'افتح لوحة الكتل لاستعراض تعريفات الكتل وإدراجها (INSERT).',
+      createBlock: 'أنشئ تعريف كتلة من الكائنات المحددة (BLOCK).',
+      editBlock: 'يفتح تعريف الكتلة في محرر الكتل (BEDIT).',
       editAttributes:
         'افتح محرر السمات المتقدم لتعديل قيم وخصائص عرض سمات الكتلة (ATTEDIT).',
       defineAttribute: 'أنشئ تعريف سمة لاستخدامه داخل كتلة (ATTDEF).',
@@ -529,7 +573,10 @@ export default {
       drawingUnits: 'وحدات\nالرسم',
       attachDwg: 'إرفاق\nDWG',
       attachImage: 'إرفاق\nصورة',
+      editReference: 'تحرير\nالمرجع',
       insert: 'إدراج',
+      createBlock: 'إنشاء\nكتلة',
+      editBlock: 'تحرير\nالكتلة',
       editAttributes: 'تعديل\nالسمات',
       defineAttribute: 'تعريف\nسمة',
       pan: 'تحريك',
@@ -1270,6 +1317,7 @@ export default {
   },
   message: {
     loadingFonts: 'جارٍ تحميل الخطوط ...',
+    loadingText: 'جارٍ تحميل النصوص ...',
     loadingDwgConverter: 'جارٍ تحميل محول DWG ...',
     fontsNotFound: 'تعذر العثور على الخطوط {fonts} في مستودع الخطوط!',
     fontsNotLoaded: 'تعذر تحميل الخطوط {fonts}!',

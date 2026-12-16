@@ -39,10 +39,12 @@ export default {
     RadialDimension: 'بُعد نصف القطر',
     RasterImage: 'صورة نقطية',
     Ray: 'شعاع',
+    Region: 'منطقة',
     RotatedDimension: 'بُعد مدوّر',
 
     Shape: 'شكل',
     Solid: 'مسطح مصمت',
+    Surface: 'سطح',
 
     Spline: 'منحنى Spline',
     Table: 'جدول',
@@ -417,6 +419,7 @@ export default {
     doglegVectorZ: 'متجه الخط المنكسر Z',
     ecsRotation: 'دوران ECS',
     endWidth: 'عرض النهاية',
+    extentsHeight: 'ارتفاع المدى',
     extentsWidth: 'عرض المدى',
     faces: 'الوجوه',
     fieldLength: 'طول الحقل',

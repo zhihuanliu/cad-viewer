@@ -9,6 +9,9 @@ export default {
     about: {
       description: '显示 mlightcad 产品信息'
     },
+    options: {
+      description: '自定义程序设置'
+    },
     acadver: {
       description: '存储图形数据库版本标识符（只读）'
     },
@@ -141,6 +144,9 @@ export default {
     comparetolerance: {
       description: '设置比较两个图形时使用的小数位公差'
     },
+    ctab: {
+      description: '存储当前模型选项卡或布局选项卡的名称'
+    },
     copy: {
       description: '通过克隆将所选图元复制到新位置',
       prompt: '选择对象'
@@ -152,6 +158,9 @@ export default {
     copyclip: {
       description: '将选定对象复制到剪贴板',
       prompt: '选择对象'
+    },
+    cursorsize: {
+      description: '确定十字光标相对于屏幕大小的百分比'
     },
     cutclip: {
       description: '将选定对象复制到剪贴板并从图形中删除',
@@ -253,6 +262,14 @@ export default {
     groupdisplaymode: {
       description: '控制编组选择打开且选定编组成员时夹点的显示方式'
     },
+    block: {
+      description: '从选定对象创建块定义',
+      prompt: '选择对象'
+    },
+    '-block': {
+      description: '从选定对象创建块定义（命令行）',
+      prompt: '选择对象'
+    },
     '-bsearch': {
       description: '查找相同的几何图形并将其转换为块（命令行）',
       prompt: '选择要搜索的对象'
@@ -288,6 +305,65 @@ export default {
     },
     xattach: {
       description: '将 DWG 或 DXF 图形作为外部参照附着到当前图形'
+    },
+    clip: {
+      description: '按指定边界剪裁所选图像、块或外部参照',
+      prompt: '选择对象'
+    },
+    imageclip: {
+      description: '按指定边界剪裁所选图像的显示',
+      prompt: '选择对象'
+    },
+    xclip: {
+      description: '按指定边界剪裁所选外部参照或块参照的显示',
+      prompt: '选择对象'
+    },
+    refedit: {
+      description: '在当前图形中直接编辑块定义',
+      prompt: '选择参照'
+    },
+    '-refedit': {
+      description: '在当前图形中直接编辑块定义（命令行）',
+      prompt: '选择参照'
+    },
+    refclose: {
+      description: '保存或放弃在位参照编辑期间所做的更改'
+    },
+    refclosesave: {
+      description: '保存在位参照编辑期间所做的更改'
+    },
+    refclosediscard: {
+      description: '放弃在位参照编辑期间所做的更改'
+    },
+    refset: {
+      description: '向在位参照编辑工作集添加对象或从中移除对象'
+    },
+    refsetadd: {
+      description: '向在位参照编辑工作集添加对象'
+    },
+    refsetremove: {
+      description: '从在位参照编辑工作集移除对象'
+    },
+    bedit: {
+      description: '在块编辑器中打开块定义'
+    },
+    '-bedit': {
+      description: '在块编辑器中打开块定义（命令行）'
+    },
+    bsave: {
+      description: '在块编辑器中保存当前块定义'
+    },
+    bsaveas: {
+      description: '将当前块定义另存为新的块名'
+    },
+    bclose: {
+      description: '关闭块编辑器'
+    },
+    bclosesave: {
+      description: '保存更改并关闭块编辑器'
+    },
+    bclosediscard: {
+      description: '放弃更改并关闭块编辑器'
     },
     gripcolor: {
       description: '设置所选对象上未选中夹点的颜色'
@@ -346,6 +422,15 @@ export default {
     },
     hpislanddetection: {
       description: '控制新创建填充边界内孤岛的处理方式'
+    },
+    hpislanddetectionmode: {
+      description: '控制是否检测新创建填充内的孤岛'
+    },
+    hporigin: {
+      description: '设置默认填充图案原点'
+    },
+    hporiginmode: {
+      description: '控制如何确定默认填充原点'
     },
     hplayer: {
       description: '设置新创建填充和填充区域的默认图层'
@@ -482,6 +567,9 @@ export default {
     },
     modelbkcolor: {
       description: '设置模型空间绘图区域的背景颜色'
+    },
+    northdirection: {
+      description: '指定世界坐标系 Y 轴与网格北向之间的角度'
     },
     leader: {
       description: '创建将注释连接到特征的引线'
@@ -640,6 +728,9 @@ export default {
     ribbonstate: {
       description: '指示功能区选项板是打开还是关闭（只读）'
     },
+    rollovertips: {
+      description: '控制光标悬停在对象上时是否显示滚动工具提示'
+    },
     markuptext: {
       description: '放置文字批注'
     },
@@ -692,6 +783,12 @@ export default {
     },
     select: {
       description: '选择图元'
+    },
+    selectioneffect: {
+      description: '控制选定对象时使用的视觉效果'
+    },
+    selectioneffectcolor: {
+      description: '设置发光选择亮显的颜色'
     },
     shortcutmenu: {
       description: '控制图形区域中快捷菜单的可用性'

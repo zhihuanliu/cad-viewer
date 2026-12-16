@@ -10,24 +10,25 @@
 MLightCAD는 `백엔드 서비스에 전혀 의존하지 않고 완전히 브라우저에서 동작하는 세계 최초의 웹 기반 DXF/DWG 보기·비교·편집 플랫폼`입니다.
 DWG/DXF 파싱, 지오메트리 처리, 렌더링을 브라우저에서 직접 수행함으로써 MLightCAD는 진정한 서버리스 CAD 보기 및 편집을 가능하게 하며, 클라우드 앱, 오프라인 사용, 개인정보에 민감한 워크플로에 이상적입니다.
 
-MLightCAD는 단순한 CAD 뷰어가 아니라 **브라우저 네이티브 CAD 인프라**입니다. 하나의 엔진 위에서 세 가지 제품 형태를 바로 사용할 수 있습니다:
+MLightCAD는 단순한 CAD 뷰어가 아니라 **브라우저 네이티브 CAD 인프라**입니다. 하나의 엔진 위에서 네 가지 제품 형태를 바로 사용할 수 있습니다:
 
 | 하위 프로젝트 | 역할 | 패키지 |
 | --- | --- | --- |
 | **CAD Viewer** | 보기 및 검토: DWG/DXF를 열고 팬·줌, 측정, 주석 작성. 자체 제품에 내장하는 SDK로도 사용 가능 | [`@mlightcad/cad-simple-viewer`](https://www.npmjs.com/package/@mlightcad/cad-simple-viewer) |
-| **CAD Diff Viewer** | 도면 리비전 비교: 나란히 또는 겹쳐서 표시하며 회색=변경 없음, 빨강=삭제, 초록=추가. 변경 세트에서 리비전 클라우드 생성 | [`@mlightcad/cad-diff-viewer`](https://github.com/mlightcad/cad-viewer/tree/main/packages/cad-diff-viewer) |
+| **CAD Diff Viewer** | 도면 리비전 비교: 나란히 또는 겹쳐서 표시하며 회색=변경 없음, 빨강=삭제, 초록=추가. 변경 세트에서 리비전 클라우드 생성 | [`@mlightcad/cad-diff-viewer`](https://www.npmjs.com/package/@mlightcad/cad-diff-viewer) |
 | **CAD Editor** | 편집 및 작도: AutoCAD 스타일 메뉴, 리본, 명령줄, 상태 표시줄을 갖추고 도면을 열어 지오메트리를 직접 수정 | [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) |
+| **CAD Flow** | AI 도면 워크플로: DWG/DXF 또는 도면 이미지를 첨부하고 대화형 에이전트로 도곽·BOM·치수를 추출하거나, 이미지에서 편집 가능한 DXF를 복원하고 PDF / HTML / PNG로 내보내기 | [`cad-flow`](https://github.com/mlightcad/mlightcad/tree/main/packages/cad-flow) |
 
-세 제품은 동일한 엔티티 모델, 렌더링 엔진, 플러그인 버스를 공유합니다. UI, 내보내기, AI 기능은 필요할 때 로드되며 중복 구현되지 않습니다. 보기·비교·편집은 하나의 CAD 커널을 각기 다른 제품 형태로 제공한 것이지, 서로 무관한 도구가 아닙니다.
+네 제품은 동일한 엔티티 모델, 렌더링 엔진, 플러그인 버스를 공유합니다. UI, 내보내기, AI 기능은 필요할 때 로드되며 중복 구현되지 않습니다. 보기·비교·편집·AI 도면 이해는 하나의 CAD 커널을 각기 다른 제품 형태로 제공한 것이지, 서로 무관한 도구가 아닙니다.
 
 또한 MLightCAD는 다른 CAD 소프트웨어에서 거의 찾아볼 수 없는 기능을 제공합니다—**클릭 한 번으로 단일 자체 포함 HTML 파일로 내보내기**. 다운로드한 `.html`에는 도면 스냅샷과 경량 뷰어 런타임이 내장되어 있어, 수신자는 **CAD 앱, 서버, 설치 없이** 모든 최신 브라우저에서 열어 팬, 줌, 레이어 전환, 거리 측정을 할 수 있습니다. 대부분의 데스크톱 및 웹 CAD 도구는 자사 제품 내에서만 보기를 허용합니다. MLightCAD는 라이브 도면을 이메일로 보내거나, 보관하거나, 정적 파일 호스트에 올릴 수 있는 휴대용 오프라인 산출물로 바꿉니다—클라이언트 공유, 규정 준수 아카이브, 에어갭 워크플로에 이상적입니다. 오프라인 뷰어는 동일한 도면을 열 때 기존 데스크톱 도구보다 훨씬 적은 메모리를 사용합니다(아래 [메모리 비교](#자체-포함-html-메모리-사용량) 참조).
 
 MLightCAD는 **서버 측 사전 렌더링**도 지원합니다. 도면은 서버에서 한 번만 파싱·처리되고, 클라이언트는 사전 렌더링된 결과를 그대로 표시하기만 하면 되므로 DWG/DXF를 다시 파싱하거나 지오메트리를 재구축할 필요가 없습니다. 이 방식은 클라이언트 메모리 사용량을 크게 줄이고 동일한 도면을 두 번째 이후에 열 때 속도를 크게 향상시켜 모바일 환경에서 도면을 보기에 특히 적합합니다.
 
 - [**🌐 홈페이지**](https://mlightcad.com/)
-- **🌐 라이브 데모**: [Netlify](https://mlightcad.netlify.app/) · [GitHub Pages](https://mlightcad.github.io/cad-viewer/)
-- **🌐 API 문서**: [Read the Docs](https://cad-viewer.readthedocs.io/en/latest/) (버전별) · [MCP 서버](https://gitmcp.io/mlightcad/cad-viewer)
-- [**🌐 Wiki**](https://github.com/mlightcad/cad-viewer/wiki)
+- **🌐 라이브 데모**: [Netlify](https://mlightcad.netlify.app/) · [GitHub Pages](https://mlightcad.github.io/mlightcad/)
+- **🌐 API 문서**: [Read the Docs](https://cad-viewer.readthedocs.io/en/latest/) (버전별) · [MCP 서버](https://gitmcp.io/mlightcad/mlightcad)
+- [**🌐 Wiki**](https://github.com/mlightcad/mlightcad/wiki)
 - X (Twitter): [@mlightcad](https://x.com/mlightcad)
 - YouTube: [@mlightcad](https://www.youtube.com/@mlightcad)
 - Medium: [@mlightcad](https://medium.com/@mlightcad)
@@ -59,8 +60,8 @@ MLightCAD는 **서버 측 사전 렌더링**도 지원합니다. 도면은 서�
 MLightCAD를 자체 제품에 통합하는 방법을 보여주는 공식 샘플 앱입니다:
 
 - [cad-simple-viewer-demo](https://github.com/mlightcad/cad-simple-viewer-example) — [`@mlightcad/cad-simple-viewer`](https://www.npmjs.com/package/@mlightcad/cad-simple-viewer)용 최소 vanilla TypeScript 호스트. 로컬 또는 CDN DXF/DWG를 열고, 작은 툴바로 명령을 실행하며, 전체 Vue UI 없이 HTML/PDF/SVG 내보내기 플러그인을 지연 로드합니다.
-- [cad-editor-demo](https://github.com/mlightcad/cad-viewer-example) — [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) 기반의 전체 기능 Vue 3 앱. 메뉴, 리본, 대화상자, 명령줄, 상태 표시줄 포함([라이브 데모](https://mlightcad.github.io/cad-viewer-example/)).
-- [cad-viewer-nextjs-demo](https://github.com/mlightcad/cad-viewer-nextjs-demo) — Next.js “CAD 드라이브” 데모. DWG/DXF 청크 이어받기 업로드, SQLite 파일 목록과 미리보기, **브라우저 라이브 파싱**(`cad-simple-viewer`) 또는 **서버측 ACEX 프리렌더**(더 빠른 로딩, 낮은 메모리)로 도면 열기를 지원합니다.
+- [cad-editor-demo](https://github.com/mlightcad/mlightcad-example) — [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) 기반의 전체 기능 Vue 3 앱. 메뉴, 리본, 대화상자, 명령줄, 상태 표시줄 포함([라이브 데모](https://mlightcad.github.io/cad-viewer-example/)).
+- [cad-viewer-nextjs-demo](https://github.com/mlightcad/mlightcad-nextjs-demo) — Next.js “CAD 드라이브” 데모. DWG/DXF 청크 이어받기 업로드, SQLite 파일 목록과 미리보기, **브라우저 라이브 파싱**(`cad-simple-viewer`) 또는 **서버측 ACEX 프리렌더**(더 빠른 로딩, 낮은 메모리)로 도면 열기를 지원합니다.
 
 ![MLightCAD Quick Demo](./assets/cad-viewer.gif)
 
@@ -71,14 +72,14 @@ MLightCAD를 자체 제품에 통합하는 방법을 보여주는 공식 샘플 
 - **향상된 데이터 보안** — 파일이 기기를 떠나지 않아 완전한 프라이버시 보장
 - **쉬운 통합** — 서버 설정이나 백엔드 인프라 불필요
 - 서드파티 통합을 위한 모듈형 아키텍처
-- **플러그인 시스템** — 확장 가능한 플러그인 아키텍처로 UI, AI 어시스턴트, HTML/PDF/SVG 내보내기 공식 플러그인 제공. 자세한 내용은 [플러그인 시스템 개발 가이드](https://mlightcad.com/cad-viewer/docs/ko/development/plugin-system.html) 참조
+- **플러그인 시스템** — 확장 가능한 플러그인 아키텍처로 UI, AI 어시스턴트, HTML/PDF/SVG 내보내기 공식 플러그인 제공. 자세한 내용은 [플러그인 시스템 개발 가이드](https://mlightcad.com/mlightcad/docs/ko/development/plugin-system.html) 참조
 - **모바일 레이아웃 및 터치** — `@mlightcad/cad-simple-viewer`에 반응형 폰/태블릿 UI와 터치 제스처(핀치 줌, 한 손가락 팬, 탭 선택)가 내장되어 별도 모바일 앱 없이 모바일 브라우저에서 사용 가능
 - **오프라인 HTML로 내보내기** — 현재 도면을 내장 뷰어(팬/줌, 범위 줌, 레이어, 거리 측정, EN/ZH UI)가 포함된 단일 자체 포함 `.html` 파일로 내보내기. 모든 브라우저에서 오프라인으로 열림. MLightCAD 인스턴스나 백엔드 불필요.
 - 오프라인 및 온라인 편집 워크플로
 - 고급 최적화 기법을 적용한 THREE.js 3D 렌더링 엔진
 - CMS, Notion, WeChat 등 플랫폼과의 확장 및 통합을 위해 설계
 
-- **명확한 계층 아키텍처** — 모델 → 렌더링 → 뷰 → UI / 플러그인 계층으로, 하위 패키지가 상위 패키지에 의존하지 않으며 독립 배포 가능한 헤드리스 내보내기와 CLI도 제공합니다. 자세한 내용은 [아키텍처 개요](https://mlightcad.com/cad-viewer/docs/ko/development/architecture-overview.html)
+- **명확한 계층 아키텍처** — 모델 → 렌더링 → 뷰 → UI / 플러그인 계층으로, 하위 패키지가 상위 패키지에 의존하지 않으며 독립 배포 가능한 헤드리스 내보내기와 CLI도 제공합니다. 자세한 내용은 [아키텍처 개요](https://mlightcad.com/mlightcad/docs/ko/development/architecture-overview.html)
 
 ## AI 기능
 
@@ -134,8 +135,8 @@ MLightCAD에는 AI를 위해 설계된 CAD 기능이 내장되어 있습니다. 
 ### 설치
 
 ```bash
-git clone https://github.com/mlightcad/cad-viewer.git
-cd cad-viewer
+git clone https://github.com/mlightcad/mlightcad.git
+cd mlightcad
 pnpm install
 ```
 
@@ -170,7 +171,7 @@ pnpm preview:simple
 
 ## 사용 방법
 
-MLightCAD를 처음 사용하시나요? **[사용자 가이드](https://mlightcad.com/cad-viewer/docs/)**에서 뷰어 인터페이스, 데스크톱 및 터치 조작, 마크업, 측정 도구에 대한 단계별 안내를 확인하세요.
+MLightCAD를 처음 사용하시나요? **[사용자 가이드](https://mlightcad.com/mlightcad/docs/)**에서 뷰어 인터페이스, 데스크톱 및 터치 조작, 마크업, 측정 도구에 대한 단계별 안내를 확인하세요.
 
 ### 데스크톱 브라우저 조작
 - **선택**: 엔티티를 왼쪽 클릭
@@ -230,7 +231,7 @@ MLightCAD의 목표는 브라우저에서 동작하는 완전한 기능의 모�
 
 로드맵은 Wiki에서 관리합니다. 아직 개발 중인 플랫폼 기능(LOD 렌더링, 명명된 뷰, 사용자 정의 엔티티 등)과 추진 중인 AI 방향(도면 이해, 자동 검토, 스캔 도면 인식, 검증 가능한 자연어 편집 등)을 담고 있습니다:
 
-→ **[로드맵 (Wiki)](https://github.com/mlightcad/cad-viewer/wiki/Roadmap)**
+→ **[로드맵 (Wiki)](https://github.com/mlightcad/mlightcad/wiki/Roadmap)**
 
 ## 기여
 

@@ -6,7 +6,9 @@ export default {
     exportMenu: '내보내기',
     export: 'DXF로 내보내기',
     exportImage: '이미지로 내보내기',
-    about: '정보'
+    options: '옵션',
+    about: '정보',
+    quit: '끝내기'
   },
   ribbon: {
     tab: {
@@ -17,7 +19,9 @@ export default {
       review: '검토',
       measurement: '측정',
       hatchContext: '해치',
-      mtextEditorContext: '문자 편집기'
+      mtextEditorContext: '문자 편집기',
+      refeditContext: '참조 편집',
+      beditContext: '블록 편집기'
     },
     hatch: {
       group: {
@@ -227,6 +231,43 @@ export default {
         other: '기타...'
       }
     },
+    refedit: {
+      group: {
+        editReference: '참조 편집'
+      },
+      command: {
+        save: '변경 내용\n저장',
+        discard: '변경 내용\n취소',
+        addToWorkingSet: '작업 집합에\n추가',
+        removeFromWorkingSet: '작업 집합에서\n제거'
+      },
+      tooltip: {
+        save: '제자리 참조 편집 중 변경 내용을 저장하여 반영합니다',
+        discard: '제자리 참조 편집 중 변경 내용을 취소합니다',
+        addToWorkingSet: '제자리 참조 편집 작업 집합에 객체를 추가합니다',
+        removeFromWorkingSet:
+          '제자리 참조 편집 작업 집합에서 객체를 제거합니다'
+      }
+    },
+    bedit: {
+      group: {
+        openSave: '열기/저장',
+        close: '닫기'
+      },
+      command: {
+        editBlock: '블록\n편집',
+        saveBlock: '블록\n저장',
+        saveBlockAs: '블록\n다른 이름으로 저장',
+        closeBlockEditor: '블록 편집기\n닫기'
+      },
+      tooltip: {
+        editBlock: '블록 정의를 블록 편집기에서 엽니다(BEDIT).',
+        saveBlock: '블록 편집기에서 현재 블록 정의를 저장합니다(BSAVE).',
+        saveBlockAs:
+          '현재 블록 정의의 복사본을 새 이름으로 저장합니다(BSAVEAS).',
+        closeBlockEditor: '블록 편집기를 닫습니다(BCLOSE).'
+      }
+    },
     group: {
       smartBlocks: '스마트 블록',
       draw: '그리기',
@@ -382,7 +423,11 @@ export default {
         '도면 단위를 열어 좌표 형식, 정밀도, 삽입 축척을 설정합니다.',
       attachDwg: 'DWG 또는 DXF 도면을 외부 참조로 부착합니다(XATTACH).',
       attachImage: '래스터 이미지를 외부 참조로 부착합니다(IMAGEATTACH).',
+      editReference:
+        '현재 도면에서 블록 정의를 직접 편집합니다(REFEDIT).',
       insert: '블록 팔레트를 열어 블록 정의를 찾아보고 삽입합니다(INSERT).',
+      createBlock: '선택한 객체로부터 블록 정의를 작성합니다(BLOCK).',
+      editBlock: '블록 정의를 블록 편집기에서 엽니다(BEDIT).',
       editAttributes:
         '고급 속성 편집기를 열어 블록 속성 값과 표시 특성을 편집합니다(ATTEDIT).',
       defineAttribute: '블록에서 사용할 속성 정의를 작성합니다(ATTDEF).',
@@ -531,7 +576,10 @@ export default {
       drawingUnits: '도면\n단위',
       attachDwg: 'DWG\n부착',
       attachImage: '이미지\n부착',
+      editReference: '참조\n편집',
       insert: '삽입',
+      createBlock: '블록\n작성',
+      editBlock: '블록\n편집',
       editAttributes: '속성\n편집',
       defineAttribute: '속성\n정의',
       pan: '초점이동',
@@ -1273,6 +1321,7 @@ export default {
   },
   message: {
     loadingFonts: '글꼴 로드 중 ...',
+    loadingText: '문자 로드 중 ...',
     loadingDwgConverter: 'DWG 변환기 로드 중...',
     fontsNotFound: '글꼴 저장소에서 글꼴 {fonts}을(를) 찾을 수 없습니다!',
     fontsNotLoaded: '글꼴 {fonts}을(를) 로드할 수 없습니다!',

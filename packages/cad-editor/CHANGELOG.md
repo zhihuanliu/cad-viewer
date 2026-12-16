@@ -1,5 +1,180 @@
 # @mlightcad/cad-viewer
 
+## 1.8.8
+
+### Patch Changes
+
+- feat: adds HTML host orbit camera positioning with world-to-clip reporting, and fixes the inline MTEXT/TEXT editor so layout matches the drawing (line spacing, widthFactor, annotative alignment, no spurious wrap). Sibling TABLE/INSERT text stays visible when one glyph rebuilds, and MCP keeps the opened drawing across headed/headless visible switches
+- Updated dependencies
+  - @mlightcad/cad-agent-core@1.8.8
+  - @mlightcad/cad-agent-plugin@1.8.8
+  - @mlightcad/cad-google-drive-plugin@1.8.8
+  - @mlightcad/cad-html-plugin@1.8.8
+  - @mlightcad/cad-llm-plugin@1.8.8
+  - @mlightcad/cad-onedrive-plugin@1.8.8
+  - @mlightcad/cad-paddleocr-plugin@1.8.8
+  - @mlightcad/cad-pdf-core@1.8.8
+  - @mlightcad/cad-pdf-plugin@1.8.8
+  - @mlightcad/cad-script-core@1.8.8
+  - @mlightcad/cad-script-plugin@1.8.8
+  - @mlightcad/cad-simple-viewer@1.8.8
+  - @mlightcad/cad-svg-converter@1.8.8
+  - @mlightcad/cad-svg-plugin@1.8.8
+  - @mlightcad/pdf-renderer@1.8.8
+  - @mlightcad/three-renderer@1.8.8
+
+## 1.8.7
+
+### Patch Changes
+
+- feat: extends the HTML host bridge with 2D camera controls (set-camera, pan, fit-bounds), opt-in camera reporting with world-to-CSS transforms, and zoom-at for anchoring zoom on a CSS pixel. Also improves the MCP server setup guide and tool auto-triggering
+- Updated dependencies
+  - @mlightcad/cad-agent-core@1.8.7
+  - @mlightcad/cad-agent-plugin@1.8.7
+  - @mlightcad/cad-google-drive-plugin@1.8.7
+  - @mlightcad/cad-html-plugin@1.8.7
+  - @mlightcad/cad-llm-plugin@1.8.7
+  - @mlightcad/cad-onedrive-plugin@1.8.7
+  - @mlightcad/cad-paddleocr-plugin@1.8.7
+  - @mlightcad/cad-pdf-core@1.8.7
+  - @mlightcad/cad-pdf-plugin@1.8.7
+  - @mlightcad/cad-script-core@1.8.7
+  - @mlightcad/cad-script-plugin@1.8.7
+  - @mlightcad/cad-simple-viewer@1.8.7
+  - @mlightcad/cad-svg-converter@1.8.7
+  - @mlightcad/cad-svg-plugin@1.8.7
+  - @mlightcad/pdf-renderer@1.8.7
+  - @mlightcad/three-renderer@1.8.7
+
+## 1.8.6
+
+### Patch Changes
+
+- fix: preserves INSERT XCLIP on headless HTML multi-layer fragments and hardens nested clip draws under block-line coalesce, and fixes PDF Zoom Smart so a denser far stray island no longer wins over the spatially larger site when count and weight disagree. Also frames Smart/Extents from painted draw-op bounds and bumps data-model / libredwg-converter to 1.16.21 / 3.16.21
+- Updated dependencies [5c5cafe]
+- Updated dependencies [7cd7830]
+- Updated dependencies [411b89a]
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.6
+  - @mlightcad/pdf-renderer@1.8.6
+  - @mlightcad/cad-pdf-core@1.8.6
+  - @mlightcad/cad-pdf-plugin@1.8.6
+  - @mlightcad/cad-agent-core@1.8.6
+  - @mlightcad/cad-agent-plugin@1.8.6
+  - @mlightcad/cad-google-drive-plugin@1.8.6
+  - @mlightcad/cad-html-plugin@1.8.6
+  - @mlightcad/cad-llm-plugin@1.8.6
+  - @mlightcad/cad-onedrive-plugin@1.8.6
+  - @mlightcad/cad-paddleocr-plugin@1.8.6
+  - @mlightcad/cad-script-core@1.8.6
+  - @mlightcad/cad-script-plugin@1.8.6
+  - @mlightcad/cad-simple-viewer@1.8.6
+  - @mlightcad/cad-svg-converter@1.8.6
+  - @mlightcad/cad-svg-plugin@1.8.6
+
+## 1.8.5
+
+### Patch Changes
+
+- 7f14127: Add localized labels for generic SURFACE entities.
+- 4693cf2: Speed up opening large drawings: text no longer waits for the whole preset font group (only for the fonts its styles use, plus fallback fonts when it has characters they do not cover). New open option `textLoading: 'blocking' | 'background'`; with `'background'` the open overlay hides once linework is drawn and text streams in afterwards, reported on the new `open-text-loading` event. In that mode text layout also waits until the drawing has been read, so it no longer delays the first frame. Blocks containing text now draw their linework right away instead of waiting for their text's fonts. `MlCadViewer` defaults to `'background'` and shows "Loading text" in the status bar. The CLI gains `--cpu-profile`, `--user-data-dir`, `--fonts-dir`, `--network` and `--open-profile` for open-time benchmarking.
+- feat: adds AutoCAD-compatible XCLIP, CLIP, and IMAGECLIP for block and image cropping, streams text after the open overlay with optional background loading, and exposes HTML host viewer and cursor controls. ViewCube hover matches AutoCAD’s face partitions, mesh-glyph batching stays stable on large drawings, and PDF Smart framing keeps XCLIP sheets and dominant clusters on page
+- Updated dependencies [4693cf2]
+- Updated dependencies [7bbef76]
+- Updated dependencies [13187e9]
+- Updated dependencies [309586f]
+- Updated dependencies [95325b2]
+- Updated dependencies [ea9cbf9]
+- Updated dependencies [36b4140]
+- Updated dependencies [5fb42a1]
+- Updated dependencies [272fb0d]
+- Updated dependencies
+- Updated dependencies [a84dcd4]
+- Updated dependencies [90200c8]
+- Updated dependencies [9d0bf5e]
+  - @mlightcad/cad-simple-viewer@1.8.5
+  - @mlightcad/three-renderer@1.8.5
+  - @mlightcad/cad-html-plugin@1.8.5
+  - @mlightcad/pdf-renderer@1.8.5
+  - @mlightcad/cad-pdf-core@1.8.5
+  - @mlightcad/cad-pdf-plugin@1.8.5
+  - @mlightcad/cad-agent-core@1.8.5
+  - @mlightcad/cad-agent-plugin@1.8.5
+  - @mlightcad/cad-google-drive-plugin@1.8.5
+  - @mlightcad/cad-llm-plugin@1.8.5
+  - @mlightcad/cad-onedrive-plugin@1.8.5
+  - @mlightcad/cad-paddleocr-plugin@1.8.5
+  - @mlightcad/cad-script-core@1.8.5
+  - @mlightcad/cad-script-plugin@1.8.5
+  - @mlightcad/cad-svg-converter@1.8.5
+  - @mlightcad/cad-svg-plugin@1.8.5
+
+## 1.8.4
+
+### Patch Changes
+
+- feat: adds live viewer open lifecycle events with operationId correlation (documentRead, initialSceneReady, openFailed, openCancelled), queues overlapping opens, and fails fast on zero-sized canvases. Keeps MTEXT background masks readable under selection highlight, bumps data-model/libredwg/mtext stacks, and redesigns the editor demo landing with an options shell
+- Updated dependencies [b2f171c]
+- Updated dependencies [244afdb]
+- Updated dependencies [a75e953]
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.4
+  - @mlightcad/cad-simple-viewer@1.8.4
+  - @mlightcad/cad-agent-core@1.8.4
+  - @mlightcad/cad-agent-plugin@1.8.4
+  - @mlightcad/cad-google-drive-plugin@1.8.4
+  - @mlightcad/cad-html-plugin@1.8.4
+  - @mlightcad/cad-llm-plugin@1.8.4
+  - @mlightcad/cad-onedrive-plugin@1.8.4
+  - @mlightcad/cad-paddleocr-plugin@1.8.4
+  - @mlightcad/cad-pdf-core@1.8.4
+  - @mlightcad/cad-pdf-plugin@1.8.4
+  - @mlightcad/cad-script-core@1.8.4
+  - @mlightcad/cad-script-plugin@1.8.4
+  - @mlightcad/cad-svg-converter@1.8.4
+  - @mlightcad/cad-svg-plugin@1.8.4
+  - @mlightcad/pdf-renderer@1.8.4
+
+## 1.8.3
+
+### Patch Changes
+
+- 24f7d02: Add configurable mouse bindings (`AcApSettings.mouseBindings`) for 2D selection/pan/confirm and 3D selection/pan/orbit/confirm, expose them in the Options dialog's Mouse bindings tab, and route selection, navigation, grips, and prompt confirmation through the configured buttons.
+- 9736c9a: Add an Options dialog (`OPTIONS` / `OP`) for display and selection preferences, wire `SELECTIONEFFECTCOLOR` into selection highlight paint, and align `PICKBOX` / `CURSORSIZE` with AutoCAD semantics (including syncing cursor size from the document on open).
+- feat: adds an Options dialog for display, selection, and mouse bindings, plus HTML host bridge lifecycle signals and opt-in 3D navigation in exports. Open-file progress can hide branding, locale picker choices are host-configurable, and Layout PDF plot/margins are fixed. Speeds up HTML export asyncDraw and PDF group removals, restores frustum culling in the offline HTML viewer, and hardens mesh-glyph picking and runtime plugin import packaging
+- b8c640e: Fall back to converted drawing extents when Write-mode Auto restores a model `*ACTIVE` view that lies entirely outside the drawing; explicit `Saved` still keeps off-screen views.
+- Updated dependencies [4e2c380]
+- Updated dependencies [24f7d02]
+- Updated dependencies [9b30a51]
+- Updated dependencies [b582b41]
+- Updated dependencies [efa3d42]
+- Updated dependencies [d03900c]
+- Updated dependencies [5f2efed]
+- Updated dependencies [3f1c1c0]
+- Updated dependencies [d48d6ce]
+- Updated dependencies [4ac51c3]
+- Updated dependencies [1385327]
+- Updated dependencies [9736c9a]
+- Updated dependencies
+- Updated dependencies [44bc8ca]
+- Updated dependencies [b8c640e]
+  - @mlightcad/cad-simple-viewer@1.8.3
+  - @mlightcad/pdf-renderer@1.8.3
+  - @mlightcad/cad-html-plugin@1.8.3
+  - @mlightcad/three-renderer@1.8.3
+  - @mlightcad/cad-llm-plugin@1.8.3
+  - @mlightcad/cad-agent-core@1.8.3
+  - @mlightcad/cad-agent-plugin@1.8.3
+  - @mlightcad/cad-google-drive-plugin@1.8.3
+  - @mlightcad/cad-onedrive-plugin@1.8.3
+  - @mlightcad/cad-paddleocr-plugin@1.8.3
+  - @mlightcad/cad-pdf-core@1.8.3
+  - @mlightcad/cad-pdf-plugin@1.8.3
+  - @mlightcad/cad-script-core@1.8.3
+  - @mlightcad/cad-script-plugin@1.8.3
+  - @mlightcad/cad-svg-converter@1.8.3
+  - @mlightcad/cad-svg-plugin@1.8.3
+
 ## 1.8.2
 
 ### Patch Changes

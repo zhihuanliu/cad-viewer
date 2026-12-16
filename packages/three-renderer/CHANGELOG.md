@@ -1,5 +1,69 @@
 # @mlightcad/three-renderer
 
+## 1.8.8
+
+### Patch Changes
+
+- feat: adds HTML host orbit camera positioning with world-to-clip reporting, and fixes the inline MTEXT/TEXT editor so layout matches the drawing (line spacing, widthFactor, annotative alignment, no spurious wrap). Sibling TABLE/INSERT text stays visible when one glyph rebuilds, and MCP keeps the opened drawing across headed/headless visible switches
+
+## 1.8.7
+
+### Patch Changes
+
+- feat: extends the HTML host bridge with 2D camera controls (set-camera, pan, fit-bounds), opt-in camera reporting with world-to-CSS transforms, and zoom-at for anchoring zoom on a CSS pixel. Also improves the MCP server setup guide and tool auto-triggering
+
+## 1.8.6
+
+### Patch Changes
+
+- 5c5cafe: Preserve INSERT XCLIP (`userData.spatialClip`) when the headless HTML exporter splits multi-layer block references into per-layer fragments, matching the live viewer so offline HTML applies spatial filters. Also harden nested XCLIP display-boundary draws under block-line coalesce: standalone primitive hooks for real line entities, and `addChild` skips coalesced stand-ins so older data-model builds do not crash.
+- fix: preserves INSERT XCLIP on headless HTML multi-layer fragments and hardens nested clip draws under block-line coalesce, and fixes PDF Zoom Smart so a denser far stray island no longer wins over the spatially larger site when count and weight disagree. Also frames Smart/Extents from painted draw-op bounds and bumps data-model / libredwg-converter to 1.16.21 / 3.16.21
+
+## 1.8.5
+
+### Patch Changes
+
+- 13187e9: Drawing text inside a large block insert is no longer quadratic in the size of the block: before mesh glyphs are batched, only the parent's own world matrix is refreshed, instead of the world matrices of the parent's whole subtree (every object of the block) once per text. Glyphs are placed with the parent's current matrix as before.
+- ea9cbf9: Mesh-glyph InstancedMesh batching no longer drops the captured placement AABB from the entity selection box: `updateSelectionBox` now treats that AABB as geometry (and unions it with any remaining child ink) instead of replacing it with the logical renderer box alone.
+- 36b4140: Fix shredded TrueType mesh-glyph text on large-coordinate drawings by bucketing InstancedMeshes into spatial cells, isolating shared unit-glyph geometry/materials per mesh, pruning orphan meshes on TEXT/MTEXT rebuild, and rescheduling the mesh-glyph flush when convert work is still draining.
+- 272fb0d: Fix PDF framing for XCLIP’d multi-sheet drawings: shrink INSERT page fit to the keep-interior clip window, keep Zoom Smart on clipped roots (not leaf clusters), and use PDF drawable Smart/Extents instead of the canvas fitBox so neighboring sheets stay on the page. Async IMAGE boxes rebase through the entity CTM so they do not inflate model-space framing.
+- feat: adds AutoCAD-compatible XCLIP, CLIP, and IMAGECLIP for block and image cropping, streams text after the open overlay with optional background loading, and exposes HTML host viewer and cursor controls. ViewCube hover matches AutoCAD’s face partitions, mesh-glyph batching stays stable on large drawings, and PDF Smart framing keeps XCLIP sheets and dominant clusters on page
+- 9d0bf5e: Add AutoCAD-compatible XCLIP for block references / xrefs: new boundary (rectangular, polygonal, select polyline, invert), ON/OFF/Delete/Polyline/Clipdepth prompts, WebGL spatial clipping (material planes + CPU truncation for fills/lines), and matching PDF path clipping. Bumps `@mlightcad/data-model` / `@mlightcad/libredwg-converter` to 1.16.18 / 3.16.18 for `AcDbSpatialFilter` support.
+
+## 1.8.4
+
+### Patch Changes
+
+- b2f171c: Keep MTEXT canvas-coloured background masks at the drawing background when selected or hovered, so glyphs stay readable; wipeout-only fills still take the highlight tint.
+- feat: adds live viewer open lifecycle events with operationId correlation (documentRead, initialSceneReady, openFailed, openCancelled), queues overlapping opens, and fails fast on zero-sized canvases. Keeps MTEXT background masks readable under selection highlight, bumps data-model/libredwg/mtext stacks, and redesigns the editor demo landing with an options shell
+
+## 1.8.3
+
+### Patch Changes
+
+- d03900c: Speed up HTML export's text-heavy phase (`asyncDraw`).
+
+  Batching no longer clones each leaf geometry before baking its transform: the
+  positions are transformed while they are copied, into a scratch buffer
+  (`AcTrBufferGeometryUtil.transformForAppend`), and for corrupt input still
+  drop non-finite primitives. Buffer regrowth copies only the packed extent,
+  and headless export opts into a 2x growth factor
+  (`AcTrBatchedGroup.bufferGrowthFactor`) instead of the memory-minded 1.25x.
+
+  On the MText side, repeated labels (block text under every INSERT, dimension
+  values, grid bubbles) now reuse one cached layout: `MText` caches the
+  anchored, placement-independent layout tree and only re-applies insertion
+  point and rotation. Cached geometry is copied by default; hosts that only read
+  it can opt into sharing. Output is byte-identical: on a 67k-entity drawing the
+  encoded geometry chunks match exactly with the cache disabled.
+
+  `asyncDraw` on the 问题五-2 test drawing drops from ~18 s to ~11 s, and on
+  问题五-1 from ~10 s to ~5 s.
+
+- d48d6ce: Fix mesh-glyph picking so title-block INSERTs with border text are not selectable via the empty interior of the glyph union AABB; precise picks use per-placement boxes.
+- 9736c9a: Add an Options dialog (`OPTIONS` / `OP`) for display and selection preferences, wire `SELECTIONEFFECTCOLOR` into selection highlight paint, and align `PICKBOX` / `CURSORSIZE` with AutoCAD semantics (including syncing cursor size from the document on open).
+- feat: adds an Options dialog for display, selection, and mouse bindings, plus HTML host bridge lifecycle signals and opt-in 3D navigation in exports. Open-file progress can hide branding, locale picker choices are host-configurable, and Layout PDF plot/margins are fixed. Speeds up HTML export asyncDraw and PDF group removals, restores frustum culling in the offline HTML viewer, and hardens mesh-glyph picking and runtime plugin import packaging
+
 ## 1.8.2
 
 ### Patch Changes

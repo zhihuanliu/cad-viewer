@@ -207,13 +207,13 @@ AcDbSysVarManager.instance().events.sysVarChanged.addEventListener(args => {
 
 ## مثال: `PICKBOX`
 
-يمثل `PICKBOX` نصف حجم مربع الالتقاط بالبكسلات. وهو متغير غير مرتبط بقاعدة البيانات، لكنه يؤثر مباشرةً في سلوك تفاعل المستخدم.
+يضبط `PICKBOX` ارتفاع هدف تحديد الكائنات بالبكسلات (بكسلات مستقلة عن الجهاز في AutoCAD). القيمة الافتراضية في AutoCAD هي **3**؛ والنطاق الصالح هو **0–50**. وهو متغير غير مرتبط بقاعدة البيانات، لكنه يؤثر مباشرةً في سلوك تفاعل المستخدم.
 
 في `cad-viewer`، يستمع `AcEdCursorManager` لتغييرات `PICKBOX`. وعندما تتغير القيمة، يعيد بناء الجزء المستطيل من مؤشر التقاطع ويعيد تطبيق المؤشر النشط فورًا. وهذا يبيّن أن متغير النظام ليس مجرد بيانات إعداد مخزّنة؛ بل يمكنه أيضًا أن يكون محرّكًا لسلوك واجهة المستخدم الحيّ.
 
 التنفيذ المرجعي:
 
-- [AcEdCursorManager.ts](https://raw.githubusercontent.com/mlightcad/cad-viewer/main/packages/cad-simple-viewer/src/editor/input/AcEdCursorManager.ts)
+- [AcEdCursorManager.ts](https://raw.githubusercontent.com/mlightcad/mlightcad/main/packages/cad-simple-viewer/src/editor/input/AcEdCursorManager.ts)
 
 التدفق هو:
 

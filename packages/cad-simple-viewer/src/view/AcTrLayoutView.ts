@@ -12,6 +12,10 @@ import {
 import * as THREE from 'three'
 
 import {
+  acapMatchesMouseSelection,
+  acapResolveMouseNavigation
+} from '../app/AcApMouseBindings.js'
+import {
   type AcApNavigationQuality,
   AcApSettingManager
 } from '../app/AcApSettingManager.js'
@@ -177,6 +181,47 @@ export class AcTrLayoutView extends AcTrBaseView {
   }
 
   /**
+   * Selects the OrbitControls action before a mouse pointer-down reaches it.
+   *
+   * @param event - Mouse or pen pointer-down event.
+   */
+  configureMouseDown(event: MouseEvent): void {
+    const mode = this._freeOrbitEnabled ? '3d' : '2d'
+    const bindings = AcApSettingManager.instance.get('mouseBindings')
+    let action = acapResolveMouseNavigation(bindings, mode, event)
+    if (
+      !action &&
+      this._mode === AcEdViewMode.PAN &&
+      acapMatchesMouseSelection(bindings, mode, event)
+    ) {
+      const swapped = event.ctrlKey || event.metaKey || event.shiftKey
+      action = swapped
+        ? this._freeOrbitEnabled
+          ? 'orbit'
+          : undefined
+        : 'pan'
+    }
+
+    const controls = this._cameraControls
+    controls.mouseButtons = {}
+    if (!action) return
+    const swapped = event.ctrlKey || event.metaKey || event.shiftKey
+    const controlAction =
+      (action === 'pan') !== swapped ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE
+    switch (event.button) {
+      case 0:
+        controls.mouseButtons.LEFT = controlAction
+        break
+      case 1:
+        controls.mouseButtons.MIDDLE = controlAction
+        break
+      case 2:
+        controls.mouseButtons.RIGHT = controlAction
+        break
+    }
+  }
+
+  /**
    * The number of viewports in this layout view.
    * Paper space layouts can contain multiple viewports showing different views of model space.
    */
@@ -284,13 +329,51 @@ export class AcTrLayoutView extends AcTrBaseView {
     } else if (this._lodScene) {
       this.restoreAfterNavigation()
     }
+    const needsRedraw = this.renderPaperAndViewports(scene)
+    this.drawOverlay(scene)
+    return needsRedraw
+  }
+
+  /**
+   * Offscreen export pass: paper-space content plus paper viewports.
+   *
+   * Matches the interactive paper pass without navigation LOD or HUD
+   * overlays. Raster export must use this instead of
+   * {@link AcTrBaseView.renderObject}, which only draws the active layout
+   * object and leaves model space (shown through viewports) blank.
+   *
+   * Depth fit still runs so elevated model geometry is not clipped, but the
+   * pending free-orbit pivot is left untouched — export must not consume it
+   * or shift {@link AcTrBaseView.orbitTarget} while the convertor only
+   * restores the orthographic frustum.
+   *
+   * @param scene - Scene with the active paper layout and model-space layout
+   */
+  renderForExport(scene: AcTrScene) {
+    const pendingOrbitPivot = this._orbitPivotPending
+    this._orbitPivotPending = false
+    try {
+      this.fitDepthToScene(scene)
+    } finally {
+      this._orbitPivotPending = pendingOrbitPivot
+    }
+    if (this._lodScene) {
+      this.restoreAfterNavigation()
+    }
+    this.renderPaperAndViewports(scene)
+  }
+
+  /**
+   * Clears, draws the active layout, then scissor-renders model space through
+   * each paper-space viewport.
+   */
+  private renderPaperAndViewports(scene: AcTrScene) {
     this._renderer.clear()
     const needsRedraw = this._renderer.render(scene.internalScene, this._camera)
     const modelSpaceLayout = scene.modelSpaceLayout
     if (modelSpaceLayout) {
       this.drawViewports(modelSpaceLayout.internalObject)
     }
-    this.drawOverlay(scene)
     return needsRedraw
   }
 

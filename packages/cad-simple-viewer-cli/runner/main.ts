@@ -7,6 +7,7 @@ import {
   type AcApOpenDatabaseOptions,
   AcApOpenFileProfiler,
   AcApOpenViewMode,
+  AcApRasterImageConvertor,
   AcEdOpenMode,
   AcTrView2d,
   LIBREDWG_PARSER_WORKER_FILE,
@@ -15,14 +16,19 @@ import {
 import { registerLazySvgPlugin } from '@mlightcad/cad-svg-plugin/register'
 import {
   accmYieldForPaint,
+  type AcDbDatabase,
   AcDbDatabaseConverterManager,
   AcDbFileType,
   AcDbSystemVariables,
-  AcDbSysVarManager
+  AcDbSysVarManager,
+  AcDbViewport
 } from '@mlightcad/data-model'
 import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter'
 import { TextRenderProfiler } from '@mlightcad/mtext-renderer'
-import { AcTrMTextRenderer } from '@mlightcad/three-renderer'
+import {
+  AcTrMTextRenderer,
+  AcTrViewportView
+} from '@mlightcad/three-renderer'
 
 /** Max time to wait for convert + deferred font/text geometry after open. */
 const SCENE_IDLE_TIMEOUT_MS = 120_000
@@ -92,6 +98,13 @@ export interface CadViewerCliRunOptions {
    * Scene-level InstancedMesh for TrueType mesh glyphs (skip per-entity merge).
    */
   meshGlyphInstancing?: boolean
+  /**
+   * Open-option profile. `export` (default) converts all layouts and invisible
+   * layers, skips the pick spatial index and cooperative yields — good for
+   * scripting, not for open-time benchmarks. `viewer` mirrors the interactive
+   * editor's defaults (active layout only, cooperative yields, spatial index on).
+   */
+  openProfile?: 'export' | 'viewer'
 }
 
 declare global {
@@ -222,18 +235,22 @@ function resolveOpenViewMode(
  * possible — headless scripts do not need mid-open paints.
  *
  * Export-oriented flags convert off layers / all layouts once, skip the pick
- * spatial index, and disable cooperative convert yields.
+ * spatial index, and disable cooperative convert yields. The viewer profile
+ * opens with background text loading like `MlCadViewer`.
  */
 function buildOpenOptions(
   options: CadViewerCliRunOptions
 ): AcApOpenDatabaseOptions {
+  const viewerProfile = options.openProfile === 'viewer'
   const openOptions: AcApOpenDatabaseOptions = {
     mode: resolveOpenMode(options.mode),
     progressiveRendering: false,
-    convertInvisibleLayers: true,
-    convertAllLayouts: true,
-    skipSpatialIndex: true,
-    cooperativeYield: false
+    convertInvisibleLayers: !viewerProfile,
+    convertAllLayouts: !viewerProfile,
+    skipSpatialIndex: !viewerProfile,
+    cooperativeYield: viewerProfile,
+    // Mirror MlCadViewer, which opens with background text; exports block.
+    textLoading: viewerProfile ? 'background' : 'blocking'
   }
   const openViewMode = resolveOpenViewMode(options.openViewMode)
   if (openViewMode != null) {
@@ -281,6 +298,33 @@ function logOpenProfile() {
       ` build=${snapshot.cache.topLevel.missBuildMs.toFixed(0)}ms` +
       ` compact=${snapshot.cache.topLevel.missCompactMs.toFixed(0)}ms`
   ]
+  if (snapshot.milestones) {
+    const m = snapshot.milestones
+    lines.push(
+      `[cad-simple-viewer-cli] OPENPROF milestones readEnd=${m.readEndMs.toFixed(0)}ms` +
+        ` lineworkComplete=${m.lineworkCompleteMs.toFixed(0)}ms` +
+        ` textComplete=${m.textCompleteMs.toFixed(0)}ms` +
+        ` convertDrain=${m.convertDrainMs.toFixed(0)}ms` +
+        ` convertDrainInRead=${m.convertDrainDuringReadMs.toFixed(0)}ms` +
+        (m.longTasks
+          ? ` longTasks=${m.longTasks.count}/${m.longTasks.totalMs.toFixed(0)}ms`
+          : '')
+    )
+  }
+  if (snapshot.render) {
+    const r = snapshot.render
+    lines.push(
+      `[cad-simple-viewer-cli] OPENPROF render drawCalls=${r.drawCalls}` +
+        ` triangles=${r.triangles} lines=${r.lines} geometries=${r.geometries}`
+    )
+  }
+  for (const font of snapshot.fonts ?? []) {
+    lines.push(
+      `[cad-simple-viewer-cli] OPENPROF font ${font.name}` +
+        ` start=${font.startMs.toFixed(0)}ms end=${font.endMs.toFixed(0)}ms` +
+        ` bytes=${font.transferBytes}`
+    )
+  }
   if (snapshot.convertPhase) {
     const p = snapshot.convertPhase
     lines.push(
@@ -294,7 +338,9 @@ function logOpenProfile() {
         ` glyphs=${p.glyphEntityCount}` +
         ` mtext=${p.mtextCount}` +
         ` shape=${p.shapeCount}` +
-        ` sharedGlyph=${p.sharedGlyphDrawCount}`
+        ` sharedGlyph=${p.sharedGlyphDrawCount}` +
+        ` insertsSplit=${p.insertsSplit}` +
+        ` insertsDeferredWhole=${p.insertsDeferredWhole}`
     )
   }
   try {
@@ -386,7 +432,100 @@ async function ensureViewer(
   registerLazyPdfPlugin(pluginManager, { dialog: false })
   registerLazySvgPlugin(pluginManager)
 
+  // Harness / automation hook: capture per-layout PNGs without a LAYOUT cmd.
+  // Switch layout via AutoCAD CTAB: `docManager().curDocument.database.ctab =
+  // name` (or the CTAB command / runScript). AcApDocManager bridges CTAB →
+  // layoutSwitched for the view/UI.
+  ;(window as unknown as {
+    __mlightcadCli?: {
+      docManager: () => AcApDocManager
+      capturePng: (longSide?: number) => Promise<string>
+      listNonEmptyLayouts: () => {
+        name: string
+        blockTableRecordId: string
+        isModelSpace: boolean
+        tabOrder: number
+      }[]
+    }
+  }).__mlightcadCli = {
+    docManager: () => AcApDocManager.instance,
+    capturePng: (longSide = 2048) =>
+      new AcApRasterImageConvertor('png').captureToDataUrl(undefined, longSide),
+    listNonEmptyLayouts: () => listNonEmptyLayoutsForCli()
+  }
+
   ready = true
+}
+
+/**
+ * Same empty-paper policy as PDF/HTML export (`exportEmptyLayouts: false`):
+ * model always kept; paper tabs with only the default viewport are skipped.
+ */
+function listNonEmptyLayoutsForCli() {
+  const db = AcApDocManager.instance.curDocument.database
+  const modelSpaceId = db.tables.blockTable.modelSpace.objectId
+  const layoutTable = db.objects.layout
+  const entries = [...layoutTable.newIterator()]
+    .filter(layout => !!layout.blockTableRecordId)
+    .sort((a, b) => (a.tabOrder ?? 0) - (b.tabOrder ?? 0))
+
+  const seen = new Set<string>()
+  const out: {
+    name: string
+    blockTableRecordId: string
+    isModelSpace: boolean
+    tabOrder: number
+  }[] = []
+
+  for (const layout of entries) {
+    const btrId = layout.blockTableRecordId
+    if (seen.has(btrId)) continue
+    seen.add(btrId)
+    const isModelSpace = btrId === modelSpaceId
+    if (!isModelSpace && isEmptyPaperSpaceLayoutForCli(db, btrId, modelSpaceId)) {
+      continue
+    }
+    out.push({
+      name: layout.layoutName || btrId,
+      blockTableRecordId: btrId,
+      isModelSpace,
+      tabOrder: layout.tabOrder ?? 0
+    })
+  }
+
+  if (!out.some(layout => layout.isModelSpace)) {
+    const modelLayout = entries.find(
+      layout => layout.blockTableRecordId === modelSpaceId
+    )
+    out.unshift({
+      name: modelLayout?.layoutName || 'Model',
+      blockTableRecordId: modelSpaceId,
+      isModelSpace: true,
+      tabOrder: modelLayout?.tabOrder ?? -1
+    })
+  }
+
+  return out
+}
+
+function isEmptyPaperSpaceLayoutForCli(
+  db: AcDbDatabase,
+  blockTableRecordId: string,
+  modelSpaceBtrId: string
+): boolean {
+  if (blockTableRecordId === modelSpaceBtrId) return false
+  const block = db.tables.blockTable.getIdAt(blockTableRecordId)
+  if (!block?.newIterator) return true
+  for (const entity of block.newIterator()) {
+    if (entity instanceof AcDbViewport) {
+      if (AcTrViewportView.isDefaultPaperSpaceViewport(entity)) {
+        continue
+      }
+      return false
+    }
+    return false
+  }
+  return true
 }
 
 window.runCadScript = async (fileName, drawingUrl, script, options = {}) => {
@@ -459,6 +598,11 @@ window.runCadScript = async (fileName, drawingUrl, script, options = {}) => {
       break
     }
     await new Promise<void>(resolve => setTimeout(resolve, 16))
+  }
+  // A frame has painted by now; fill in draw calls / triangles on the snapshot.
+  const idleView = docManager.curView
+  if (idleView instanceof AcTrView2d) {
+    AcApOpenFileProfiler.captureRenderStats(idleView)
   }
   logOpenProfile()
 

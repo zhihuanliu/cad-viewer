@@ -24,6 +24,7 @@ export default {
     RadialDimension: 'Radial Dimension',
     RasterImage: 'Raster Image',
     Ray: 'Ray',
+    Region: 'Region',
     RotatedDimension: 'Rotated Dimension',
     Shape: 'Shape',
     Spline: 'Spline',
@@ -47,6 +48,7 @@ export default {
     PolygonMesh: 'Polygon Mesh',
     ProxyEntity: 'Proxy Entity',
     Solid: 'Solid',
+    Surface: 'Surface',
     UnknownEntity: 'Unknown Entity',
     Viewport: 'Viewport',
     Wipeout: 'Wipeout'
@@ -486,6 +488,7 @@ export default {
     doglegVectorZ: 'Dogleg Vec Z',
     ecsRotation: 'ECS Rotation',
     endWidth: 'End Width',
+    extentsHeight: 'Extents Height',
     extentsWidth: 'Extents Width',
     faces: 'Faces',
     fieldLength: 'Field Length',

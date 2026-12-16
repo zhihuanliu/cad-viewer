@@ -10,7 +10,7 @@ title: "الخطوط والقوالب المستضافة ذاتيًا"
 
 يتوقع **cad viewer** بنية دليل محددة لتحميل الخطوط والقوالب. باتباع هذه البنية، يمكنك استضافة خطوطك وقوالبك الخاصة بدلًا من استخدام [الخادم الافتراضي في Github](https://github.com/mlightcad/cad-data/).
 
-للاطلاع على مثال Next.js عملي يقدّم الخطوط والقوالب من نسخة محلية من [cad-data](https://github.com/mlightcad/cad-data) (وحدة فرعية في git) ويضبط `baseUrl` على كل من العارض المباشر وCLI بدون واجهة، راجع [cad-viewer-nextjs-demo](https://github.com/mlightcad/cad-viewer-nextjs-demo).
+للاطلاع على مثال Next.js عملي يقدّم الخطوط والقوالب من نسخة محلية من [cad-data](https://github.com/mlightcad/cad-data) (وحدة فرعية في git) ويضبط `baseUrl` على كل من العارض المباشر وCLI بدون واجهة، راجع [cad-viewer-nextjs-demo](https://github.com/mlightcad/mlightcad-nextjs-demo).
 
 ## بنية الدليل
 
@@ -166,6 +166,41 @@ await AcApDocManager.instance.loadFonts(['My Custom Font'])
 // Or load default fonts (includes your new font if it's in the list)
 await AcApDocManager.instance.loadDefaultFonts()
 ```
+
+## مُصدِّر HTML بدون واجهة (`fontsDir` / `fontsMode`) {#headless-html-exporter}
+
+يمكن لحزمة Node `@mlightcad/cad-html-exporter` تحميل الخطوط من مكتبة **محلية** بدلًا من شبكة CDN. وجِّه `fontsDir` إلى أي مما يلي:
+
+- مجلد يحتوي ملفات `.shx` / `.ttf` / `.otf` / `.woff` / `.woff2`
+- ذلك المجلد عندما يحتوي أيضًا على `fonts.json` (تُحترم الأسماء المستعارة في الكتالوج)
+- نسخة محلية من [cad-data](https://github.com/mlightcad/cad-data) (الوجوه تحت `fonts/`)
+
+افتراضيًا يُسجَّل فقط الخط الذي يتعذّر تحميله وتستمر بقية الرسم في التصدير. للتصدير دون اتصال بالكامل وبلا تنازلات عيِّن `fontsMode: 'strict-offline'`:
+
+- `fontsDir` إلزامي؛ يُتجاهل `fontsUrl`؛ ولا يُجرى أي طلب إلى CDN أو كتالوج GitHub raw
+- الخطوط الناقصة أو غير القابلة للقراءة ترمي `AcExHtmlFontError` وتُدرج في `missingFonts` / `unreadableFonts`
+- تُفرَّغ ذاكرة الخطوط المؤقتة للعملية عند البدء حتى لا تخفي خطوط مُحمَّلة في تصدير سابق ملفًا ناقصًا
+
+```typescript
+import {
+  AcExHtmlFontError,
+  exportFileToHtml
+} from '@mlightcad/cad-html-exporter'
+
+try {
+  await exportFileToHtml('drawing.dwg', 'drawing.html', {
+    fontsDir: '/path/to/cad-data', // أو .../cad-data/fonts
+    fontsMode: 'strict-offline'
+  })
+} catch (error) {
+  if (error instanceof AcExHtmlFontError) {
+    console.error(error.code, error.missingFonts, error.unreadableFonts)
+  }
+  throw error
+}
+```
+
+مع مثال CLI للحزمة: `--fonts-dir <path> --fonts-strict-offline`. راجع README الخاص بـ `@mlightcad/cad-html-exporter` لتفاصيل تخطيط المجلدات.
 
 ## إدارة القوالب
 

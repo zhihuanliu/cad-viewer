@@ -6,7 +6,9 @@ export default {
     exportMenu: 'Dışa Aktar',
     export: 'DXF\'e Dışa Aktar',
     exportImage: 'Görüntüye Dışa Aktar',
-    about: 'Hakkında'
+    options: 'Seçenekler',
+    about: 'Hakkında',
+    quit: 'Çıkış'
   },
   ribbon: {
     tab: {
@@ -17,7 +19,9 @@ export default {
       review: 'İnceleme',
       measurement: 'Ölçüm',
       hatchContext: 'Tarama',
-      mtextEditorContext: 'Metin Düzenleyici'
+      mtextEditorContext: 'Metin Düzenleyici',
+      refeditContext: 'Başvuruyu Düzenle',
+      beditContext: 'Blok Düzenleyici'
     },
     hatch: {
       group: {
@@ -232,6 +236,46 @@ export default {
         other: 'Diğer...'
       }
     },
+    refedit: {
+      group: {
+        editReference: 'Başvuruyu Düzenle'
+      },
+      command: {
+        save: 'Değişiklikleri\nKaydet',
+        discard: 'Değişiklikleri\nAt',
+        addToWorkingSet: 'Çalışma Kümesine\nEkle',
+        removeFromWorkingSet: 'Çalışma Kümesinden\nÇıkar'
+      },
+      tooltip: {
+        save: 'Yerinde başvuru düzenlemesi sırasında yapılan değişiklikleri kaydeder',
+        discard:
+          'Yerinde başvuru düzenlemesi sırasında yapılan değişiklikleri atar',
+        addToWorkingSet:
+          'Yerinde başvuru düzenleme çalışma kümesine nesne ekler',
+        removeFromWorkingSet:
+          'Yerinde başvuru düzenleme çalışma kümesinden nesne çıkarır'
+      }
+    },
+    bedit: {
+      group: {
+        openSave: 'Aç/Kaydet',
+        close: 'Kapat'
+      },
+      command: {
+        editBlock: 'Blok\nDüzenle',
+        saveBlock: 'Blok\nKaydet',
+        saveBlockAs: 'Bloku Farklı\nKaydet',
+        closeBlockEditor: 'Blok Düzenleyiciyi\nKapat'
+      },
+      tooltip: {
+        editBlock: 'Blok tanımını Blok Düzenleyicide açar (BEDIT).',
+        saveBlock:
+          'Blok Düzenleyicide geçerli blok tanımını kaydeder (BSAVE).',
+        saveBlockAs:
+          'Geçerli blok tanımının bir kopyasını yeni bir adla kaydeder (BSAVEAS).',
+        closeBlockEditor: 'Blok Düzenleyiciyi kapatır (BCLOSE).'
+      }
+    },
     group: {
       smartBlocks: 'Akıllı Bloklar',
       draw: 'Çiz',
@@ -398,8 +442,13 @@ export default {
         'Bir DWG veya DXF çizimini harici referans olarak ekleyin (XATTACH).',
       attachImage:
         'Bir raster görüntüyü harici referans olarak ekleyin (IMAGEATTACH).',
+      editReference:
+        'Blok tanımını geçerli çizim içinde doğrudan düzenleyin (REFEDIT).',
       insert:
         'Blok tanımlarını göz atmak ve eklemek için Bloklar paletini açın (INSERT).',
+      createBlock:
+        'Seçili nesnelerden bir blok tanımı oluşturun (BLOCK).',
+      editBlock: 'Blok tanımını Blok Düzenleyicide açar (BEDIT).',
       editAttributes:
         'Blok öznitelik değerlerini ve görüntü özelliklerini düzenlemek için Gelişmiş Öznitelik Düzenleyiciyi açın (ATTEDIT).',
       defineAttribute:
@@ -567,7 +616,10 @@ export default {
       drawingUnits: 'Çizim\nBirimleri',
       attachDwg: 'DWG\nEkle',
       attachImage: 'Görüntü\nEkle',
+      editReference: 'Başvuruyu\nDüzenle',
       insert: 'Ekle',
+      createBlock: 'Blok\nOluştur',
+      editBlock: 'Blok\nDüzenle',
       editAttributes: 'Öznitelikleri\nDüzenle',
       defineAttribute: 'Öznitelik\nTanımla',
       pan: 'Kaydır',
@@ -1314,6 +1366,7 @@ export default {
   },
   message: {
     loadingFonts: 'Yazı tipleri yükleniyor ...',
+    loadingText: 'Metinler yükleniyor ...',
     loadingDwgConverter: 'DWG dönüştürücü yükleniyor...',
     fontsNotFound: '{fonts} yazı tipleri yazı tipi deposunda bulunamıyor!',
     fontsNotLoaded: '{fonts} yazı tipleri yüklenemiyor!',

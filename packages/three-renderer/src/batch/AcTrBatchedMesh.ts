@@ -355,6 +355,12 @@ export class AcTrBatchedMesh extends AcTrBatchedMeshBase {
     const geometryInfo = this._geometryInfo[geometryId]
     geometryInfo.objectId = userData.objectId
     geometryInfo.bboxIntersectionCheck = userData.bboxIntersectionCheck
+    if (userData.isByLayerColor != null) {
+      geometryInfo.isByLayerColor = userData.isByLayerColor
+    }
+    if (userData.isForeground != null) {
+      geometryInfo.isForeground = userData.isForeground
+    }
   }
 
   /**
@@ -581,16 +587,23 @@ export class AcTrBatchedMesh extends AcTrBatchedMeshBase {
       this._initializeGeometry(oldGeometry)
     }
 
-    // copy data from the previous geometry
+    // copy data from the previous geometry. Only the packed extent holds
+    // data; the new buffers are zero-filled, so unused capacity is skipped.
     const geometry = this.geometry
     if (oldGeometry.index) {
-      copyArrayContents(oldGeometry.index.array, geometry.index!.array)
+      copyArrayContents(
+        oldGeometry.index.array,
+        geometry.index!.array,
+        this._nextIndexStart
+      )
     }
 
     for (const key in oldGeometry.attributes) {
+      const oldAttribute = oldGeometry.attributes[key]
       copyArrayContents(
-        oldGeometry.attributes[key].array,
-        geometry.attributes[key].array
+        oldAttribute.array,
+        geometry.attributes[key].array,
+        this._nextVertexStart * oldAttribute.itemSize
       )
     }
     this._syncDrawRange()

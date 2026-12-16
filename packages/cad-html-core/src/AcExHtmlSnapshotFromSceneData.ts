@@ -93,7 +93,18 @@ export interface AcExHtmlBuildSnapshotOptions {
   initialView?: AcExHtmlInitialViewMode
   viewState?: AcExHtmlViewState
   viewerMode?: AcExHtmlViewerMode
+  /** Enable model-space orbit and ViewCube navigation. Defaults to `false`. */
+  enable3DNavigation?: boolean
   canvasAspectRatio?: number
+  /**
+   * Explicit WCS window for model-space zoom-to-fit. When set, overrides the
+   * computed {@link AcExHtmlLayoutSnapshot.fitExtents} on model space so the
+   * offline viewer opens (and “Extents”) to this box. Paper layouts unchanged.
+   */
+  fitBox?: {
+    min: { x: number; y: number }
+    max: { x: number; y: number }
+  }
   /** Docs base URL embedded in snapshot meta. Defaults to Acex default. */
   docsBaseUrl?: string
   /**
@@ -321,6 +332,7 @@ function buildSnapshotMeta(
     initialView,
     viewState: initialView === 'current' ? options.viewState : undefined,
     viewerMode: options.viewerMode ?? 'measure',
+    enable3DNavigation: options.enable3DNavigation === true,
     exportLayouts: options.exportLayouts !== false,
     docsBaseUrl: options.docsBaseUrl ?? acexHtmlGetDocsBaseUrl()
   }
@@ -495,7 +507,7 @@ function collectLayoutSnapshot(
   const hiddenLayers = new Set(
     scene.layers.filter(layer => !layer.visible).map(layer => layer.name)
   )
-  const fitExtents =
+  const computedFitExtents =
     (hiddenLayers.size > 0
       ? acexHtmlComputeLayoutViewExtents({
           lineBatches: lineBatches.filter(b => !hiddenLayers.has(b.layer)),
@@ -509,6 +521,15 @@ function collectLayoutSnapshot(
       viewports
     }) ??
     undefined
+  const fitExtents =
+    isModelSpace && options.fitBox
+      ? {
+          minX: options.fitBox.min.x,
+          minY: options.fitBox.min.y,
+          maxX: options.fitBox.max.x,
+          maxY: options.fitBox.max.y
+        }
+      : computedFitExtents
 
   let osnap: ReturnType<typeof acexHtmlBuildOsnapCatalog> | undefined
   if (shouldExportOsnap(options)) {

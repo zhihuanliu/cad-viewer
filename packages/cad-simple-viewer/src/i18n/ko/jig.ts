@@ -1538,7 +1538,8 @@ export default {
     invalidScale: '축척 비율은 0보다 커야 합니다.',
     invalidBlockName: '잘못된 블록 이름입니다.',
     blockNotFound: '블록을 찾을 수 없습니다',
-    xrefNotAllowed: '-INSERT로 외부 참조를 삽입할 수 없습니다.'
+    xrefNotAllowed: '-INSERT로 외부 참조를 삽입할 수 없습니다.',
+    circularRef: '블록은 자신에 대한 참조를 포함할 수 없습니다("{name}").'
   },
   xattach: {
     insertionPoint: '삽입점 지정:',
@@ -1548,6 +1549,100 @@ export default {
     unsupportedFile: 'DWG 또는 DXF 파일을 선택하십시오.',
     loading: '외부 참조를 로드하는 중...',
     loadFailed: '선택한 도면 파일을 읽지 못했습니다.'
+  },
+  clip: {
+    clippingOption: '자르기 옵션 입력',
+    noImage: '이미지가 선택되지 않았습니다.',
+    noClipableObject:
+      '자를 수 있는 객체가 선택되지 않았습니다. 이미지, 블록 또는 외부 참조를 선택하십시오.',
+    mixedSelection:
+      '같은 CLIP에서 이미지와 블록/외부 참조를 함께 선택하지 마십시오.',
+    noClippingBoundary: '선택한 객체에서 자르기 경계를 찾을 수 없습니다.',
+    deleteOldBoundary: '이전 경계를 삭제하시겠습니까?',
+    outsideMode:
+      '외부 모드 — 경계 밖의 객체가 숨겨집니다. 자르기 경계 지정',
+    insideMode:
+      '내부 모드 — 경계 안의 객체가 숨겨집니다. 자르기 경계 지정',
+    firstCorner: '첫 번째 구석점 지정:',
+    oppositeCorner: '반대 구석점 지정:',
+    firstPoint: '첫 번째 점 지정:',
+    nextPoint: '다음 점 지정:',
+    nextPointOrEnter: '다음 점을 지정하거나 Enter를 눌러 마침:',
+    needThreePoints: '다각형 경계에는 점이 세 개 이상 필요합니다.',
+    selectPolyline: '폴리선 선택:',
+    rejectPolyline: '폴리선이 필요합니다.',
+    invalidPolyline:
+      '폴리선은 직선 세그먼트만 포함해야 하며 정점이 세 개 이상이어야 합니다.',
+    invalidRectangle: '두 구석점은 면적이 있는 직사각형을 정의해야 합니다.',
+    invalidBoundary: '선택한 이미지에 유효한 자르기 경계를 만들 수 없습니다.',
+    keywords: {
+      on: { display: '켜기(ON)', local: '켜기', global: 'ON' },
+      off: { display: '끄기(OFF)', local: '끄기', global: 'OFF' },
+      delete: { display: '삭제(D)', local: '삭제', global: 'Delete' },
+      new: { display: '새 경계(N)', local: '새로 만들기', global: 'New' },
+      select: { display: '폴리선 선택(S)', local: '선택', global: 'Select' },
+      polygonal: { display: '다각형(P)', local: '다각형', global: 'Polygonal' },
+      rectangular: {
+        display: '직사각형(R)',
+        local: '직사각형',
+        global: 'Rectangular'
+      },
+      invert: { display: '자르기 반전(I)', local: '반전', global: 'Invert' },
+      yes: { display: '예(Y)', local: '예', global: 'Yes' },
+      no: { display: '아니요(N)', local: '아니요', global: 'No' }
+    }
+  },
+  xclip: {
+    clippingOption: '자르기 옵션 입력',
+    noBlockReference: '블록 또는 외부 참조가 선택되지 않았습니다.',
+    noClippingBoundary: '선택한 객체에 자르기 경계가 없습니다.',
+    deleteOldBoundary: '이전 경계를 삭제하시겠습니까?',
+    outsideMode:
+      '외부 모드 — 경계 밖의 객체가 숨겨집니다. 자르기 경계 지정',
+    insideMode:
+      '내부 모드 — 경계 안의 객체가 숨겨집니다. 자르기 경계 지정',
+    firstCorner: '첫 번째 구석점 지정:',
+    oppositeCorner: '반대쪽 구석점 지정:',
+    firstPoint: '첫 번째 점 지정:',
+    nextPoint: '다음 점 지정:',
+    nextPointOrEnter: '다음 점을 지정하거나 Enter를 눌러 마침:',
+    needThreePoints: '다각형 경계에는 점이 세 개 이상 필요합니다.',
+    selectPolyline: '폴리선 선택:',
+    rejectPolyline: '폴리선이 필요합니다.',
+    invalidPolyline:
+      '폴리선은 닫혀 있어야 하며 직선 세그먼트만 사용하고 정점이 세 개 이상이어야 합니다.',
+    invalidRectangle: '두 구석점은 면적이 있는 직사각형을 정의해야 합니다.',
+    frontClipPoint: '앞쪽 자르기 점 지정 또는',
+    backClipPoint: '뒤쪽 자르기 점 지정 또는',
+    clipDistance: '경계로부터의 거리 지정:',
+    keywords: {
+      on: { display: '켜기(ON)', local: '켜기', global: 'ON' },
+      off: { display: '끄기(OFF)', local: '끄기', global: 'OFF' },
+      clipdepth: {
+        display: '자르기 깊이(C)',
+        local: '자르기 깊이',
+        global: 'Clipdepth'
+      },
+      delete: { display: '삭제(D)', local: '삭제', global: 'Delete' },
+      polyline: { display: '폴리선(P)', local: '폴리선', global: 'Polyline' },
+      new: { display: '새 경계(N)', local: '새로 만들기', global: 'New' },
+      select: { display: '폴리선 선택(S)', local: '선택', global: 'Select' },
+      polygonal: {
+        display: '다각형(P)',
+        local: '다각형',
+        global: 'Polygonal'
+      },
+      rectangular: {
+        display: '직사각형(R)',
+        local: '직사각형',
+        global: 'Rectangular'
+      },
+      invert: { display: '자르기 반전(I)', local: '반전', global: 'Invert' },
+      distance: { display: '거리(D)', local: '거리', global: 'Distance' },
+      remove: { display: '제거(R)', local: '제거', global: 'Remove' },
+      yes: { display: '예(Y)', local: '예', global: 'Yes' },
+      no: { display: '아니요(N)', local: '아니요', global: 'No' }
+    }
   },
   point: {
     point: '점 지정'
@@ -2067,6 +2162,7 @@ export default {
     background: '배경색',
     initialView: 'HTML을 열 때의 초기 뷰',
     viewerMode: '오프라인 뷰어 모드',
+    enable3DNavigation: '내보낸 HTML에서 3D 탐색 사용',
     chunkSizeMiB: '청크 크기(MiB) (다중 파일 패키지)',
     compressChunks: '청크 압축 (다중 파일 패키지)',
     keywords: {
@@ -2143,6 +2239,11 @@ export default {
         display: '화면 표시(D)',
         local: '화면 표시',
         global: 'Display'
+      },
+      smart: {
+        display: '스마트(S)',
+        local: '스마트',
+        global: 'Smart'
       },
       text: {
         display: '문자(T)',
@@ -2676,6 +2777,48 @@ export default {
     summary:
       '해치 {count}개를 변환했습니다 ({patterns}). 객체 {strokes}개를 대체했습니다.'
   },
+  block: {
+    blockName: '블록 이름을 입력하거나 [?]:',
+    redefine: '블록 "{name}"이(가) 이미 있습니다. 재정의하시겠습니까?',
+    basePoint: '삽입 기준점 지정:',
+    annotative: '주석 블록을 작성하시겠습니까?',
+    mode: '객체 변환 모드 입력',
+    noObjects: '선택한 객체가 없습니다.',
+    nameEmpty: '블록 이름을 입력하십시오.',
+    nameInvalid: '"{name}"은(는) 올바른 블록 이름이 아닙니다.',
+    nameXref: '외부 참조 "{name}"을(를) 재정의할 수 없습니다.',
+    circularRef: '블록은 자신에 대한 참조를 포함할 수 없습니다("{name}").',
+    listEmpty: '명명된 블록이 정의되어 있지 않습니다.',
+    listSummary:
+      '사용자 블록: {user}  외부 참조: {xrefs}  종속 블록: {dependent}  이름 없는 블록: {unnamed}',
+    keywords: {
+      yes: {
+        display: '예(Y)',
+        local: '예',
+        global: 'Yes'
+      },
+      no: {
+        display: '아니오(N)',
+        local: '아니오',
+        global: 'No'
+      },
+      convert: {
+        display: '블록으로 변환(C)',
+        local: '변환',
+        global: 'Convert'
+      },
+      retain: {
+        display: '유지(R)',
+        local: '유지',
+        global: 'Retain'
+      },
+      delete: {
+        display: '삭제(D)',
+        local: '삭제',
+        global: 'Delete'
+      }
+    }
+  },
   bsearch: {
     unsupported:
       '선택한 객체 중 일치시킬 수 있는 객체가 없습니다(선, 호, 원, 폴리선, 타원, 스플라인, 문자, 여러 줄 문자, 블록 참조 지원).',
@@ -2882,5 +3025,120 @@ export default {
     needTwo: '결합하려면 문자 또는 여러 줄 문자를 둘 이상 선택하십시오.',
     mergeFailed: '선택한 문자를 결합할 수 없습니다.',
     eraseFailed: '원본 문자를 모두 지우지 못해 결합이 취소되었습니다.'
+  },
+  refedit: {
+    noBlockReference: '블록 또는 외부 참조가 선택되지 않았습니다.',
+    alreadyActive: '참조 편집 세션이 이미 활성 상태입니다.',
+    minsert: '다중 삽입(MINSERT) 블록은 제자리에서 편집할 수 없습니다.',
+    xrefUnsupported:
+      '외부 참조 "{name}"의 제자리 편집은 지원되지 않습니다.',
+    reserved: '예약 또는 익명 블록 "{name}"은(는) 편집할 수 없습니다.',
+    missing: '블록 "{name}"을(를) 찾을 수 없습니다.',
+    enterFailed: '참조 편집 세션을 시작할 수 없습니다.',
+    started:
+      '참조 "{name}"을(를) 편집 중입니다. 완료되면 REFCLOSE를 사용하십시오.',
+    nestingLevel: '중첩 수준 선택',
+    nestingCurrent: '현재 참조: {name}',
+    displayAttdef: '편집할 속성 정의를 표시하시겠습니까?',
+    selectionMethod: '객체 선택 방법 입력',
+    selectNested: '중첩 객체 선택',
+    nestedNone: '참조에서 중첩 객체가 선택되지 않았습니다.',
+    keywords: {
+      ok: { display: '확인', local: '확인', global: 'OK' },
+      next: { display: '다음(N)', local: '다음', global: 'Next' },
+      all: { display: '모두(A)', local: '모두', global: 'All' },
+      nested: { display: '중첩(N)', local: '중첩', global: 'Nested' },
+      yes: { display: '예(Y)', local: '예', global: 'Yes' },
+      no: { display: '아니오(N)', local: '아니오', global: 'No' }
+    }
+  },
+  refclose: {
+    notActive: '활성 참조 편집 세션이 없습니다.',
+    prompt: '참조 변경 내용을 저장하거나 취소할 옵션 입력',
+    saved: '참조 "{name}"에 대한 변경 내용을 저장했습니다.',
+    discarded: '참조 "{name}"에 대한 변경 내용을 취소했습니다.',
+    circularRef:
+      '블록은 자기 자신에 대한 참조를 포함할 수 없습니다("{name}"). 변경 내용이 저장되지 않았습니다.',
+    missing: '블록 "{name}"을(를) 찾을 수 없습니다. 참조 편집 세션이 종료되었습니다.',
+    wrongDatabase:
+      '참조 편집 세션이 다른 도면에 속해 있어 여기에 저장할 수 없습니다.',
+    keywords: {
+      save: { display: '저장(S)', local: '저장', global: 'Save' },
+      discard: { display: '취소(D)', local: '취소', global: 'Discard' }
+    }
+  },
+  refset: {
+    notActive: '활성 참조 편집 세션이 없습니다.',
+    prompt: '작업 집합으로 또는 작업 집합에서 객체를 이동할 옵션 입력',
+    selectAdd: '작업 집합에 추가할 객체 선택',
+    selectRemove: '작업 집합에서 제거할 객체 선택',
+    added: '작업 집합에 객체 {count}개를 추가했습니다.',
+    removed: '작업 집합에서 객체 {count}개를 제거했습니다.',
+    keywords: {
+      add: { display: '추가(A)', local: '추가', global: 'Add' },
+      remove: { display: '제거(R)', local: '제거', global: 'Remove' }
+    }
+  },
+  bedit: {
+    blockName: '블록 이름을 입력하거나 [?]:',
+    alreadyActive: '블록 편집기가 이미 열려 있습니다.',
+    opened: '블록 편집기에서 블록 "{name}"을(를) 편집 중입니다.',
+    listEmpty: '사용자 블록 정의를 찾을 수 없습니다.',
+    listSummary:
+      '정의된 블록: 사용자 {user}, 외부 참조 {xrefs}, 종속 {dependent}, 이름 없음 {unnamed}',
+    error: {
+      active: '블록 편집기가 이미 열려 있습니다.',
+      missing: '블록 "{name}"을(를) 찾을 수 없습니다.',
+      xref: '블록 편집기에서 외부 참조 "{name}"을(를) 편집할 수 없습니다.',
+      reserved: '예약 또는 익명 블록 "{name}"을(를) 편집할 수 없습니다.',
+      invalid: '올바르지 않은 블록 이름 "{name}"입니다.',
+      empty: '블록 이름을 입력하십시오.',
+      locked: '블록 편집기가 잠겨 있습니다 (BLOCKEDITLOCK).',
+      refedit: 'BEDIT을 사용하기 전에 제자리 참조 편집 세션을 닫으십시오.'
+    }
+  },
+  bsave: {
+    notActive: '블록 편집기가 활성 상태가 아닙니다.',
+    saved: '블록 정의 "{name}"을(를) 저장했습니다.',
+    error: {
+      inactive: '블록 편집기가 활성 상태가 아닙니다.',
+      missing: '블록 정의를 찾을 수 없습니다.',
+      wrongDatabase: '블록 편집기 세션이 다른 도면에 속합니다.',
+      locked: '블록 편집기가 잠겨 있습니다 (BLOCKEDITLOCK).',
+      refedit: '참조 편집 세션이 활성 상태입니다.'
+    }
+  },
+  bsaveas: {
+    notActive: '블록 편집기가 활성 상태가 아닙니다.',
+    blockName: '새 블록 이름 입력:',
+    saved: '블록 정의를 "{name}"(으)로 저장했습니다.',
+    error: {
+      inactive: '블록 편집기가 활성 상태가 아닙니다.',
+      missing: '블록 정의를 찾을 수 없습니다.',
+      wrongDatabase: '블록 편집기 세션이 다른 도면에 속합니다.',
+      xref: '외부 참조 이름 "{name}"을(를) 사용할 수 없습니다.',
+      reserved: '예약 또는 익명 이름 "{name}"을(를) 사용할 수 없습니다.',
+      invalid: '올바르지 않은 블록 이름 "{name}"입니다.',
+      empty: '블록 이름을 입력하십시오.',
+      exists: '"{name}" 이름의 블록이 이미 있습니다.'
+    }
+  },
+  bclose: {
+    notActive: '블록 편집기가 활성 상태가 아닙니다.',
+    prompt: '블록 정의에 대한 변경 내용을 저장하시겠습니까?',
+    closed: '블록 "{name}"의 블록 편집기를 닫았습니다.',
+    saved:
+      '블록 "{name}"에 대한 변경 내용을 저장하고 블록 편집기를 닫았습니다.',
+    discarded:
+      '블록 "{name}"에 대한 변경 내용을 취소하고 블록 편집기를 닫았습니다.',
+    error: {
+      inactive: '블록 편집기가 활성 상태가 아닙니다.',
+      missing: '블록 정의를 찾을 수 없습니다.',
+      wrongDatabase: '블록 편집기 세션이 다른 도면에 속합니다.'
+    },
+    keywords: {
+      save: { display: '저장(S)', local: '저장', global: 'Save' },
+      discard: { display: '취소(D)', local: '취소', global: 'Discard' }
+    }
   }
 }

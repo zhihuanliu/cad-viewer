@@ -703,6 +703,56 @@ export default {
     zAxis: 'Z Axis',
     relativeTo: 'Relative to'
   },
+  blockDlg: {
+    title: 'Block Definition',
+    name: 'Name',
+    basePoint: 'Base point',
+    objects: 'Objects',
+    behavior: 'Behavior',
+    settings: 'Settings',
+    description: 'Description',
+    specifyOnScreen: 'Specify On-screen',
+    pickPoint: 'Pick point',
+    selectObjects: 'Select objects',
+    retain: 'Retain',
+    convert: 'Convert to block',
+    delete: 'Delete',
+    annotative: 'Annotative',
+    scaleUniformly: 'Scale uniformly',
+    allowExploding: 'Allow exploding',
+    blockUnit: 'Block unit',
+    noObjectsSelected: 'No objects selected',
+    objectsSelected: '{count} object(s) selected',
+    promptBasePoint: 'Specify insertion base point:',
+    promptSelectObjects: 'Select objects:',
+    redefineConfirm: 'Block "{name}" already exists. Redefine it?',
+    yes: 'Yes',
+    no: 'No',
+    error: {
+      nameEmpty: 'Enter a block name.',
+      nameInvalid: '"{name}" is not a valid block name.',
+      nameXref: 'Cannot redefine external reference "{name}".',
+      noObjects: 'Select objects for the block definition.',
+      circularRef: 'A block cannot contain a reference to itself ("{name}").'
+    }
+  },
+  editBlockDlg: {
+    title: 'Edit Block Definition',
+    blockToCreateOrEdit: 'Block to create or edit',
+    noPreview: 'No preview',
+    noDescription: 'No description',
+    error: {
+      active: 'The Block Editor is already open.',
+      missing: 'Block "{name}" was not found.',
+      xref: 'Cannot edit external reference "{name}".',
+      reserved: 'Cannot edit reserved or anonymous block "{name}".',
+      invalid: 'Invalid block name "{name}".',
+      empty: 'Enter a block name.',
+      locked: 'Block Editor is locked (BLOCKEDITLOCK).',
+      refedit:
+        'Close the in-place reference editing session before using BEDIT.'
+    }
+  },
   classicGroupDlg: {
     title: 'Object Grouping',
     groupName: 'Group Name',

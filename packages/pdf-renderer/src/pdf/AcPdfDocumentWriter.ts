@@ -7,11 +7,18 @@ import { acPdfRevealFrozenLayersForOcg } from '../viewport/AcPdfLayerVisibility.
 import type { AcPdfFormRegistry } from './AcPdfContentWriter.js'
 import { AcPdfContentWriter } from './AcPdfContentWriter.js'
 import type { AcPdfFontManager } from './AcPdfFontManager.js'
+import { acPdfLayoutSheetIntersectsContent } from './AcPdfLayoutPlot.js'
 import { AcPdfOcgManager } from './AcPdfOcgManager.js'
 import {
+  type AcPdfFrameMode,
+  type AcPdfPageLayout,
   type AcPdfPageLayoutInput,
+  computeFitToLayoutPaper,
+  computeLayoutPlotPage,
   computePageLayout,
+  layoutPlotDrawingToPageMatrix,
   PDF_MIN_STROKE_PT,
+  PDF_PAGE_PADDING_FRACTION,
   pdfCoordinateDecimals,
   pdfRebaseOrigin
 } from './AcPdfPageLayout.js'
@@ -61,6 +68,11 @@ export interface AcPdfWriteOptions extends AcPdfPageLayoutInput {
   formRegistry?: AcPdfFormRegistry
   /** Colour treatment for every paint operator. Defaults to `'color'`. */
   colorMode?: AcPdfColorMode
+  /**
+   * How to union drawable boxes when {@link fitBox} and {@link layoutPlot}
+   * are absent. Defaults to `'cluster'` (smart extents).
+   */
+  frameMode?: AcPdfFrameMode
 }
 
 /**
@@ -101,18 +113,17 @@ export class AcPdfDocumentWriter {
     entities: AcPdfEntity[],
     options: AcPdfWriteOptions
   ): Promise<void> {
-    const unionBbox = unionDrawableBoxes(entities)
-    const bbox = options.fitBox
-      ? boxFromFit(options.fitBox)
-      : unionBbox
-    const layout = computePageLayout(bbox, options)
+    // Layout plot and explicit fitBox own the frame; otherwise cluster
+    // (smart) or true union based on frameMode. When Plot Area = Layout but
+    // paper-space geometry sits far from the sheet origin, fit onto the
+    // page-setup paper instead of emitting a blank page.
+    const { bbox, layout, useLayoutCtm } = resolvePageFrame(entities, options)
     // Extents already exclude frozen geometry. Re-show it so OCG layers that
     // start OFF still contain paint operators Acrobat can toggle back on.
     if (options.revealFrozenLayersForOcg?.size) {
       acPdfRevealFrozenLayersForOcg(entities, options.revealFrozenLayersForOcg)
     }
     const page = doc.addPage([layout.pageWidth, layout.pageHeight])
-
     if (typeof options.background === 'number') {
       const c = options.background
       // Emitted through the writer (raw content stream) instead of
@@ -164,29 +175,52 @@ export class AcPdfDocumentWriter {
     // CTM in float32. Subtract the framing-box center in double precision and
     // fold that origin into the CTM translation so both the path numbers and
     // the `cm` operands stay small — the same local-origin rebase three-renderer
-    // applies before uploading vertex buffers.
+    // applies before uploading vertex buffers. True Layout-plot pages keep
+    // paper coordinates near the origin (empty bbox → no rebase).
     const origin = pdfRebaseOrigin(bbox)
     const drawingRebase = origin
       ? new AcGeMatrix3d().makeTranslation(-origin.x, -origin.y, 0)
       : undefined
-    const drawingToPage = new AcGeMatrix3d().set(
-      layout.scale,
-      0,
-      0,
-      layout.offsetX + (origin ? origin.x * layout.scale : 0),
-      0,
-      layout.scale,
-      0,
-      layout.offsetY + (origin ? origin.y * layout.scale : 0),
-      0,
-      0,
-      1,
-      0,
-      0,
-      0,
-      0,
-      1
-    )
+    const drawingToPage = useLayoutCtm
+      ? (() => {
+          const m = layoutPlotDrawingToPageMatrix(layout, origin)
+          return new AcGeMatrix3d().set(
+            m.a,
+            m.c,
+            0,
+            m.e,
+            m.b,
+            m.d,
+            0,
+            m.f,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          )
+        })()
+      : new AcGeMatrix3d().set(
+          layout.scale,
+          0,
+          0,
+          layout.offsetX + (origin ? origin.x * layout.scale : 0),
+          0,
+          layout.scale,
+          0,
+          layout.offsetY + (origin ? origin.y * layout.scale : 0),
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        )
     writer.concatMatrix(drawingToPage)
 
     const indexed = entities.map((entity, index) => ({ entity, index }))
@@ -214,6 +248,153 @@ export class AcPdfDocumentWriter {
   }
 }
 
+/**
+ * Chooses MediaBox / CTM framing for one page.
+ *
+ * True Layout plot (1:1 sheet) when content overlaps the page-setup rectangle;
+ * otherwise fits paper-space drawables onto that sheet (still with plot
+ * rotation) so title blocks drawn far from (0,0) are not lost.
+ */
+function resolvePageFrame(
+  entities: AcPdfEntity[],
+  options: AcPdfWriteOptions
+): {
+  bbox: AcGeBox2d
+  layout: AcPdfPageLayout
+  useLayoutCtm: boolean
+} {
+  if (options.layoutPlot) {
+    const content = unionAllDrawableBoxes(entities)
+    if (
+      !content.isEmpty() &&
+      !acPdfLayoutSheetIntersectsContent(options.layoutPlot, content)
+    ) {
+      return {
+        bbox: content,
+        layout: computeFitToLayoutPaper(content, options.layoutPlot),
+        useLayoutCtm: true
+      }
+    }
+    return {
+      bbox: new AcGeBox2d(),
+      layout: computeLayoutPlotPage(options.layoutPlot),
+      useLayoutCtm: true
+    }
+  }
+  if (options.fitBox) {
+    const bbox = boxFromFit(options.fitBox)
+    return {
+      bbox,
+      layout: computePageLayout(bbox, options),
+      useLayoutCtm: false
+    }
+  }
+  // One paint-op walk for both clustering and nearby absorb (Smart). Extents
+  // skips absorb but still applies fit slack so edges are not flush.
+  // Smart drops leaf candidates covered by keep-interior XCLIP windows so
+  // title-block density cannot peel a multi-sheet xref (1F平面图_t3); Extents
+  // keeps those leaves so ink that straddles a clip edge is not under-framed.
+  const candidates = collectDrawableCandidates(entities, {
+    dropCoveredByXclip: options.frameMode !== 'union'
+  }).filter(box => !isAbsurdClusterBox(box))
+  const raw =
+    options.frameMode === 'union'
+      ? unionCandidateBoxes(candidates)
+      : clusterDrawableBoxes(candidates)
+  const bbox = raw.isEmpty()
+    ? raw
+    : finalizeModelSpaceFitBox(
+        raw,
+        options.frameMode !== 'union' ? candidates : undefined
+      )
+  return {
+    bbox,
+    layout: computePageLayout(bbox, options),
+    useLayoutCtm: false
+  }
+}
+
+/**
+ * Search band beyond the smart cluster, as a fraction of the cluster's
+ * longer edge. Catches border lines / labels that majority peeling dropped
+ * but that still paint into the top/side page pad (问题五-1).
+ */
+const SMART_ABSORB_SPAN_FRACTION = 0.1
+
+/**
+ * Extra WCS expansion beyond the drawable union so centerline boxes that
+ * omit half lineweight / glyph ink do not sit flush against the page edge.
+ * Matches {@link PDF_PAGE_PADDING_FRACTION}: together with page-layout pad
+ * this keeps ~2%+ visible margin even when soft-capped pages cannot grow.
+ */
+const FIT_BOX_LINEWEIGHT_SLACK_FRACTION = PDF_PAGE_PADDING_FRACTION
+
+/**
+ * Absorbs near-cluster drawables (when `candidates` is provided) and adds
+ * light WCS slack so model-space pages keep a visible margin around the
+ * painted frame.
+ */
+function finalizeModelSpaceFitBox(
+  cluster: AcGeBox2d,
+  candidates?: AcGeBox2d[]
+): AcGeBox2d {
+  let box = cluster.clone()
+  if (candidates && candidates.length > 0) {
+    box = absorbNearbyDrawableBoxes(box, candidates)
+  }
+  return expandFitBoxByFraction(box, FIT_BOX_LINEWEIGHT_SLACK_FRACTION)
+}
+
+/**
+ * Unions any candidate that intersects the cluster expanded by
+ * {@link SMART_ABSORB_SPAN_FRACTION}. Far outliers stay out so Smart does
+ * not fall back to Extents. `candidates` must already be absurd-filtered.
+ */
+function absorbNearbyDrawableBoxes(
+  cluster: AcGeBox2d,
+  candidates: AcGeBox2d[]
+): AcGeBox2d {
+  const span = Math.max(boxSpan(cluster), 1e-9)
+  const band = span * SMART_ABSORB_SPAN_FRACTION
+  const probe = cluster.clone()
+  probe.min.x -= band
+  probe.min.y -= band
+  probe.max.x += band
+  probe.max.y += band
+
+  // Reuse Smart preprocess so needle / absurd poison AABBs cannot re-enter
+  // through the absorb band after clustering already dropped them.
+  const filtered = filterSmartCandidateBoxes(candidates)
+  const result = cluster.clone()
+  // Reject boxes much larger than the cluster itself — a multi-km poison
+  // INSERT can intersect the probe band yet re-inflate Smart back to Extents.
+  const maxAbsorbSpan = span * 2
+  for (const box of filtered) {
+    if (boxSpan(box) > maxAbsorbSpan) {
+      continue
+    }
+    if (probe.intersectsBox(box)) {
+      result.union(box)
+    }
+  }
+  return result
+}
+
+/** Expands a fit box by `fraction` of its width/height on each side. */
+function expandFitBoxByFraction(box: AcGeBox2d, fraction: number): AcGeBox2d {
+  if (box.isEmpty() || !(fraction > 0)) {
+    return box
+  }
+  const w = Math.max(box.max.x - box.min.x, 0)
+  const h = Math.max(box.max.y - box.min.y, 0)
+  const out = box.clone()
+  out.min.x -= w * fraction
+  out.max.x += w * fraction
+  out.min.y -= h * fraction
+  out.max.y += h * fraction
+  return out
+}
+
 function boxFromFit(fit: {
   min: { x: number; y: number }
   max: { x: number; y: number }
@@ -232,6 +413,15 @@ function boxFromFit(fit: {
  */
 const ABSURD_PDF_EXTENT = 1e10
 
+/**
+ * Max long/short edge ratio kept as a Smart framing candidate.
+ *
+ * Same ceiling as viewer Zoom Smart (`AC_TR_MAX_SMART_EXTENT_ASPECT`): a
+ * needle-thin corrupt AABB otherwise dominates size-weighted peeling and
+ * collapses the page to a strip while Extents stays correct.
+ */
+const MAX_SMART_EXTENT_ASPECT = 100
+
 /** Characteristic size so thin edges still vote and point boxes weigh nothing. */
 function boxClusterWeight(box: AcGeBox2d): number {
   const w = Math.max(box.max.x - box.min.x, 0)
@@ -241,6 +431,12 @@ function boxClusterWeight(box: AcGeBox2d): number {
 
 function boxSpan(box: AcGeBox2d): number {
   return Math.max(box.max.x - box.min.x, box.max.y - box.min.y, 0)
+}
+
+function boxAspect(box: AcGeBox2d): number {
+  const w = Math.max(box.max.x - box.min.x, 0)
+  const h = Math.max(box.max.y - box.min.y, 0)
+  return Math.max(w, h) / Math.max(Math.min(w, h), 1e-9)
 }
 
 function isAbsurdClusterBox(box: AcGeBox2d): boolean {
@@ -256,6 +452,56 @@ function isAbsurdClusterBox(box: AcGeBox2d): boolean {
 }
 
 /**
+ * Drops relative-outlier spans and needle-thin poison AABBs (Zoom Smart
+ * preprocess). Absolute absurd boxes must already be filtered out.
+ *
+ * Candidates should already come from {@link AcPdfEntity.paintFramingBox}
+ * (draw-op bounds). The median×50 gate remains as a safety net for rare
+ * leftover inflated boxes.
+ */
+function filterSmartCandidateBoxes(boxes: AcGeBox2d[]): AcGeBox2d[] {
+  if (boxes.length === 0) {
+    return boxes
+  }
+  const sizes = boxes.map(box => Math.max(boxSpan(box), 1e-9))
+  sizes.sort((a, b) => a - b)
+  const medianSize = sizes[Math.floor(sizes.length / 2)] || 1
+  const hugeSpan = Math.max(medianSize * 50, ABSURD_PDF_EXTENT)
+  return boxes.filter(box => {
+    const span = boxSpan(box)
+    return span < hugeSpan && boxAspect(box) <= MAX_SMART_EXTENT_ASPECT
+  })
+}
+
+/**
+ * Drops boxes whose center sits outlier-scale away from the median center.
+ *
+ * Matches Zoom Smart / HTML export: catches tiny far leftovers the span
+ * filter misses, including when fewer than 8 candidates remain (gap
+ * clustering never runs).
+ */
+function peelFarCenterBoxes(boxes: AcGeBox2d[]): AcGeBox2d[] {
+  if (boxes.length < 2) {
+    return boxes
+  }
+  const centers = boxes.map(box => ({
+    x: (box.min.x + box.max.x) / 2,
+    y: (box.min.y + box.max.y) / 2,
+    box
+  }))
+  const xs = centers.map(c => c.x).sort((a, b) => a - b)
+  const ys = centers.map(c => c.y).sort((a, b) => a - b)
+  const medX = xs[Math.floor(xs.length / 2)]!
+  const medY = ys[Math.floor(ys.length / 2)]!
+  const sizes = boxes.map(box => Math.max(boxSpan(box), 1e-9))
+  sizes.sort((a, b) => a - b)
+  const medianSize = sizes[Math.floor(sizes.length / 2)] || 1
+  const limit = Math.max(medianSize * 50, ABSURD_PDF_EXTENT)
+  const kept = centers.filter(c => Math.hypot(c.x - medX, c.y - medY) <= limit)
+  return kept.length > 0 ? kept.map(c => c.box) : boxes
+}
+
+/**
  * Caps per-box majority weight so one corrupt INSERT AABB (origin↔survey
  * double-transform, or a paper block whose children leaked model coords)
  * cannot outvote the real sheet / site cluster. Dense title-block leaves
@@ -267,17 +513,33 @@ function cappedClusterWeight(box: AcGeBox2d, medianSize: number): number {
   return Math.min(raw, cap)
 }
 
+function sideUnionSpan(side: Array<{ box: AcGeBox2d }>): number {
+  const union = new AcGeBox2d()
+  for (const item of side) {
+    union.union(item.box)
+  }
+  return boxSpan(union)
+}
+
 function splitDominantCluster(
   boxes: AcGeBox2d[],
-  axis: 'x' | 'y',
-  medianSize: number
+  axis: 'x' | 'y'
 ): AcGeBox2d[] {
   if (boxes.length < 8) {
     return boxes
   }
+  // Recompute from the current candidate set (matches Zoom Smart). A frozen
+  // median from the pre-peel mix lets a dense island of tiny boxes collapse
+  // outlierGap so the real site is shredded after the island is removed.
+  const sizes = boxes.map(box => Math.max(boxSpan(box), 1e-9))
+  sizes.sort((a, b) => a - b)
+  const medianSize = sizes[Math.floor(sizes.length / 2)] || 1
   const keyed = boxes
     .map(box => ({
-      value: axis === 'x' ? (box.min.x + box.max.x) / 2 : (box.min.y + box.max.y) / 2,
+      value:
+        axis === 'x'
+          ? (box.min.x + box.max.x) / 2
+          : (box.min.y + box.max.y) / 2,
       box,
       weight: cappedClusterWeight(box, medianSize)
     }))
@@ -295,16 +557,42 @@ function splitDominantCluster(
       bestIndex = i
     }
   }
-  if (bestGap < span * 0.2) {
-    return boxes
-  }
   const left = keyed.slice(0, bestIndex)
   const right = keyed.slice(bestIndex)
-  // Size-weighted (capped) majority: dense title-block TEXT must not outvote
-  // a sheet, and one huge corrupt INSERT must not outvote the sheet either.
   const leftWeight = left.reduce((sum, item) => sum + item.weight, 0)
   const rightWeight = right.reduce((sum, item) => sum + item.weight, 0)
-  const majority = leftWeight >= rightWeight ? left : right
+  const leftMaxWeight = left.reduce(
+    (max, item) => Math.max(max, item.weight),
+    0
+  )
+  const rightMaxWeight = right.reduce(
+    (max, item) => Math.max(max, item.weight),
+    0
+  )
+  const pickLeft = pickDominantClusterSide(
+    left.length,
+    right.length,
+    leftWeight,
+    rightWeight,
+    sideUnionSpan(left),
+    sideUnionSpan(right),
+    leftMaxWeight,
+    rightMaxWeight
+  )
+  const majority = pickLeft ? left : right
+  const minority = pickLeft ? right : left
+  const majorityWeight = pickLeft ? leftWeight : rightWeight
+  const minorityWeight = pickLeft ? rightWeight : leftWeight
+  // A handful of stray drawables (detached labels / origin leftovers) sitting
+  // far from the drawing must not defeat the gap gate just because a few
+  // bridged candidates shorten the largest raw gap below 20% of the span.
+  // Peel them when they are both rare and weightless against the majority.
+  const tinyOutlierGroup =
+    minority.length <= Math.max(16, keyed.length * 0.005) &&
+    minorityWeight <= (majorityWeight + minorityWeight) * 0.01
+  if (bestGap < span * 0.2 && !tinyOutlierGroup) {
+    return boxes
+  }
   // Require an outlier-scale gap relative to typical spacing inside the
   // majority side. Using the majority's full axis extent fails when that
   // side still contains a second far subcluster (origin leftover + INSERT
@@ -328,31 +616,95 @@ function splitDominantCluster(
 }
 
 /**
- * Unions the primary geometry cluster. Header EXTMIN/EXTMAX and a naive
- * union of every drawable are unreliable: origin leftovers plus INSERT
- * double-transforms sit tens of millions of units away and collapse the
- * real drawing to a speck.
+ * Chooses which side of a gap peel is the dominant drawing.
  *
- * Cluster candidates are one box per drawable subtree with a known frame.
- * Recursing into every INSERT leaf overweights dense title-block tables
- * (hundreds of small TEXT boxes) so majority-gap peeling drops the sheet
- * frame and viewports, framing only the stamp strip. Empty TEXT insertion
- * points (zero-size boxes) are skipped for the same reason.
- *
- * Paper-space pages also drop INSERT AABBs several times larger than any
- * viewport frame: corrupt blocks that leaked model-space children otherwise
- * win the size-weighted majority and shrink the sheet to a corner speck.
- * Non-INSERT geometry (IMAGE, WIPEOUT, GROUP, …) is left alone even when
- * larger than the viewport so a full-sheet raster still frames the page.
+ * Count majority (#1049) stops a few giant INSERTs from outvoting many real
+ * drawables by capped weight. When count and weight disagree, prefer the
+ * spatially larger side unless that side is giant-dominated (one box owns
+ * most of its weight, or only one/two boxes) — otherwise a dense far stray
+ * island (问题二) wins by subtree count while the real site plan is peeled.
  */
-function unionDrawableBoxes(entities: AcPdfEntity[]): AcGeBox2d {
-  const candidates: { box: AcGeBox2d; entityType: string }[] = []
-  let viewportSpan = 0
+function pickDominantClusterSide(
+  leftCount: number,
+  rightCount: number,
+  leftWeight: number,
+  rightWeight: number,
+  leftSpan: number,
+  rightSpan: number,
+  leftMaxWeight: number,
+  rightMaxWeight: number
+): boolean {
+  const countPickLeft = leftCount >= rightCount
+  const weightPickLeft = leftWeight >= rightWeight
+  const countSideWeight = countPickLeft ? leftWeight : rightWeight
+  const otherSideWeight = countPickLeft ? rightWeight : leftWeight
+  const useCountMajority =
+    leftCount !== rightCount && countSideWeight >= otherSideWeight * 0.05
+  if (!useCountMajority) {
+    return weightPickLeft
+  }
+  if (countPickLeft === weightPickLeft) {
+    return countPickLeft
+  }
+  const spanPickLeft = leftSpan >= rightSpan
+  const largerSpan = Math.max(leftSpan, rightSpan)
+  const smallerSpan = Math.max(Math.min(leftSpan, rightSpan), 1e-9)
+  // Require a clear size gap so near-ties still follow count (#1049).
+  if (largerSpan < smallerSpan * 2) {
+    return countPickLeft
+  }
+  const largerCount = spanPickLeft ? leftCount : rightCount
+  const largerWeight = spanPickLeft ? leftWeight : rightWeight
+  const largerMaxWeight = spanPickLeft ? leftMaxWeight : rightMaxWeight
+  // Giant-dominated side: keep count majority. Covers a lone INSERT and a
+  // giant plus a couple of nearby leftovers that would otherwise pass a
+  // raw count>2 gate.
+  if (
+    largerCount <= 2 ||
+    largerMaxWeight >= Math.max(largerWeight, 1e-9) * 0.85
+  ) {
+    return countPickLeft
+  }
+  // Spatially large but still weight-light vs the dense count side — do not
+  // frame empty margin / sparse leftovers.
+  if (largerWeight < countSideWeight * 0.5) {
+    return countPickLeft
+  }
+  return spanPickLeft
+}
+
+/**
+ * Collects one framing candidate per visible drawable subtree (INSERT parent
+ * box, not every TEXT leaf). Empty point boxes are skipped.
+ *
+ * Uses {@link AcPdfEntity.paintFramingBox} (world-space draw-op bounds) so
+ * MediaBox matches what paints — the same idea as canvas Zoom Extents batch
+ * geometry. Maintained {@link AcPdfEntity.box} can be multi-km after INSERT
+ * matrix leftovers while ops stay on the real sheet (问题四).
+ *
+ * When `dropCoveredByXclip` is set (Smart / cluster only), keep-interior
+ * XCLIP roots are marked and other candidates whose centers fall inside
+ * those clip windows are dropped — Zoom Smart `allForSmartExtents`
+ * root-only — so dense title-block siblings cannot majority-peel a
+ * multi-sheet xref down to one sidebar (1F平面图_t3). Extents skips the
+ * drop so paint that straddles a clip edge still contributes to the union.
+ */
+function collectDrawableCandidates(
+  entities: AcPdfEntity[],
+  options?: { dropCoveredByXclip?: boolean }
+): AcGeBox2d[] {
+  const candidates: AcGeBox2d[] = []
+  const xclipWindows: AcGeBox2d[] = []
+  const xclipCandidateIndexes = new Set<number>()
   const visit = (entity: AcPdfEntity) => {
     if (!entity.visible) {
       return
     }
-    const box = entity.box
+    const clipWindow = entity.keepInteriorClipWorldBox()
+    // Always frame from paint∩clip (not the raw clip AABB) so a sparse
+    // XCLIP does not MediaBox empty margin. Coverage tests below still use
+    // the full clip window so siblings in that margin are dropped for Smart.
+    const box = entity.paintFramingBox()
     if (
       !box.isEmpty() &&
       Number.isFinite(box.min.x) &&
@@ -364,10 +716,11 @@ function unionDrawableBoxes(entities: AcPdfEntity[]): AcGeBox2d {
       if (boxClusterWeight(box) > 0) {
         // Parent already unions its children (INSERT / group). Use that one
         // candidate so leaf density cannot peel the sheet away from the frame.
-        const type = entity.entityType
-        candidates.push({ box, entityType: type })
-        if (type === 'VIEWPORT_CONTENT' || type === 'VIEWPORT') {
-          viewportSpan = Math.max(viewportSpan, boxSpan(box))
+        const index = candidates.length
+        candidates.push(box)
+        if (clipWindow && !clipWindow.isEmpty()) {
+          xclipWindows.push(clipWindow)
+          xclipCandidateIndexes.add(index)
         }
       }
       return
@@ -384,44 +737,93 @@ function unionDrawableBoxes(entities: AcPdfEntity[]): AcGeBox2d {
   for (const entity of entities) {
     visit(entity)
   }
+  if (!options?.dropCoveredByXclip || xclipWindows.length === 0) {
+    return candidates
+  }
+  return dropCandidatesCoveredByXclipWindows(
+    candidates,
+    xclipWindows,
+    xclipCandidateIndexes
+  )
+}
 
-  // Hard-reject absurd boxes first so one ~1e75 AABB cannot inflate medians.
-  let kept = candidates.filter(item => !isAbsurdClusterBox(item.box))
-
-  // Paper layouts: drop only INSERT AABBs larger than the sheet. Title blocks
-  // are typically ~1.0–1.4× the main viewport; corrupt INSERTs that leaked
-  // model-space children are several times larger and must not frame.
-  if (viewportSpan > 0) {
-    const limit = viewportSpan * 1.5
-    const nearViewport = kept.filter(
-      item => item.entityType !== 'INSERT' || boxSpan(item.box) <= limit
-    )
-    if (nearViewport.length > 0) {
-      kept = nearViewport
+/**
+ * Drops non-XCLIP candidates whose center lies inside a keep-interior XCLIP
+ * window. XCLIP root candidates (by index) stay so Smart frames the sheet.
+ */
+function dropCandidatesCoveredByXclipWindows(
+  candidates: AcGeBox2d[],
+  xclipWindows: AcGeBox2d[],
+  xclipCandidateIndexes: Set<number>
+): AcGeBox2d[] {
+  return candidates.filter((box, index) => {
+    if (xclipCandidateIndexes.has(index)) {
+      return true
     }
-  }
+    const cx = (box.min.x + box.max.x) / 2
+    const cy = (box.min.y + box.max.y) / 2
+    return !xclipWindows.some(
+      window =>
+        cx >= window.min.x &&
+        cx <= window.max.x &&
+        cy >= window.min.y &&
+        cy <= window.max.y
+    )
+  })
+}
 
-  let boxes = kept.map(item => item.box)
+/**
+ * True geometric union of visible drawable AABBs (AutoCAD Extents), after
+ * dropping absurd ~1e75 leftover boxes that are not real geometry.
+ */
+function unionAllDrawableBoxes(entities: AcPdfEntity[]): AcGeBox2d {
+  return unionCandidateBoxes(
+    collectDrawableCandidates(entities).filter(box => !isAbsurdClusterBox(box))
+  )
+}
 
-  const fallback = new AcGeBox2d()
+function unionCandidateBoxes(boxes: AcGeBox2d[]): AcGeBox2d {
+  const result = new AcGeBox2d()
   for (const box of boxes) {
-    fallback.union(box)
+    result.union(box)
   }
+  return result
+}
+
+/**
+ * Unions the primary geometry cluster. Header EXTMIN/EXTMAX and a naive
+ * union of every drawable are unreliable: origin leftovers plus INSERT
+ * double-transforms sit tens of millions of units away and collapse the
+ * real drawing to a speck.
+ *
+ * Cluster candidates are one box per drawable subtree from painted op
+ * bounds ({@link AcPdfEntity.paintFramingBox}). Preprocessing matches Zoom
+ * Smart (relative-span drop, needle-aspect drop, far-center peel); majority
+ * peeling uses drawable-subtree count with a guarded weight fallback
+ * (#1049), then prefers the spatially larger side when count and weight
+ * disagree (问题二 dense stray island). Page breathing room comes from the
+ * 2% edge padding in {@link computePageLayout}, plus a small WCS slack
+ * after absorb.
+ *
+ * The former paper-space “INSERT larger than 1.5× viewport” filter is gone:
+ * legitimate title-block INSERTs often dwarf a default/detail viewport
+ * (see issue #988).
+ */
+function clusterDrawableBoxes(candidates: AcGeBox2d[]): AcGeBox2d {
+  let boxes = filterSmartCandidateBoxes(candidates)
+  const peeled = peelFarCenterBoxes(boxes)
+  boxes = peeled.length > 0 ? peeled : boxes
+
+  const fallback = unionCandidateBoxes(boxes)
   if (boxes.length < 8) {
     return fallback
   }
-  const sizes = boxes.map(box => Math.max(boxSpan(box), 1e-9))
-  sizes.sort((a, b) => a - b)
-  const medianSize = sizes[Math.floor(sizes.length / 2)] || 1
   let previous = -1
   while (boxes.length !== previous) {
     previous = boxes.length
-    boxes = splitDominantCluster(boxes, 'x', medianSize)
-    boxes = splitDominantCluster(boxes, 'y', medianSize)
+    boxes = splitDominantCluster(boxes, 'x')
+    boxes = splitDominantCluster(boxes, 'y')
   }
-  const clustered = new AcGeBox2d()
-  for (const box of boxes) {
-    clustered.union(box)
-  }
+  const clustered = unionCandidateBoxes(boxes)
   return clustered.isEmpty() ? fallback : clustered
 }

@@ -69,7 +69,8 @@ import {
   layoutMText,
   OVERLINE_OFFSET_RATIO,
   STRIKE_OFFSET_RATIO,
-  UNDERLINE_OFFSET_RATIO} from './AcPdfTextLayout.js'
+  UNDERLINE_OFFSET_RATIO
+} from './AcPdfTextLayout.js'
 
 const DEFAULT_POINT_RADIUS = 0.5
 
@@ -96,6 +97,14 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
   }
 
   private _entities: AcPdfEntity[] = []
+  /**
+   * When false, {@link pushEntity} / {@link group} skip the internal
+   * `_entities` list. Export collect passes ({@link beginCollectPass}) only
+   * need worldDraw return values; keeping every leaf and every cached block
+   * template in `_entities` made {@link group} spend most of PDF export time
+   * in O(n·m) `indexOf`+`splice` removals on large INSERT drawings.
+   */
+  private _accumulateEntities = true
   private _subEntityTraits: AcGiSubEntityTraits
   private _fontMapping: AcGiFontMapping = {}
   private _ltscale = 1
@@ -352,22 +361,62 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
     if (!entity.layerName) {
       entity.layerName = this._subEntityTraits.layer
     }
-    this._entities.push(entity)
+    if (this._accumulateEntities) {
+      this._entities.push(entity)
+    }
     return entity
   }
 
+  /**
+   * Drops `entities` from `_entities` in one O(n) pass.
+   *
+   * The previous per-child `indexOf`+`splice` was O(n·m) and dominated PDF
+   * export on drawings with many INSERTs: each cached block template stayed
+   * in the list, so later groups scanned an ever-growing array.
+   */
   private removeEntities(entities: AcPdfEntity[]) {
-    for (const entity of entities) {
-      const index = this._entities.indexOf(entity)
-      if (index >= 0) {
-        this._entities.splice(index, 1)
+    const list = this._entities
+    const n = entities.length
+    if (n === 0 || list.length === 0) {
+      return
+    }
+    // Common case: children were just pushed and form a contiguous suffix.
+    if (list.length >= n) {
+      let isSuffix = true
+      const start = list.length - n
+      for (let i = 0; i < n; i++) {
+        if (list[start + i] !== entities[i]) {
+          isSuffix = false
+          break
+        }
+      }
+      if (isSuffix) {
+        list.length = start
+        return
       }
     }
+    const toRemove = new Set(entities)
+    let write = 0
+    for (let read = 0; read < list.length; read++) {
+      const item = list[read]
+      if (!toRemove.has(item)) {
+        list[write++] = item
+      }
+    }
+    list.length = write
   }
 
   group(entities: AcPdfEntity[]) {
-    this.removeEntities(entities)
-    return this.pushEntity(new AcPdfGroup(entities))
+    if (this._accumulateEntities) {
+      this.removeEntities(entities)
+      return this.pushEntity(new AcPdfGroup(entities))
+    }
+    const grouped = new AcPdfGroup(entities)
+    grouped.drawOrder = this._subEntityTraits.drawOrder ?? 0
+    if (!grouped.layerName) {
+      grouped.layerName = this._subEntityTraits.layer
+    }
+    return grouped
   }
 
   /**
@@ -734,8 +783,7 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
     // published ^1.14.6 typings, which also never populate it at runtime) —
     // read it structurally so both revisions compile; when undefined the
     // default +Z normal applies.
-    const n = (mtext as { normal?: { x: number; y: number; z: number } })
-      .normal
+    const n = (mtext as { normal?: { x: number; y: number; z: number } }).normal
     const nz = n && (n.x !== 0 || n.y !== 0 || n.z !== 0) ? n.z : 1
     const cos = Math.cos(rotation)
     const sin = Math.sin(rotation)
@@ -807,13 +855,28 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
         }
         if (run.text !== '') {
           if (run.underline) {
-            addRule(x, y + UNDERLINE_OFFSET_RATIO * run.size, x + run.width, y + UNDERLINE_OFFSET_RATIO * run.size)
+            addRule(
+              x,
+              y + UNDERLINE_OFFSET_RATIO * run.size,
+              x + run.width,
+              y + UNDERLINE_OFFSET_RATIO * run.size
+            )
           }
           if (run.overline) {
-            addRule(x, y + OVERLINE_OFFSET_RATIO * run.size, x + run.width, y + OVERLINE_OFFSET_RATIO * run.size)
+            addRule(
+              x,
+              y + OVERLINE_OFFSET_RATIO * run.size,
+              x + run.width,
+              y + OVERLINE_OFFSET_RATIO * run.size
+            )
           }
           if (run.strike) {
-            addRule(x, y + STRIKE_OFFSET_RATIO * run.size, x + run.width, y + STRIKE_OFFSET_RATIO * run.size)
+            addRule(
+              x,
+              y + STRIKE_OFFSET_RATIO * run.size,
+              x + run.width,
+              y + STRIKE_OFFSET_RATIO * run.size
+            )
           }
           const runAscent = run.dy + ASCENT_RATIO * run.size
           const runDescent = run.dy - DESCENT_RATIO * run.size
@@ -896,27 +959,26 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
       const render = Promise.resolve(
         provider.renderMText(mtext, mapped, glyphColors)
       ).then(result => {
-          const entry: AcPdfCachedGlyph = {
-            primitives: result.primitives,
-            colorGroups: result.colorGroups,
-            box: result.box,
-            actualText: this._embedTextActualText
-              ? result.actualText || stripMtextCodes(contents)
-              : undefined
-          }
-          // Empty results are usually "font not ready yet"; caching them would
-          // permanently suppress every later instance with the same key.
-          const hasGeometry = glyphEntryHasGeometry(entry)
-          if (hasGeometry) {
-            this._mtextGlyphCache.set(key, entry)
-          } else if (this.mtextGlyphMissIsFinal(mapped.font)) {
-            // Font face already settled (or no embeddable fonts): empty will
-            // not improve on the next pass — remember it so collect converges.
-            this._mtextGlyphEmpty.add(key)
-          }
-          return entry
+        const entry: AcPdfCachedGlyph = {
+          primitives: result.primitives,
+          colorGroups: result.colorGroups,
+          box: result.box,
+          actualText: this._embedTextActualText
+            ? result.actualText || stripMtextCodes(contents)
+            : undefined
         }
-      )
+        // Empty results are usually "font not ready yet"; caching them would
+        // permanently suppress every later instance with the same key.
+        const hasGeometry = glyphEntryHasGeometry(entry)
+        if (hasGeometry) {
+          this._mtextGlyphCache.set(key, entry)
+        } else if (this.mtextGlyphMissIsFinal(mapped.font)) {
+          // Font face already settled (or no embeddable fonts): empty will
+          // not improve on the next pass — remember it so collect converges.
+          this._mtextGlyphEmpty.add(key)
+        }
+        return entry
+      })
       this.trackGlyphInflight(this._mtextGlyphInflight, key, render)
       const pending = render.then(entry => {
         this.applyCachedGlyphs(entity, entry, position, stroke, fill)
@@ -1014,11 +1076,19 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
   image(blob: Blob, style: AcGiImageStyle) {
     const entity = new AcPdfEntity()
     const key = imageOpCacheKey(blob, style)
+    const finishImage = (op: Extract<AcPdfOp, { kind: 'image' }> | null) => {
+      if (!op) {
+        return
+      }
+      applyImageOp(entity, op)
+      // Async decode often completes after the INSERT/entity CTM was already
+      // applied to an empty box. Rebase the fresh local/WCS image box so
+      // framing matches paint (same pattern as async mtext glyphs).
+      entity.rebaseLocalBoxThroughMatrix()
+    }
     const cached = this._imageOpCache.get(key)
     if (cached !== undefined) {
-      if (cached) {
-        applyImageOp(entity, cached)
-      }
+      finishImage(cached)
       return this.pushEntity(entity)
     }
     const inflight = this._imageOpInflight.get(key)
@@ -1029,19 +1099,11 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
         return op
       })
       this._imageOpInflight.set(key, render)
-      const pending = render.then(op => {
-        if (op) {
-          applyImageOp(entity, op)
-        }
-      })
+      const pending = render.then(finishImage)
       this.trackPending(pending)
       return this.pushEntity(entity)
     }
-    const pending = inflight.then(op => {
-      if (op) {
-        applyImageOp(entity, op)
-      }
-    })
+    const pending = inflight.then(finishImage)
     this.trackPending(pending)
     return this.pushEntity(entity)
   }
@@ -1072,6 +1134,10 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
   beginCollectPass(): void {
     this._deferredWork = 0
     this._fontLoadDeferred.clear()
+    // Collect walks use returned roots only; skip the accumulator so group()
+    // does not pay removeEntities over cached block templates.
+    this._accumulateEntities = false
+    this._entities.length = 0
   }
 
   /**
@@ -1079,6 +1145,7 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
    * will fill entity ops only after {@link awaitPending}.
    */
   endCollectPass(): boolean {
+    this._accumulateEntities = true
     return this._deferredWork > 0
   }
 
@@ -1182,6 +1249,7 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
    */
   resetCollected(): void {
     this._entities.length = 0
+    this._accumulateEntities = true
   }
 
   private writeOptions(
@@ -1208,11 +1276,17 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
     style: ReturnType<typeof AcPdfStyleUtil.strokeStyle>
   ) {
     const pattern = this._subEntityTraits.lineType.pattern
-    if (isComplexLineType(pattern) && pattern) {
+    // Tessellate whenever the pattern embeds AutoCAD dots (length 0) or
+    // TEXT/SHAPE elements. PDF dash arrays cannot express a zero-length
+    // pen-down without inflating the period; walkLineType paints a short
+    // mark and keeps the true cycle length.
+    if (
+      pattern &&
+      pattern.length > 0 &&
+      (isComplexLineType(pattern) || this.patternHasDot(pattern))
+    ) {
       const scale =
-        this._ltscale *
-        this._celtscale *
-        this._subEntityTraits.lineTypeScale
+        this._ltscale * this._celtscale * this._subEntityTraits.lineTypeScale
       const walked = walkLineType(pts, pattern, scale)
       const dashless = { ...style, dashArray: undefined }
       for (const stroke of walked.strokes) {
@@ -1226,6 +1300,15 @@ export class AcPdfRenderer implements AcGiRenderer<AcPdfEntity> {
     if (pts.length >= 2) {
       entity.addOp({ kind: 'stroke', points: pts, style })
     }
+  }
+
+  /** True when a simple dash pattern contains an AutoCAD zero-length dot. */
+  private patternHasDot(
+    pattern: NonNullable<typeof this._subEntityTraits.lineType.pattern>
+  ): boolean {
+    return pattern.some(
+      el => (el.elementTypeFlag ?? 0) === 0 && Math.abs(el.elementLength) < 1e-9
+    )
   }
 
   /**
@@ -1614,8 +1697,7 @@ function glyphEntryHasGeometry(entry: AcPdfCachedGlyph): boolean {
     entry.primitives.polylines.length >= 2 ||
     (entry.colorGroups?.some(
       g =>
-        g.primitives.triangles.length >= 6 ||
-        g.primitives.polylines.length >= 2
+        g.primitives.triangles.length >= 6 || g.primitives.polylines.length >= 2
     ) ??
       false)
   )

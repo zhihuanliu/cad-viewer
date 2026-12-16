@@ -9,15 +9,20 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 
 import {
+  batchGeometryExtent,
   batchOriginOffsetDistance,
-  canMergeIntoBatchOrigin
+  canMergeIntoBatchOrigin,
+  isUnboundedBatchGeometry,
+  resolveBatchOriginMergeOffset
 } from '../draw/AcTrBatchDrawPolicy.js'
 import { AcTrPointSymbolCreator } from '../geometry/AcTrPointSymbolCreator.js'
 import { AcTrEntity } from '../object/index.js'
+import { AcTrMTextRenderer } from '../renderer/AcTrMTextRenderer.js'
 import { applyLineWeightDisplay } from '../style/AcTrLineMaterialManager.js'
 import {
   followsLayerStyle,
   getMaterialMetadata,
+  isBackgroundFillMaterial,
   setMaterialMetadata
 } from '../style/AcTrMaterialMetadata.js'
 import { AcTrStyleManager } from '../style/AcTrStyleManager.js'
@@ -43,15 +48,32 @@ import {
 } from '../util/AcTrThreeObjectGuards.js'
 import { isObjectHierarchyVisible } from '../util/AcTrVisibility.js'
 import {
+  actrApplyAllSpatialClipsInWorldSpace,
+  actrApplyVertexColors,
+  actrAssignClippingPlanesToMaterial,
   AcTrBufferGeometryUtil,
+  actrCreateVertexColorAttribute,
+  actrEntityHasSpatialClip,
+  actrFillVertexColorRange,
+  actrGetVertexColorBinding,
+  actrMaterialHasGradientColorUniforms,
+  actrMaterialUsesVertexColors,
   AcTrMaterialUtil,
   AcTrMTextColorUtil,
+  actrSetVertexColorBinding,
   AcTrSubEntityTraitsUtil
 } from '../util/index.js'
-import { AcTrBatchGeometryUserData } from './AcTrBatchedGeometryInfo.js'
+import {
+  AcTrBatchGeometryUserData,
+  isBatchGeometryActive
+} from './AcTrBatchedGeometryInfo.js'
 import { AcTrBatchedLine } from './AcTrBatchedLine.js'
 import { AcTrBatchedLine2 } from './AcTrBatchedLine2.js'
 import { AcTrBatchedMesh } from './AcTrBatchedMesh.js'
+import {
+  getBatchGrowthFactorOverride,
+  setBatchGrowthFactorOverride
+} from './AcTrBatchedMixin.js'
 import { AcTrBatchedPoint } from './AcTrBatchedPoint.js'
 import {
   AcTrSharedGeometryBatch,
@@ -317,6 +339,24 @@ export class AcTrBatchedGroup extends THREE.Group {
   private static readonly INITIAL_MESH_VERTEX_CAPACITY = 128
   private static readonly INITIAL_MESH_INDEX_CAPACITY = 256
   private static readonly INITIAL_POINT_VERTEX_CAPACITY = 16
+
+  /**
+   * How much line/mesh/point batch buffers grow when they fill up, for every
+   * batched group in this process. `undefined` (the default) keeps each batch
+   * class's 1.25x factor, tuned for interactive memory use.
+   *
+   * Headless exporters that snapshot and drop their batches can set `2` to
+   * copy far less while batches grow, at the cost of more spare capacity.
+   * Restore the previous value afterwards when sharing the process.
+   *
+   * @throws {Error} When set to a number that is not greater than 1.
+   */
+  static get bufferGrowthFactor(): number | undefined {
+    return getBatchGrowthFactorOverride()
+  }
+  static set bufferGrowthFactor(factor: number | undefined) {
+    setBatchGrowthFactorOverride(factor)
+  }
   /**
    * Cached highlight material clones keyed by source material and highlight kind.
    *
@@ -408,13 +448,27 @@ export class AcTrBatchedGroup extends THREE.Group {
    * miss containers after buffer growth or when overlay children share the tree.
    */
   private _originBatchById: Map<number, AcTrOriginBatch>
+  /**
+   * Batches that own effectively infinite geometry (XLINE/RAY drawn at ±1e6).
+   *
+   * Tracked by identity so {@link resolveOriginBatch} never mixes them with
+   * finite batches, whose bounds would otherwise grow to millions of units and
+   * stop culling.
+   */
+  private readonly _unboundedBatches = new WeakSet<AcTrOriginBatch>()
   private _sharedBatchById: Map<number, AcTrSharedGeometryBatch>
   /**
    * Block-template geometries shared across INSERTs, keyed by
    * `kind:sourceUuid:materialId`.
    */
   private _sharedGeometryBatches: Map<string, AcTrSharedGeometryBatch[]>
-  /** One clone per template geometry so cache disposal cannot free live buffers. */
+  /**
+   * One clone per template geometry × material so cache disposal cannot free
+   * live buffers. Keyed by `sourceUuid:materialId` — vertex-colour ByLayer
+   * inheritance paints different INSERT-layer swatches onto the same block
+   * leaf, and theme flips must not rewrite those sibling colour buffers when
+   * an ACI-7 batch shares the source uuid.
+   */
   private _ownedSharedGeometries: Map<string, THREE.BufferGeometry>
   /**
    * Top-most overlay of added/deleted/modified slots.
@@ -775,6 +829,7 @@ export class AcTrBatchedGroup extends THREE.Group {
         // before syncAppearanceFromRecord's layer rebind runs (and that rebind
         // early-returns when the material is already the new instance).
         this.ensureUnbatchedLineDistance(drawable, drawable.material)
+        this.restoreSpatialClipPlanesOnDrawable(drawable)
       }
     })
   }
@@ -919,7 +974,8 @@ export class AcTrBatchedGroup extends THREE.Group {
             this.refreshLayerBoundMaterialColor(
               batch.material as THREE.Material,
               layerTraits,
-              styleManager
+              styleManager,
+              batch
             )
           }
           continue
@@ -927,6 +983,26 @@ export class AcTrBatchedGroup extends THREE.Group {
 
         reboundByOldId.set(materialId, rebound)
         this.updateMaterial(materialId, rebound)
+        if (actrMaterialUsesVertexColors(rebound)) {
+          const isForegroundColor = layerTraits.color?.isForeground === true
+          const rgb =
+            isForegroundColor && styleManager
+              ? acgiForegroundColorForBackground(
+                  styleManager.currentBackgroundColor
+                )
+              : layerTraits.color?.RGB
+          if (typeof rgb === 'number') {
+            const updated = group.get(rebound.id) ?? batches!
+            for (const batch of updated) {
+              this.rewriteBatchVertexColors(
+                batch,
+                rgb,
+                info => info.isByLayerColor === true,
+                { isForeground: isForegroundColor }
+              )
+            }
+          }
+        }
       }
     }
   }
@@ -965,6 +1041,7 @@ export class AcTrBatchedGroup extends THREE.Group {
 
       if (rebound === material) {
         this.refreshLayerBoundMaterialColor(material, layerTraits, styleManager)
+        this.refreshUnbatchedVertexColors(drawable, material, layerTraits, styleManager)
         return material
       }
 
@@ -978,6 +1055,7 @@ export class AcTrBatchedGroup extends THREE.Group {
       )
       syncStyleMaterialIdFromMaterials(drawableUserData, drawable.material)
       this.ensureUnbatchedLineDistance(drawable, drawable.material)
+      this.restoreSpatialClipPlanesOnDrawable(drawable)
       return
     }
 
@@ -988,11 +1066,72 @@ export class AcTrBatchedGroup extends THREE.Group {
         rebound
       )
       syncStyleMaterialIdFromMaterials(drawableUserData, rebound)
+      this.refreshUnbatchedVertexColors(
+        drawable,
+        rebound,
+        layerTraits,
+        styleManager
+      )
     }
     // Always arm: updateMaterial may already have swapped the material to the
     // dash-capable instance, in which case rebound === currentMaterial and the
     // geometry still lacks lineDistance until we ensure it here.
     this.ensureUnbatchedLineDistance(drawable, drawable.material)
+    this.restoreSpatialClipPlanesOnDrawable(drawable)
+  }
+
+  /**
+   * Rewrites an unbatched drawable's vertex colours when its material uses
+   * the vertex-colour path and the slot/geometry is ByLayer-bound.
+   */
+  private refreshUnbatchedVertexColors(
+    drawable: THREE.Mesh | THREE.Line | THREE.LineSegments,
+    material: THREE.Material,
+    layerTraits: Partial<AcGiSubEntityTraits>,
+    styleManager?: AcTrStyleManager
+  ) {
+    if (!actrMaterialUsesVertexColors(material)) {
+      return
+    }
+    if (
+      !('geometry' in drawable) ||
+      !(drawable.geometry instanceof THREE.BufferGeometry)
+    ) {
+      return
+    }
+    const binding = actrGetVertexColorBinding(drawable.geometry)
+    if (binding && binding.isByLayerColor !== true) {
+      return
+    }
+    // When binding is missing, fall back to material metadata (legacy clones).
+    if (!binding && getMaterialMetadata(material).isByLayerColor !== true) {
+      return
+    }
+    const isForegroundColor = layerTraits.color?.isForeground === true
+    if (isForegroundColor && !styleManager) {
+      return
+    }
+    const rgb =
+      isForegroundColor && styleManager
+        ? acgiForegroundColorForBackground(styleManager.currentBackgroundColor)
+        : layerTraits.color?.RGB
+    if (typeof rgb !== 'number') {
+      return
+    }
+    const colorAttr = drawable.geometry.getAttribute('color')
+    if (colorAttr && 'count' in colorAttr) {
+      actrFillVertexColorRange(
+        colorAttr as THREE.BufferAttribute,
+        0,
+        colorAttr.count,
+        rgb
+      )
+    }
+    // Keep theme-flip binding in sync with the new layer colour method.
+    actrSetVertexColorBinding(drawable.geometry, {
+      isByLayerColor: true,
+      isForeground: isForegroundColor
+    })
   }
 
   /**
@@ -1022,6 +1161,37 @@ export class AcTrBatchedGroup extends THREE.Group {
     adapted.polygonOffsetFactor = 0
     adapted.polygonOffsetUnits = 0
     return adapted
+  }
+
+  /**
+   * Re-applies XCLIP planes after a style-cache material swap. Layer rebinds
+   * replace private clipped clones with unclipped cache entries; without this
+   * hatch/solid fills outside the boundary reappear.
+   */
+  private restoreSpatialClipPlanesOnDrawable(
+    drawable: THREE.Mesh | THREE.Line | THREE.LineSegments
+  ) {
+    const planes = (
+      drawable.userData as { spatialClipWorldPlanes?: THREE.Plane[] }
+    ).spatialClipWorldPlanes
+    if (!planes?.length) return
+    const inverted = !!(
+      drawable.userData as { spatialClipInverted?: boolean }
+    ).spatialClipInverted
+    const material = drawable.material as THREE.Material | THREE.Material[]
+    // Never mutate a shared style-cache entry — clone first when the rebound
+    // material still has no private clippingPlanes.
+    const ensurePrivate = (mat: THREE.Material): THREE.Material => {
+      if (mat.clippingPlanes === planes) return mat
+      const owned = AcTrMaterialUtil.cloneMaterial(mat) as THREE.Material
+      actrAssignClippingPlanesToMaterial(owned, planes, inverted)
+      return owned
+    }
+    if (Array.isArray(material)) {
+      drawable.material = material.map(ensurePrivate)
+    } else if (material) {
+      drawable.material = ensurePrivate(material)
+    }
   }
 
   /**
@@ -1081,11 +1251,23 @@ export class AcTrBatchedGroup extends THREE.Group {
     for (const group of this.groups) {
       for (const materialId of [...group.keys()]) {
         const batches = group.get(materialId)
-        const material = batches?.[0]?.material as THREE.Material | undefined
+        if (!batches?.length) {
+          continue
+        }
+        const material = batches[0].material as THREE.Material | undefined
         if (!material || !followsLayerStyle(material, layerName, layerName)) {
           continue
         }
-        this.refreshLayerBoundMaterialColor(material, layerTraits, styleManager)
+        // Each batch owns a material clone; pass the batch so vertex-colour
+        // ByLayer slots rewrite packed RGB + isForeground together.
+        for (const batch of batches) {
+          this.refreshLayerBoundMaterialColor(
+            batch.material as THREE.Material,
+            layerTraits,
+            styleManager,
+            batch
+          )
+        }
       }
     }
   }
@@ -1143,7 +1325,8 @@ export class AcTrBatchedGroup extends THREE.Group {
   private refreshLayerBoundMaterialColor(
     material: THREE.Material,
     layerTraits: Partial<AcGiSubEntityTraits>,
-    styleManager?: AcTrStyleManager
+    styleManager?: AcTrStyleManager,
+    batch?: AcTrResolvedBatch
   ) {
     // Only rewrite colour when the material is actually colour-bound to the
     // layer. `followsLayerStyle` is also true for ByLayer lineweight / linetype
@@ -1151,6 +1334,11 @@ export class AcTrBatchedGroup extends THREE.Group {
     // colours (e.g. true-color solid hatches on an ACI-7 layer become white).
     const metadata = getMaterialMetadata(material)
     if (metadata.isByLayerColor !== true) {
+      return
+    }
+    // Gradient hatch colours are hatch-definition RGB; layer ACI must not
+    // flatten u_startColor/u_endColor (see gradient.dwg white-fill bug).
+    if (actrMaterialHasGradientColorUniforms(material)) {
       return
     }
 
@@ -1171,11 +1359,114 @@ export class AcTrBatchedGroup extends THREE.Group {
     if (typeof rgb !== 'number') {
       return
     }
+
+    if (actrMaterialUsesVertexColors(material)) {
+      if (batch) {
+        this.rewriteBatchVertexColors(
+          batch,
+          rgb,
+          info => info.isByLayerColor === true,
+          { isForeground: isForegroundColor }
+        )
+      }
+      return
+    }
+
     const currentRgb = this.getMaterialDisplayRgb(material)
     if (currentRgb === rgb) {
       return
     }
     AcTrMaterialUtil.setMaterialColor(material, new THREE.Color(rgb))
+  }
+
+  /**
+   * Ensures a packed `color` attribute exists on a vertex-colour batch.
+   * SHX / MText glyphs rematerialized onto ACI-7 materials often lack one
+   * until the first background-driven repaint.
+   */
+  private ensureBatchVertexColorAttribute(
+    batch: AcTrBatchedMesh | AcTrBatchedLine
+  ): THREE.BufferAttribute | undefined {
+    const geometry = batch.geometry
+    const position = geometry.getAttribute('position') as
+      | THREE.BufferAttribute
+      | undefined
+    if (!position || position.count <= 0) {
+      return undefined
+    }
+    let colorAttr = geometry.getAttribute('color') as
+      | THREE.BufferAttribute
+      | undefined
+    if (!colorAttr || colorAttr.count < position.count) {
+      colorAttr = actrCreateVertexColorAttribute(0xffffff, position.count)
+      geometry.setAttribute('color', colorAttr)
+    }
+    return colorAttr
+  }
+
+  /**
+   * Rewrites packed vertex colours for slots matching `predicate`.
+   *
+   * When `slotPatch` is provided (layer-table colour changes), matching slots
+   * also update `isForeground` so later canvas-theme flips stay correct.
+   */
+  private rewriteBatchVertexColors(
+    batch: AcTrResolvedBatch,
+    rgb: number,
+    predicate: (info: {
+      isByLayerColor?: boolean
+      isForeground?: boolean
+      vertexStart: number
+      vertexCount: number
+      flags: number
+    }) => boolean,
+    slotPatch?: { isForeground: boolean }
+  ) {
+    if (
+      !(batch instanceof AcTrBatchedMesh) &&
+      !(batch instanceof AcTrBatchedLine)
+    ) {
+      return
+    }
+    const colorAttr = this.ensureBatchVertexColorAttribute(batch)
+    if (!colorAttr) {
+      return
+    }
+    let changed = false
+    const geometryCount = batch._geometryCount
+    for (let id = 0; id < geometryCount; id++) {
+      let info: {
+        isByLayerColor?: boolean
+        isForeground?: boolean
+        vertexStart: number
+        vertexCount: number
+        flags: number
+      }
+      try {
+        info = batch.getGeometryRangeAt(id)
+      } catch {
+        continue
+      }
+      if (!isBatchGeometryActive(info.flags)) {
+        continue
+      }
+      if (!predicate(info)) {
+        continue
+      }
+      actrFillVertexColorRange(
+        colorAttr,
+        info.vertexStart,
+        info.vertexCount,
+        rgb
+      )
+      if (slotPatch) {
+        info.isForeground = slotPatch.isForeground
+      }
+      changed = true
+    }
+    if (changed) {
+      colorAttr.needsUpdate = true
+    }
   }
 
   private getMaterialDisplayRgb(material: THREE.Material): number | undefined {
@@ -1375,13 +1666,21 @@ export class AcTrBatchedGroup extends THREE.Group {
     // Annotative drawables (Dimension / MLeader / Hatch / INSERT / …) carry
     // annotationScale on the entity root. Keep them as one unbatched subtree
     // so paper viewports can rescale without tearing multi-leaf geometry.
+    // XCLIP'd INSERTs carry spatialClip and likewise must stay unbatched so
+    // per-entity clipping planes are not shared across a material batch.
     // Groups never call finalizeLeafDrawables, so this early path is required.
     // Use a plain Object3D shell — AcTrGroup/AcTrEntity.clone() re-enters
     // constructors that expect conversion-time arguments.
     const annotationScale = entity.userData.annotationScale
-    if (annotationScale) {
+    const spatialClip = entity.userData.spatialClip
+    if (
+      annotationScale ||
+      spatialClip ||
+      actrEntityHasSpatialClip(entity)
+    ) {
       const shell = this.cloneEntityAsPlainShell(entity)
       shell.visible = entityVisible
+      actrApplyAllSpatialClipsInWorldSpace(shell)
       this._unbatchedObjects.add(shell)
       unbatchedObjects.push(shell)
       if (!this._entitiesMap.has(objectId)) {
@@ -1459,11 +1758,15 @@ export class AcTrBatchedGroup extends THREE.Group {
         }
         return
       } else if (isThreeLineSegments(object)) {
-        const item = this.addLine(object, {
-          position: drawableUserData.position,
-          objectId,
-          bboxIntersectionCheck: bboxIntersectionCheck
-        })
+        const item = this.addLine(
+          object,
+          this.withVertexColorBinding(object.geometry, {
+            position: drawableUserData.position,
+            objectId,
+            bboxIntersectionCheck: bboxIntersectionCheck
+          }),
+          styleManager
+        )
         if (item) {
           appendedSlots.push(item)
           this.applyBatchSlotVisibility(item, entityVisible && object.visible)
@@ -1471,10 +1774,10 @@ export class AcTrBatchedGroup extends THREE.Group {
       } else if (isThreeMesh(object)) {
         const item = this.addMesh(
           object,
-          {
+          this.withVertexColorBinding(object.geometry, {
             objectId,
             bboxIntersectionCheck: bboxIntersectionCheck
-          },
+          }),
           styleManager
         )
         if (item) {
@@ -1566,14 +1869,19 @@ export class AcTrBatchedGroup extends THREE.Group {
           AcTrBatchedGroup.INITIAL_LINE_VERTEX_CAPACITY,
           AcTrBatchedGroup.INITIAL_LINE_INDEX_CAPACITY,
           this.createOwnedBatchMaterial(material)
-        )
+        ),
+      batchGeometryExtent(geometry)
     )
 
     if (geometry.hasAttribute('lineDistance')) {
       AcTrBufferGeometryUtil.recomputeLineDistanceForLineSegments(geometry)
     }
+    this.ensureAppendGeometryVertexColors(geometry, material)
     const geometryId = batchedLine.addGeometry(geometry, -1, -1, worldOffset)
-    batchedLine.setGeometryInfo(geometryId, { objectId: options.objectId })
+    batchedLine.setGeometryInfo(
+      geometryId,
+      this.withVertexColorBinding(geometry, { objectId: options.objectId })
+    )
 
     const item: AcTrEntityInBatchedObject = {
       batchedObjectId: batchedLine.id,
@@ -1613,7 +1921,8 @@ export class AcTrBatchedGroup extends THREE.Group {
         new AcTrBatchedLine2(
           AcTrBatchedGroup.INITIAL_LINE_VERTEX_CAPACITY,
           this.createOwnedBatchMaterial(material)
-        )
+        ),
+      batchGeometryExtent(geometry)
     )
 
     const geometryId = batchedLine.addGeometry(geometry, -1, worldOffset)
@@ -1655,7 +1964,8 @@ export class AcTrBatchedGroup extends THREE.Group {
         new AcTrBatchedPoint(
           AcTrBatchedGroup.INITIAL_POINT_VERTEX_CAPACITY,
           this.createOwnedBatchMaterial(material)
-        )
+        ),
+      batchGeometryExtent(geometry)
     )
 
     const geometryId = batchedPoint.addGeometry(geometry, -1, worldOffset)
@@ -1708,11 +2018,16 @@ export class AcTrBatchedGroup extends THREE.Group {
         )
         batch.renderOrder = drawOrder
         return batch
-      }
+      },
+      batchGeometryExtent(geometry)
     )
 
+    this.ensureAppendGeometryVertexColors(geometry, material)
     const geometryId = batchedMesh.addGeometry(geometry, -1, -1, worldOffset)
-    batchedMesh.setGeometryInfo(geometryId, { objectId: options.objectId })
+    batchedMesh.setGeometryInfo(
+      geometryId,
+      this.withVertexColorBinding(geometry, { objectId: options.objectId })
+    )
 
     const item: AcTrEntityInBatchedObject = {
       batchedObjectId: batchedMesh.id,
@@ -1720,6 +2035,25 @@ export class AcTrBatchedGroup extends THREE.Group {
     }
     this.registerDirectAppend(options.objectId, item, true)
     return true
+  }
+
+  /**
+   * Merges vertex-colour ByLayer / foreground binding from geometry userData
+   * into batch slot metadata.
+   */
+  private withVertexColorBinding(
+    geometry: THREE.BufferGeometry | undefined,
+    userData: AcTrBatchGeometryUserData
+  ): AcTrBatchGeometryUserData {
+    const binding = actrGetVertexColorBinding(geometry)
+    if (!binding) {
+      return userData
+    }
+    return {
+      ...userData,
+      isByLayerColor: binding.isByLayerColor,
+      isForeground: binding.isForeground
+    }
   }
 
   /**
@@ -2200,12 +2534,24 @@ export class AcTrBatchedGroup extends THREE.Group {
 
     const dirtyBatches = new Set<AcTrResolvedBatch>()
     for (const objectId of objectIds) {
+      // MTEXT canvas-coloured masks share `isBackgroundFill` with wipeouts.
+      // Skip tinting those slots only when the entity also has non-mask
+      // geometry that can carry the highlight; pure wipeouts still tint.
+      const skipBackgroundFill =
+        enabled && this.entityHasNonBackgroundFillGeometry(objectId)
+
       this.forEachEntitySlot(objectId, item => {
         const batchedObject = this.getOriginBatch(item.batchedObjectId)
+        if (!batchedObject) {
+          return
+        }
         if (
-          batchedObject &&
-          batchedObject.setHighlightAt(item.batchId, kind, enabled)
+          skipBackgroundFill &&
+          isBackgroundFillMaterial(batchedObject.material)
         ) {
+          return
+        }
+        if (batchedObject.setHighlightAt(item.batchId, kind, enabled)) {
           dirtyBatches.add(batchedObject)
         }
       })
@@ -2238,6 +2584,61 @@ export class AcTrBatchedGroup extends THREE.Group {
   }
 
   /**
+   * True when the entity has geometry that is not a canvas-background fill.
+   *
+   * Used to decide whether `isBackgroundFill` slots (MTEXT masks) should keep
+   * their colour under selection/hover.
+   */
+  private entityHasNonBackgroundFillGeometry(objectId: string): boolean {
+    let found = false
+    this.forEachEntitySlot(objectId, item => {
+      const batchedObject = this.getOriginBatch(item.batchedObjectId)
+      if (
+        batchedObject &&
+        !isBackgroundFillMaterial(batchedObject.material)
+      ) {
+        found = true
+        return true
+      }
+    })
+    if (found) {
+      return true
+    }
+
+    const unbatchedObjects = this._unbatchedEntities.get(objectId)
+    if (unbatchedObjects) {
+      for (const object of unbatchedObjects) {
+        if (this.objectTreeHasNonBackgroundFillMaterial(object)) {
+          return true
+        }
+      }
+    }
+
+    // TrueType MTEXT glyphs live in AcTrMeshGlyphWorldBatch, not entity slots.
+    return AcTrMTextRenderer.getInstance().hasMeshGlyphSlots(objectId)
+  }
+
+  /**
+   * Walks one unbatched drawable tree for a non-background-fill material.
+   */
+  private objectTreeHasNonBackgroundFillMaterial(
+    object: THREE.Object3D
+  ): boolean {
+    if ('material' in object) {
+      const material = object.material as THREE.Material | THREE.Material[]
+      if (material != null && !isBackgroundFillMaterial(material)) {
+        return true
+      }
+    }
+    for (const child of object.children) {
+      if (this.objectTreeHasNonBackgroundFillMaterial(child)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /**
    * Applies the effective unbatched highlight material for one entity id.
    *
    * Selection takes precedence over hover, matching batched slot-mask behavior.
@@ -2246,12 +2647,18 @@ export class AcTrBatchedGroup extends THREE.Group {
    * @param objectId - Database object id owning the drawable subtree.
    */
   private refreshUnbatchedHighlight(object: THREE.Object3D, objectId: string) {
+    const skipBackgroundFill =
+      this.entityHasNonBackgroundFillGeometry(objectId)
     if (this._unbatchedSelectedIds.has(objectId)) {
-      this.applyUnbatchedHighlightMaterial(object, 'select')
+      this.applyUnbatchedHighlightMaterial(
+        object,
+        'select',
+        skipBackgroundFill
+      )
       return
     }
     if (this._unbatchedHoveredIds.has(objectId)) {
-      this.applyUnbatchedHighlightMaterial(object, 'hover')
+      this.applyUnbatchedHighlightMaterial(object, 'hover', skipBackgroundFill)
       return
     }
     this.unhighlightUnbatchedObject(object)
@@ -2262,13 +2669,19 @@ export class AcTrBatchedGroup extends THREE.Group {
    *
    * @param object - Root of an unbatched drawable subtree.
    * @param kind - Whether to apply selection or hover tinting.
+   * @param skipBackgroundFill - When true, leave canvas-background fills alone
+   *   (MTEXT masks) so glyphs remain readable under highlight.
    */
   private applyUnbatchedHighlightMaterial(
     object: THREE.Object3D,
-    kind: AcTrBatchHighlightKind
+    kind: AcTrBatchHighlightKind,
+    skipBackgroundFill: boolean = false
   ) {
     if ('material' in object) {
       const material = object.material as THREE.Material | THREE.Material[]
+      if (skipBackgroundFill && isBackgroundFillMaterial(material)) {
+        return
+      }
       const objectData = getObjectUserData(object)
       if (objectData.originalMaterial == null) {
         objectData.originalMaterial = material
@@ -2278,7 +2691,7 @@ export class AcTrBatchedGroup extends THREE.Group {
     }
 
     for (const child of object.children) {
-      this.applyUnbatchedHighlightMaterial(child, kind)
+      this.applyUnbatchedHighlightMaterial(child, kind, skipBackgroundFill)
     }
   }
 
@@ -2331,6 +2744,11 @@ export class AcTrBatchedGroup extends THREE.Group {
 
     const cached = cache.get(kind)
     if (cached) {
+      // Re-tint select clones when SELECTIONEFFECTCOLOR changes without
+      // clearing the WeakMap (entries cannot be enumerated).
+      if (kind === 'select') {
+        AcTrMaterialUtil.setMaterialColor(cached, HIGHLIGHT_SELECT_COLOR)
+      }
       return cached
     }
 
@@ -2781,7 +3199,8 @@ export class AcTrBatchedGroup extends THREE.Group {
       geometry,
       material,
       kind,
-      translation
+      translation,
+      this.appendExtent(geometry, matrixWorld)
     )
     const batchId = batch.addInstance(
       matrixWorld,
@@ -2835,7 +3254,8 @@ export class AcTrBatchedGroup extends THREE.Group {
     geometry: THREE.BufferGeometry,
     material: THREE.Material,
     kind: AcTrSharedGeometryKind,
-    worldOffset: THREE.Vector3
+    worldOffset: THREE.Vector3,
+    extent?: number
   ) {
     const key = `${kind}:${geometry.uuid}:${material.id}`
     let list = this._sharedGeometryBatches.get(key)
@@ -2845,8 +3265,10 @@ export class AcTrBatchedGroup extends THREE.Group {
     }
     let best: AcTrSharedGeometryBatch | undefined
     let bestDistance = Infinity
+    const maxOriginOffset = resolveBatchOriginMergeOffset(extent)
     for (const batch of list) {
-      if (!canMergeIntoBatchOrigin(batch.origin, worldOffset)) continue
+      if (!canMergeIntoBatchOrigin(batch.origin, worldOffset, maxOriginOffset))
+        continue
       const distance = batchOriginOffsetDistance(batch.origin, worldOffset)
       if (distance < bestDistance) {
         bestDistance = distance
@@ -2855,10 +3277,26 @@ export class AcTrBatchedGroup extends THREE.Group {
     }
     if (best) return best
 
-    let owned = this._ownedSharedGeometries.get(geometry.uuid)
+    // Own a colour buffer per material. Layer-0 ByLayer leaves inherit the
+    // INSERT layer swatch (yellow/blue/…) onto the same template uuid; a
+    // single shared clone would let ACI-7 theme flips wipe those colours
+    // (block-color.dxf E2E: yellow count → 0).
+    const ownedKey = `${geometry.uuid}:${material.id}`
+    let owned = this._ownedSharedGeometries.get(ownedKey)
     if (!owned) {
       owned = geometry.clone()
-      this._ownedSharedGeometries.set(geometry.uuid, owned)
+      // BufferGeometry.copy aliases userData. Later INSERT remaps mutate the
+      // template binding in place; without a private copy, a non-FG sibling
+      // batch would inherit isForeground and get wiped on theme flip.
+      owned.userData = { ...geometry.userData }
+      const binding = actrGetVertexColorBinding(geometry)
+      if (binding) {
+        actrSetVertexColorBinding(owned, {
+          isByLayerColor: binding.isByLayerColor,
+          isForeground: binding.isForeground
+        })
+      }
+      this._ownedSharedGeometries.set(ownedKey, owned)
     }
     const batch = new AcTrSharedGeometryBatch(
       owned,
@@ -2917,11 +3355,45 @@ export class AcTrBatchedGroup extends THREE.Group {
   }
 
   /**
+   * Ensures vertex-colour materials always append a `color` attribute.
+   *
+   * Paths that still build line/mesh leaves without stamping (legacy
+   * coalesced clones, complex-linetype strokes before the stamp landed,
+   * etc.) would otherwise fail {@link validateGeometry} once a batch
+   * already carries `color` from stamped siblings of the same material.
+   */
+  private ensureAppendGeometryVertexColors(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    styleManager?: AcTrStyleManager
+  ) {
+    if (!actrMaterialUsesVertexColors(material)) {
+      return
+    }
+    if (geometry.hasAttribute('color')) {
+      return
+    }
+    const metadata = getMaterialMetadata(material)
+    const rgb =
+      metadata.isForeground === true && styleManager
+        ? acgiForegroundColorForBackground(styleManager.currentBackgroundColor)
+        : 0xffffff
+    actrApplyVertexColors(geometry, rgb)
+    if (!actrGetVertexColorBinding(geometry)) {
+      actrSetVertexColorBinding(geometry, {
+        isByLayerColor: metadata.isByLayerColor === true,
+        isForeground: metadata.isForeground === true
+      })
+    }
+  }
+
+  /**
    * Adds one `THREE.LineSegments` object into matching line batch.
    */
   private addLine(
     object: THREE.LineSegments,
-    userData: AcTrBatchGeometryUserData
+    userData: AcTrBatchGeometryUserData,
+    styleManager?: AcTrStyleManager
   ): AcTrEntityInBatchedObject | null {
     const material = object.material as THREE.Material
     const batches = this.getMatchedLineBatches(object)
@@ -2938,23 +3410,25 @@ export class AcTrBatchedGroup extends THREE.Group {
           AcTrBatchedGroup.INITIAL_LINE_VERTEX_CAPACITY,
           AcTrBatchedGroup.INITIAL_LINE_INDEX_CAPACITY,
           this.createOwnedBatchMaterial(material)
-        )
+        ),
+      this.appendExtent(object.geometry, object.matrixWorld)
     )
 
     // Bake rotation/scale into geometry, but keep world translation as offset.
     // This preserves block reference transforms while avoiding large Float32 coords.
-    const geometry = object.geometry.clone()
-    const matrixNoTranslation = object.matrixWorld.clone()
-    matrixNoTranslation.setPosition(0, 0, 0)
-    if (
-      !AcTrBufferGeometryUtil.safeApplyMatrix4(geometry, matrixNoTranslation, 2)
-    ) {
-      geometry.dispose()
+    _matrixNoTranslation.copy(object.matrixWorld).setPosition(0, 0, 0)
+    const geometry = AcTrBufferGeometryUtil.transformForAppend(
+      object.geometry,
+      _matrixNoTranslation,
+      2
+    )
+    if (!geometry) {
       return null
     }
     if (geometry.hasAttribute('lineDistance')) {
       AcTrBufferGeometryUtil.recomputeLineDistanceForLineSegments(geometry)
     }
+    this.ensureAppendGeometryVertexColors(geometry, material, styleManager)
     const geometryId = batchedLine.addGeometry(geometry, -1, -1, worldOffset)
     batchedLine.setGeometryInfo(geometryId, userData)
     geometry.dispose()
@@ -2985,7 +3459,8 @@ export class AcTrBatchedGroup extends THREE.Group {
         new AcTrBatchedLine2(
           AcTrBatchedGroup.INITIAL_LINE_VERTEX_CAPACITY,
           this.createOwnedBatchMaterial(material)
-        )
+        ),
+      this.appendExtent(object.geometry, object.matrixWorld)
     )
 
     const matrixNoTranslation = object.matrixWorld.clone()
@@ -3064,17 +3539,19 @@ export class AcTrBatchedGroup extends THREE.Group {
         // normal linework tier.
         batch.renderOrder = drawOrder
         return batch
-      }
+      },
+      this.appendExtent(object.geometry, object.matrixWorld)
     )
-    const geometry = object.geometry.clone()
-    const matrixNoTranslation = object.matrixWorld.clone()
-    matrixNoTranslation.setPosition(0, 0, 0)
-    if (
-      !AcTrBufferGeometryUtil.safeApplyMatrix4(geometry, matrixNoTranslation, 3)
-    ) {
-      geometry.dispose()
+    _matrixNoTranslation.copy(object.matrixWorld).setPosition(0, 0, 0)
+    const geometry = AcTrBufferGeometryUtil.transformForAppend(
+      object.geometry,
+      _matrixNoTranslation,
+      3
+    )
+    if (!geometry) {
       return null
     }
+    this.ensureAppendGeometryVertexColors(geometry, material, styleManager)
     const geometryId = batchedMesh.addGeometry(geometry, -1, -1, worldOffset)
     batchedMesh.setGeometryInfo(geometryId, userData)
     geometry.dispose()
@@ -3108,15 +3585,16 @@ export class AcTrBatchedGroup extends THREE.Group {
         )
         batch.visible = object.visible
         return batch
-      }
+      },
+      this.appendExtent(object.geometry, object.matrixWorld)
     )
-    const geometry = object.geometry.clone()
-    const matrixNoTranslation = object.matrixWorld.clone()
-    matrixNoTranslation.setPosition(0, 0, 0)
-    if (
-      !AcTrBufferGeometryUtil.safeApplyMatrix4(geometry, matrixNoTranslation, 2)
-    ) {
-      geometry.dispose()
+    _matrixNoTranslation.copy(object.matrixWorld).setPosition(0, 0, 0)
+    const geometry = AcTrBufferGeometryUtil.transformForAppend(
+      object.geometry,
+      _matrixNoTranslation,
+      2
+    )
+    if (!geometry) {
       return null
     }
     const geometryId = batchedPoint.addGeometry(geometry, -1, worldOffset)
@@ -3130,17 +3608,58 @@ export class AcTrBatchedGroup extends THREE.Group {
   }
 
   /**
+   * World-space extent of a drawable whose INSERT transform is baked in at
+   * append time.
+   *
+   * Batch appends store `transformForAppend(geometry, matrix)` — scale and
+   * rotation included — so the merge limit must describe the geometry as it
+   * will be stored, not its authoring-space size. A block inserted at 0.04
+   * scale would otherwise claim a limit ~25x too loose and could be rebased
+   * far enough from the origin to quantize visibly.
+   *
+   * @param geometry - Local geometry of the drawable.
+   * @param matrixWorld - World matrix whose rotation/scale will be baked in.
+   */
+  private appendExtent(
+    geometry: THREE.BufferGeometry | null | undefined,
+    matrixWorld: THREE.Matrix4
+  ): number | undefined {
+    const extent = batchGeometryExtent(geometry)
+    if (extent == null || extent === 0) {
+      return extent
+    }
+    const e = matrixWorld.elements
+    const scale = Math.max(
+      Math.hypot(e[0], e[1], e[2]),
+      Math.hypot(e[4], e[5], e[6]),
+      Math.hypot(e[8], e[9], e[10])
+    )
+    return extent * scale
+  }
+
+  /**
    * Resolves an existing batch container for one material and world offset, or
    * creates a new container when every existing origin is too far away.
    *
    * When multiple containers are eligible, picks the one whose established
    * origin is closest to `worldOffset` so rebased vertex magnitudes stay small.
+   *
+   * @param batches - Batch map for the drawable family, keyed by material id.
+   * @param materialId - Material id of the geometry being appended.
+   * @param worldOffset - World-space translation of the geometry being appended.
+   * @param create - Factory for a new container when no origin fits.
+   * @param extent - World-space extent of the geometry about to be appended
+   *   (see {@link batchGeometryExtent}). Bounds how far the batch origin may
+   *   sit before float32 rebasing would visibly quantize this geometry, and
+   *   separates infinite from finite geometry. Callers that bake an INSERT
+   *   transform must scale the extent first — see {@link appendExtent}.
    */
   private resolveOriginBatch<T extends AcTrOriginBatch>(
     batches: AcTrOriginBatchMap<T>,
     materialId: number,
     worldOffset: THREE.Vector3,
-    create: () => T
+    create: () => T,
+    extent?: number
   ): T {
     let list = batches.get(materialId)
     if (list == null) {
@@ -3150,9 +3669,18 @@ export class AcTrBatchedGroup extends THREE.Group {
 
     let best: T | undefined
     let bestDistance = Infinity
+    const maxOriginOffset = resolveBatchOriginMergeOffset(extent)
+    // XLINE/RAY span ±1e6, so their bounds would disable frustum culling for
+    // every finite entity sharing their batch. Keep the two kinds apart.
+    const unbounded = isUnboundedBatchGeometry(extent)
 
     for (const batch of list) {
-      if (!canMergeIntoBatchOrigin(batch.origin, worldOffset)) {
+      if (this._unboundedBatches.has(batch) !== unbounded) {
+        continue
+      }
+      if (
+        !canMergeIntoBatchOrigin(batch.origin, worldOffset, maxOriginOffset)
+      ) {
         continue
       }
 
@@ -3184,6 +3712,9 @@ export class AcTrBatchedGroup extends THREE.Group {
       })
     }
     list.push(batch)
+    if (unbounded) {
+      this._unboundedBatches.add(batch)
+    }
     this._originBatchById.set(batch.id, batch)
     this.add(batch)
     this.ensureBatchHighlightRenderer(batch)
@@ -3201,9 +3732,17 @@ export class AcTrBatchedGroup extends THREE.Group {
   repaintForegroundMaterials(color: number) {
     const threeColor = new THREE.Color(color)
     const paint = (material: THREE.Material) => {
-      if (getMaterialMetadata(material).isForeground === true) {
-        AcTrMaterialUtil.setMaterialColor(material, threeColor)
+      if (getMaterialMetadata(material).isForeground !== true) {
+        return
       }
+      // Vertex-colour materials stay white; slot colours are rewritten below.
+      if (actrMaterialUsesVertexColors(material)) {
+        return
+      }
+      if (actrMaterialHasGradientColorUniforms(material)) {
+        return
+      }
+      AcTrMaterialUtil.setMaterialColor(material, threeColor)
     }
 
     for (const group of this.groups) {
@@ -3215,23 +3754,131 @@ export class AcTrBatchedGroup extends THREE.Group {
           } else if (material) {
             paint(material)
           }
+          if (
+            material &&
+            !Array.isArray(material) &&
+            actrMaterialUsesVertexColors(material)
+          ) {
+            const materialIsForeground =
+              getMaterialMetadata(material).isForeground === true
+            // Whole-batch FG materials (ByLayer on ACI-7) must repaint every
+            // active slot — glyph slots often lack per-slot isForeground when
+            // they were batched before vertex colours were stamped.
+            this.rewriteBatchVertexColors(
+              batch,
+              color,
+              info => materialIsForeground || info.isForeground === true,
+              materialIsForeground ? { isForeground: true } : undefined
+            )
+          }
         })
       })
     }
+
+    // INSERT templates use shared-geometry batches (instanced block leaves)
+    // outside `this.groups`. Without this pass, ByLayer-on-ACI-7 title-block
+    // linework keeps the white vertex colours baked under MODELBKCOLOR when
+    // the layout switches to paper white (makeall.dwg ANSI A/D handle 752).
+    const rewrittenSharedGeometries = new Set<THREE.BufferGeometry>()
+    this._sharedGeometryBatches.forEach(batches => {
+      batches.forEach(batch => {
+        const material = batch.material
+        if (!material) {
+          return
+        }
+        paint(material)
+        if (!actrMaterialUsesVertexColors(material)) {
+          return
+        }
+        const geometry = batch.geometry
+        if (rewrittenSharedGeometries.has(geometry)) {
+          return
+        }
+        const materialIsForeground =
+          getMaterialMetadata(material).isForeground === true
+        const binding = actrGetVertexColorBinding(geometry)
+        if (!materialIsForeground && binding?.isForeground !== true) {
+          return
+        }
+        rewrittenSharedGeometries.add(geometry)
+        this.repaintSharedGeometryVertexColors(
+          geometry,
+          material,
+          color,
+          materialIsForeground
+        )
+      })
+    })
 
     this._unbatchedObjects.traverse(object => {
       if (!('material' in object)) {
         return
       }
-      const material = (
-        object as THREE.Mesh | THREE.Line | THREE.LineSegments | THREE.Points
-      ).material
+      const drawable = object as
+        | THREE.Mesh
+        | THREE.Line
+        | THREE.LineSegments
+        | THREE.Points
+      const material = drawable.material
       if (Array.isArray(material)) {
         material.forEach(paint)
       } else if (material) {
         paint(material)
+        if (
+          actrMaterialUsesVertexColors(material) &&
+          'geometry' in drawable &&
+          drawable.geometry instanceof THREE.BufferGeometry
+        ) {
+          const binding = actrGetVertexColorBinding(drawable.geometry)
+          const materialIsForeground =
+            getMaterialMetadata(material).isForeground === true
+          if (binding?.isForeground || materialIsForeground) {
+            const colorAttr = drawable.geometry.getAttribute('color') as
+              | THREE.BufferAttribute
+              | undefined
+            if (!colorAttr || colorAttr.count <= 0) {
+              actrApplyVertexColors(drawable.geometry, color)
+              actrSetVertexColorBinding(drawable.geometry, {
+                isByLayerColor:
+                  getMaterialMetadata(material).isByLayerColor === true,
+                isForeground: true
+              })
+            } else {
+              actrFillVertexColorRange(colorAttr, 0, colorAttr.count, color)
+            }
+          }
+        }
       }
     })
+  }
+
+  /**
+   * Rewrites ACI-7 / foreground vertex colours on one shared INSERT template
+   * geometry after a canvas background change.
+   */
+  private repaintSharedGeometryVertexColors(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    color: number,
+    materialIsForeground: boolean
+  ) {
+    const colorAttr = geometry.getAttribute('color') as
+      | THREE.BufferAttribute
+      | undefined
+    if (!colorAttr || colorAttr.count <= 0) {
+      actrApplyVertexColors(geometry, color)
+    } else {
+      actrFillVertexColorRange(colorAttr, 0, colorAttr.count, color)
+    }
+    const binding = actrGetVertexColorBinding(geometry)
+    if (!binding || materialIsForeground) {
+      actrSetVertexColorBinding(geometry, {
+        isByLayerColor:
+          binding?.isByLayerColor === true ||
+          getMaterialMetadata(material).isByLayerColor === true,
+        isForeground: true
+      })
+    }
   }
 
   /**
@@ -4060,3 +4707,4 @@ const _v1 = /*@__PURE__*/ new THREE.Vector3()
 const _v2 = /*@__PURE__*/ new THREE.Vector3()
 const _intersectBox = /*@__PURE__*/ new THREE.Box3()
 const _intersectScratchBox = /*@__PURE__*/ new THREE.Box3()
+const _matrixNoTranslation = /*@__PURE__*/ new THREE.Matrix4()

@@ -10,7 +10,7 @@ Tato příručka vysvětluje, jak nasadit fonty a šablony DWG/DXF na vlastním 
 
 **CAD prohlížeč** očekává určitou strukturu adresářů pro načítání fontů a šablon. Dodržením této struktury můžete hostovat vlastní fonty a šablony namísto používání [výchozího serveru na GitHubu](https://github.com/mlightcad/cad-data/).
 
-Funkční příklad pro Next.js, který poskytuje fonty a šablony z místní kopie projektu [cad-data](https://github.com/mlightcad/cad-data) (git submodule) a nastavuje `baseUrl` jak pro živý prohlížeč, tak pro headless CLI, naleznete v projektu [cad-viewer-nextjs-demo](https://github.com/mlightcad/cad-viewer-nextjs-demo).
+Funkční příklad pro Next.js, který poskytuje fonty a šablony z místní kopie projektu [cad-data](https://github.com/mlightcad/cad-data) (git submodule) a nastavuje `baseUrl` jak pro živý prohlížeč, tak pro headless CLI, naleznete v projektu [cad-viewer-nextjs-demo](https://github.com/mlightcad/mlightcad-nextjs-demo).
 
 ## Struktura adresářů
 
@@ -166,6 +166,41 @@ await AcApDocManager.instance.loadFonts(['My Custom Font'])
 // Or load default fonts (includes your new font if it's in the list)
 await AcApDocManager.instance.loadDefaultFonts()
 ```
+
+## Bezhlavý HTML exportér (`fontsDir` / `fontsMode`) {#headless-html-exporter}
+
+Balíček Node `@mlightcad/cad-html-exporter` může načítat písma z **místní** knihovny místo z CDN. Nasměrujte `fontsDir` na jedno z následujících:
+
+- složku se soubory `.shx` / `.ttf` / `.otf` / `.woff` / `.woff2`
+- tutéž složku, pokud obsahuje také `fonts.json` (aliasy z katalogu se respektují)
+- checkout [cad-data](https://github.com/mlightcad/cad-data) (písma ve `fonts/`)
+
+Ve výchozím režimu se písmo, které nelze načíst, pouze zapíše do protokolu a zbytek výkresu se stále exportuje. Pro plně offline export bez kompromisů nastavte `fontsMode: 'strict-offline'`:
+
+- `fontsDir` je povinné; `fontsUrl` se ignoruje; neprobíhá žádný požadavek na CDN ani katalog GitHub raw
+- chybějící nebo nečitelná písma vyhodí `AcExHtmlFontError` a uvedou se v `missingFonts` / `unreadableFonts`
+- na začátku se vyprázdní mezipaměť písem procesu, aby dřívější exporty nezakrývaly chybějící soubor
+
+```typescript
+import {
+  AcExHtmlFontError,
+  exportFileToHtml
+} from '@mlightcad/cad-html-exporter'
+
+try {
+  await exportFileToHtml('drawing.dwg', 'drawing.html', {
+    fontsDir: '/path/to/cad-data', // nebo .../cad-data/fonts
+    fontsMode: 'strict-offline'
+  })
+} catch (error) {
+  if (error instanceof AcExHtmlFontError) {
+    console.error(error.code, error.missingFonts, error.unreadableFonts)
+  }
+  throw error
+}
+```
+
+V CLI příkladu balíčku: `--fonts-dir <path> --fonts-strict-offline`. Rozložení adresářů popisuje README balíčku `@mlightcad/cad-html-exporter`.
 
 ## Správa šablon
 

@@ -1647,7 +1647,8 @@ export default {
     invalidScale: 'يجب أن يكون معامل المقياس أكبر من 0.',
     invalidBlockName: 'اسم الكتلة غير صالح.',
     blockNotFound: 'الكتلة غير موجودة',
-    xrefNotAllowed: 'لا يمكن إدراج مرجع خارجي باستخدام -INSERT.'
+    xrefNotAllowed: 'لا يمكن إدراج مرجع خارجي باستخدام -INSERT.',
+    circularRef: 'لا يمكن أن تحتوي الكتلة على مرجع إلى نفسها ("{name}").'
   },
   xattach: {
     insertionPoint: 'حدد نقطة الإدراج:',
@@ -1657,6 +1658,108 @@ export default {
     unsupportedFile: 'اختر ملف DWG أو DXF.',
     loading: 'جارٍ تحميل المرجع الخارجي...',
     loadFailed: 'فشلت قراءة ملف الرسم المحدد.'
+  },
+  clip: {
+    clippingOption: 'أدخل خيار القص',
+    noImage: 'لم يتم تحديد صورة.',
+    noClipableObject:
+      'لم يتم تحديد كائن قابل للقص. حدد صورة أو كتلة أو مرجعًا خارجيًا.',
+    mixedSelection:
+      'لا تحدد الصور ومراجع الكتل/الخارجية معًا في نفس أمر CLIP.',
+    noClippingBoundary: 'لم يتم العثور على حدود قص على الكائنات المحددة.',
+    deleteOldBoundary: 'هل تريد حذف الحدود القديمة؟',
+    outsideMode:
+      'وضع الخارج — سيتم إخفاء الكائنات خارج الحدود. حدد حدود القص',
+    insideMode:
+      'وضع الداخل — سيتم إخفاء الكائنات داخل الحدود. حدد حدود القص',
+    firstCorner: 'حدد نقطة الزاوية الأولى:',
+    oppositeCorner: 'حدد نقطة الزاوية المقابلة:',
+    firstPoint: 'حدد النقطة الأولى:',
+    nextPoint: 'حدد النقطة التالية:',
+    nextPointOrEnter: 'حدد النقطة التالية أو اضغط Enter للإنهاء:',
+    needThreePoints: 'تتطلب الحدود المضلعة ثلاث نقاط على الأقل.',
+    selectPolyline: 'حدد خط متعدد:',
+    rejectPolyline: 'مطلوب خط متعدد.',
+    invalidPolyline:
+      'يجب أن يتكون الخط المتعدد من مقاطع مستقيمة فقط وأن يحتوي على ثلاث رؤوس على الأقل.',
+    invalidRectangle: 'يجب أن تحدد الزاويتان مستطيلاً ذا مساحة.',
+    invalidBoundary: 'تعذر إنشاء حدود قص صالحة على الصورة (الصور) المحددة.',
+    keywords: {
+      on: { display: 'تشغيل(ON)', local: 'تشغيل', global: 'ON' },
+      off: { display: 'إيقاف(OFF)', local: 'إيقاف', global: 'OFF' },
+      delete: { display: 'حذف(D)', local: 'حذف', global: 'Delete' },
+      new: { display: 'حدود جديدة(N)', local: 'جديد', global: 'New' },
+      select: { display: 'تحديد خط متعدد(S)', local: 'تحديد', global: 'Select' },
+      polygonal: { display: 'مضلع(P)', local: 'مضلع', global: 'Polygonal' },
+      rectangular: {
+        display: 'مستطيل(R)',
+        local: 'مستطيل',
+        global: 'Rectangular'
+      },
+      invert: { display: 'عكس القص(I)', local: 'عكس', global: 'Invert' },
+      yes: { display: 'نعم(Y)', local: 'نعم', global: 'Yes' },
+      no: { display: 'لا(N)', local: 'لا', global: 'No' }
+    }
+  },
+  xclip: {
+    clippingOption: 'أدخل خيار القص',
+    noBlockReference: 'لم يتم تحديد كتلة أو مرجع خارجي.',
+    noClippingBoundary: 'لم يُعثر على حد قص على الكائنات المحددة.',
+    deleteOldBoundary: 'هل تريد حذف الحدود القديمة؟',
+    outsideMode:
+      'وضع الخارج — ستُخفى الكائنات خارج الحد. حدد حد القص',
+    insideMode:
+      'وضع الداخل — ستُخفى الكائنات داخل الحد. حدد حد القص',
+    firstCorner: 'حدد نقطة الركن الأولى:',
+    oppositeCorner: 'حدد نقطة الركن المقابلة:',
+    firstPoint: 'حدد النقطة الأولى:',
+    nextPoint: 'حدد النقطة التالية:',
+    nextPointOrEnter: 'حدد النقطة التالية أو اضغط Enter للإنهاء:',
+    needThreePoints: 'يتطلب الحد المضلع ثلاث نقاط على الأقل.',
+    selectPolyline: 'حدد خطًا متعددًا:',
+    rejectPolyline: 'يلزم خط متعدد.',
+    invalidPolyline:
+      'يجب أن يكون الخط المتعدد مغلقًا ويتكون من مقاطع مستقيمة فقط وأن يحتوي على ثلاثة رؤوس على الأقل.',
+    invalidRectangle: 'يجب أن يحدد الركنان مستطيلاً ذا مساحة.',
+    frontClipPoint: 'حدد نقطة القص الأمامية أو',
+    backClipPoint: 'حدد نقطة القص الخلفية أو',
+    clipDistance: 'حدد المسافة من الحد:',
+    keywords: {
+      on: { display: 'تشغيل(ON)', local: 'تشغيل', global: 'ON' },
+      off: { display: 'إيقاف(OFF)', local: 'إيقاف', global: 'OFF' },
+      clipdepth: {
+        display: 'عمق القص(C)',
+        local: 'عمق القص',
+        global: 'Clipdepth'
+      },
+      delete: { display: 'حذف(D)', local: 'حذف', global: 'Delete' },
+      polyline: {
+        display: 'خط متعدد(P)',
+        local: 'خط متعدد',
+        global: 'Polyline'
+      },
+      new: { display: 'حد جديد(N)', local: 'جديد', global: 'New' },
+      select: {
+        display: 'تحديد خط متعدد(S)',
+        local: 'تحديد',
+        global: 'Select'
+      },
+      polygonal: {
+        display: 'مضلع(P)',
+        local: 'مضلع',
+        global: 'Polygonal'
+      },
+      rectangular: {
+        display: 'مستطيل(R)',
+        local: 'مستطيل',
+        global: 'Rectangular'
+      },
+      invert: { display: 'عكس القص(I)', local: 'عكس', global: 'Invert' },
+      distance: { display: 'مسافة(D)', local: 'مسافة', global: 'Distance' },
+      remove: { display: 'إزالة(R)', local: 'إزالة', global: 'Remove' },
+      yes: { display: 'نعم(Y)', local: 'نعم', global: 'Yes' },
+      no: { display: 'لا(N)', local: 'لا', global: 'No' }
+    }
   },
   point: {
     point: 'حدد نقطة'
@@ -2176,6 +2279,7 @@ export default {
     background: 'لون الخلفية',
     initialView: 'العرض الأولي عند فتح HTML',
     viewerMode: 'وضع العارض دون اتصال',
+    enable3DNavigation: 'تمكين التنقل ثلاثي الأبعاد في ملف HTML المُصدَّر',
     chunkSizeMiB: 'حجم الجزء بالميبيبايت (حزمة متعددة الملفات)',
     compressChunks: 'ضغط الأجزاء (حزمة متعددة الملفات)',
     keywords: {
@@ -2252,6 +2356,11 @@ export default {
         display: 'العرض(D)',
         local: 'العرض',
         global: 'Display'
+      },
+      smart: {
+        display: 'ذكي(S)',
+        local: 'ذكي',
+        global: 'Smart'
       },
       text: {
         display: 'نص(T)',
@@ -2783,6 +2892,48 @@ export default {
       'لم يتم العثور على تهشير في التحديد (يلزم وجود خطوط متوازية منتظمة والخطوط التي تحدها).',
     summary: 'تم تحويل {count} تهشير ({patterns}) واستبدال {strokes} كائن.'
   },
+  block: {
+    blockName: 'أدخل اسم الكتلة أو [?]:',
+    redefine: 'الكتلة "{name}" موجودة بالفعل. هل تريد إعادة تعريفها؟',
+    basePoint: 'حدد نقطة الأساس للإدراج:',
+    annotative: 'هل تريد إنشاء كتلة توضيحية؟',
+    mode: 'أدخل وضع تحويل الكائنات',
+    noObjects: 'لم يتم تحديد أي كائنات.',
+    nameEmpty: 'أدخل اسم كتلة.',
+    nameInvalid: '"{name}" ليس اسم كتلة صالحًا.',
+    nameXref: 'لا يمكن إعادة تعريف المرجع الخارجي "{name}".',
+    circularRef: 'لا يمكن أن تحتوي الكتلة على مرجع إلى نفسها ("{name}").',
+    listEmpty: 'لا توجد كتل مسماة معرفة.',
+    listSummary:
+      'كتل المستخدم: {user}  المراجع الخارجية: {xrefs}  الكتل التابعة: {dependent}  الكتل غير المسماة: {unnamed}',
+    keywords: {
+      yes: {
+        display: 'نعم(Y)',
+        local: 'نعم',
+        global: 'Yes'
+      },
+      no: {
+        display: 'لا(N)',
+        local: 'لا',
+        global: 'No'
+      },
+      convert: {
+        display: 'تحويل إلى كتلة(C)',
+        local: 'تحويل',
+        global: 'Convert'
+      },
+      retain: {
+        display: 'الاحتفاظ(R)',
+        local: 'الاحتفاظ',
+        global: 'Retain'
+      },
+      delete: {
+        display: 'حذف(D)',
+        local: 'حذف',
+        global: 'Delete'
+      }
+    }
+  },
   bsearch: {
     unsupported:
       'لا يمكن مطابقة أي من الكائنات المحددة (المدعوم: الخطوط والأقواس والدوائر والخطوط المتعددة والقطوع الناقصة والمنحنيات والنصوص والنصوص المتعددة ومراجع الكتل).',
@@ -2988,5 +3139,119 @@ export default {
     needTwo: 'حدد كيانَي نص أو نص متعدد الأسطر على الأقل للدمج.',
     mergeFailed: 'تعذّر دمج كيانات النص المحددة.',
     eraseFailed: 'تعذّر مسح كل كيانات النص المصدر. تم إلغاء الدمج.'
+  },
+  refedit: {
+    noBlockReference: 'لم يتم تحديد كتلة أو مرجع خارجي.',
+    alreadyActive: 'جلسة تحرير المرجع نشطة بالفعل.',
+    minsert: 'لا يمكن تحرير كتلة إدخال متعدد (MINSERT) في المكان.',
+    xrefUnsupported:
+      'تحرير المرجع الخارجي "{name}" في المكان غير مدعوم.',
+    reserved: 'لا يمكن تحرير الكتلة المحجوزة أو المجهولة "{name}".',
+    missing: 'لم يتم العثور على الكتلة "{name}".',
+    enterFailed: 'تعذّر بدء جلسة تحرير المرجع.',
+    started:
+      'جارٍ تحرير المرجع "{name}". استخدم REFCLOSE عند الانتهاء.',
+    nestingLevel: 'حدد مستوى التداخل',
+    nestingCurrent: 'المرجع الحالي: {name}',
+    displayAttdef: 'هل تريد عرض تعريفات السمات للتحرير؟',
+    selectionMethod: 'أدخل طريقة تحديد الكائنات',
+    selectNested: 'حدد الكائنات المتداخلة',
+    nestedNone: 'لم يتم تحديد كائنات متداخلة من المرجع.',
+    keywords: {
+      ok: { display: 'موافق', local: 'موافق', global: 'OK' },
+      next: { display: 'التالي(N)', local: 'التالي', global: 'Next' },
+      all: { display: 'الكل(A)', local: 'الكل', global: 'All' },
+      nested: { display: 'متداخل(N)', local: 'متداخل', global: 'Nested' },
+      yes: { display: 'نعم(Y)', local: 'نعم', global: 'Yes' },
+      no: { display: 'لا(N)', local: 'لا', global: 'No' }
+    }
+  },
+  refclose: {
+    notActive: 'لا توجد جلسة تحرير مرجع نشطة.',
+    prompt: 'أدخل خيارًا لحفظ تغييرات المرجع أو تجاهلها',
+    saved: 'تم حفظ التغييرات على المرجع "{name}".',
+    discarded: 'تم تجاهل التغييرات على المرجع "{name}".',
+    circularRef:
+      'لا يمكن أن تحتوي الكتلة على مرجع إلى نفسها ("{name}"). لم تُحفظ التغييرات.',
+    missing: 'لم يتم العثور على الكتلة "{name}". انتهت جلسة تحرير المرجع.',
+    wrongDatabase:
+      'جلسة تحرير المرجع تنتمي إلى رسم آخر ولا يمكن حفظها هنا.',
+    keywords: {
+      save: { display: 'حفظ(S)', local: 'حفظ', global: 'Save' },
+      discard: { display: 'تجاهل(D)', local: 'تجاهل', global: 'Discard' }
+    }
+  },
+  refset: {
+    notActive: 'لا توجد جلسة تحرير مرجع نشطة.',
+    prompt: 'أدخل خيارًا لنقل الكائنات إلى مجموعة العمل أو منها',
+    selectAdd: 'حدد الكائنات لإضافتها إلى مجموعة العمل',
+    selectRemove: 'حدد الكائنات لإزالتها من مجموعة العمل',
+    added: 'تمت إضافة {count} كائن(ات) إلى مجموعة العمل.',
+    removed: 'تمت إزالة {count} كائن(ات) من مجموعة العمل.',
+    keywords: {
+      add: { display: 'إضافة(A)', local: 'إضافة', global: 'Add' },
+      remove: { display: 'إزالة(R)', local: 'إزالة', global: 'Remove' }
+    }
+  },
+  bedit: {
+    blockName: 'أدخل اسم الكتلة أو [?]:',
+    alreadyActive: 'محرر الكتل مفتوح بالفعل.',
+    opened: 'يتم تحرير الكتلة "{name}" في محرر الكتل.',
+    listEmpty: 'لم يتم العثور على تعريفات كتل للمستخدم.',
+    listSummary:
+      'الكتل المعرّفة: {user} مستخدم، {xrefs} مراجع خارجية، {dependent} تابعة، {unnamed} غير مسماة',
+    error: {
+      active: 'محرر الكتل مفتوح بالفعل.',
+      missing: 'لم يتم العثور على الكتلة "{name}".',
+      xref: 'لا يمكن تحرير المرجع الخارجي "{name}" في محرر الكتل.',
+      reserved: 'لا يمكن تحرير الكتلة المحجوزة أو المجهولة "{name}".',
+      invalid: 'اسم كتلة غير صالح "{name}".',
+      empty: 'لا يمكن أن يكون اسم الكتلة فارغًا.',
+      locked: 'محرر الكتل مقفل (BLOCKEDITLOCK).',
+      refedit:
+        'أغلق جلسة تحرير المرجع في المكان قبل استخدام BEDIT.'
+    }
+  },
+  bsave: {
+    notActive: 'محرر الكتل غير نشط.',
+    saved: 'تم حفظ تعريف الكتلة "{name}".',
+    error: {
+      inactive: 'محرر الكتل غير نشط.',
+      missing: 'لم يتم العثور على تعريف الكتلة.',
+      wrongDatabase: 'جلسة محرر الكتل تنتمي إلى رسم آخر.',
+      locked: 'محرر الكتل مقفل (BLOCKEDITLOCK).',
+      refedit: 'جلسة تحرير مرجع نشطة.'
+    }
+  },
+  bsaveas: {
+    notActive: 'محرر الكتل غير نشط.',
+    blockName: 'أدخل اسم الكتلة الجديد:',
+    saved: 'تم حفظ تعريف الكتلة باسم "{name}".',
+    error: {
+      inactive: 'محرر الكتل غير نشط.',
+      missing: 'لم يتم العثور على تعريف الكتلة.',
+      wrongDatabase: 'جلسة محرر الكتل تنتمي إلى رسم آخر.',
+      xref: 'لا يمكن استخدام اسم المرجع الخارجي "{name}".',
+      reserved: 'لا يمكن استخدام الاسم المحجوز أو المجهول "{name}".',
+      invalid: 'اسم كتلة غير صالح "{name}".',
+      empty: 'لا يمكن أن يكون اسم الكتلة فارغًا.',
+      exists: 'توجد كتلة باسم "{name}" بالفعل.'
+    }
+  },
+  bclose: {
+    notActive: 'محرر الكتل غير نشط.',
+    prompt: 'هل تريد حفظ التغييرات على تعريف الكتلة؟',
+    closed: 'تم إغلاق محرر الكتل للكتلة "{name}".',
+    saved: 'تم حفظ التغييرات على الكتلة "{name}" وإغلاق محرر الكتل.',
+    discarded: 'تم تجاهل التغييرات على الكتلة "{name}" وإغلاق محرر الكتل.',
+    error: {
+      inactive: 'محرر الكتل غير نشط.',
+      missing: 'لم يتم العثور على تعريف الكتلة.',
+      wrongDatabase: 'جلسة محرر الكتل تنتمي إلى رسم آخر.'
+    },
+    keywords: {
+      save: { display: 'حفظ(S)', local: 'حفظ', global: 'Save' },
+      discard: { display: 'تجاهل(D)', local: 'تجاهل', global: 'Discard' }
+    }
   }
 }

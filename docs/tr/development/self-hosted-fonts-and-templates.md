@@ -10,7 +10,7 @@ Bu kılavuz, yazı tiplerini ve DWG/DXF şablonlarını kendi sunucunuzda nasıl
 
 **cad viewer**, yazı tiplerini ve şablonları yüklemek için belirli bir dizin yapısı bekler. Bu yapıyı izleyerek, [GitHub'daki varsayılan sunucuyu](https://github.com/mlightcad/cad-data/) kullanmak yerine kendi yazı tiplerinizi ve şablonlarınızı barındırabilirsiniz.
 
-Yazı tiplerini ve şablonları [cad-data](https://github.com/mlightcad/cad-data) paketinin yerel bir kopyasından (git alt modülü) sunan ve hem canlı görüntüleyicide hem de başsız CLI'da `baseUrl` ayarlayan çalışan bir Next.js örneği için [cad-viewer-nextjs-demo](https://github.com/mlightcad/cad-viewer-nextjs-demo) sayfasına bakın.
+Yazı tiplerini ve şablonları [cad-data](https://github.com/mlightcad/cad-data) paketinin yerel bir kopyasından (git alt modülü) sunan ve hem canlı görüntüleyicide hem de başsız CLI'da `baseUrl` ayarlayan çalışan bir Next.js örneği için [cad-viewer-nextjs-demo](https://github.com/mlightcad/mlightcad-nextjs-demo) sayfasına bakın.
 
 ## Dizin Yapısı
 
@@ -166,6 +166,41 @@ await AcApDocManager.instance.loadFonts(['My Custom Font'])
 // Or load default fonts (includes your new font if it's in the list)
 await AcApDocManager.instance.loadDefaultFonts()
 ```
+
+## Başsız HTML dışa aktarıcı (`fontsDir` / `fontsMode`) {#headless-html-exporter}
+
+Node paketi `@mlightcad/cad-html-exporter`, yazı tiplerini CDN yerine **yerel** bir kitaplıktan yükleyebilir. `fontsDir` değerini aşağıdakilerden birine yönlendirin:
+
+- `.shx` / `.ttf` / `.otf` / `.woff` / `.woff2` yazı tipi dosyaları içeren bir klasör
+- ayrıca `fonts.json` içeren aynı klasör (katalog takma adları uygulanır)
+- bir [cad-data](https://github.com/mlightcad/cad-data) ödeme dizini (yüzler `fonts/` altında)
+
+Varsayılan olarak yüklenemeyen bir yazı tipi yalnızca günlüğe yazılır ve çizimin geri kalanı dışa aktarılmaya devam eder. Tamamen çevrimdışı ve eksiksiz dışa aktarma için `fontsMode: 'strict-offline'` ayarlayın:
+
+- `fontsDir` zorunludur; `fontsUrl` yok sayılır; CDN veya GitHub raw katalog isteği yapılmaz
+- eksik veya okunamayan yazı tipleri `AcExHtmlFontError` fırlatır ve `missingFonts` / `unreadableFonts` ile listelenir
+- başlangıçta süreç yazı tipi önbelleği temizlenir, böylece önceki dışa aktarmalar eksik bir dosyayı gizlemez
+
+```typescript
+import {
+  AcExHtmlFontError,
+  exportFileToHtml
+} from '@mlightcad/cad-html-exporter'
+
+try {
+  await exportFileToHtml('drawing.dwg', 'drawing.html', {
+    fontsDir: '/path/to/cad-data', // veya .../cad-data/fonts
+    fontsMode: 'strict-offline'
+  })
+} catch (error) {
+  if (error instanceof AcExHtmlFontError) {
+    console.error(error.code, error.missingFonts, error.unreadableFonts)
+  }
+  throw error
+}
+```
+
+Paket CLI örneğinde: `--fonts-dir <path> --fonts-strict-offline`. Dizin düzenleri için `@mlightcad/cad-html-exporter` README dosyasına bakın.
 
 ## Şablon Yönetimi
 

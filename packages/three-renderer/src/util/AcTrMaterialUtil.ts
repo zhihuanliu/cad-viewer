@@ -3,16 +3,26 @@ import * as THREE from 'three'
 import { getMaterialRuntimeUserData } from './AcTrObjectUserData.js'
 
 /**
+ * Built-in selection highlight when `SELECTIONEFFECTCOLOR` is `0`.
+ *
+ * AutoCAD's "built-in glow" is a fluorescent cyan; do not use ACI 164
+ * (palette blue) for the default.
+ */
+export const BUILTIN_HIGHLIGHT_SELECT_COLOR = 0x08e8de
+
+/**
  * Selection highlight color.
  *
- * Replace with a system-variable-driven value when CAD sysvars are wired in.
+ * Driven by `SELECTIONEFFECTCOLOR` via {@link acTrSetHighlightSelectColor}.
  */
-export const HIGHLIGHT_SELECT_COLOR = new THREE.Color(0x08e8de)
+export const HIGHLIGHT_SELECT_COLOR = new THREE.Color(
+  BUILTIN_HIGHLIGHT_SELECT_COLOR
+)
 
 /**
  * Hover highlight color.
  *
- * Replace with a system-variable-driven value when CAD sysvars are wired in.
+ * Not yet tied to a system variable.
  */
 export const HIGHLIGHT_HOVER_COLOR = new THREE.Color(0x66fff8)
 
@@ -20,6 +30,20 @@ export const HIGHLIGHT_HOVER_COLOR = new THREE.Color(0x66fff8)
  * @deprecated Use {@link HIGHLIGHT_SELECT_COLOR} instead.
  */
 export const HIGHLIGHT_COLOR = HIGHLIGHT_SELECT_COLOR
+
+/**
+ * Updates the shared selection highlight colour used by batch shaders and
+ * unbatched highlight material clones.
+ *
+ * @param color - Packed RGB (`0xRRGGBB`) or a Three.js colour instance
+ */
+export function acTrSetHighlightSelectColor(color: number | THREE.Color): void {
+  if (color instanceof THREE.Color) {
+    HIGHLIGHT_SELECT_COLOR.copy(color)
+  } else {
+    HIGHLIGHT_SELECT_COLOR.set(color)
+  }
+}
 
 /**
  * Type for materials that have color property
@@ -37,6 +61,29 @@ type MaterialWithColor =
  * Type for materials that have uniforms property (shader materials)
  */
 type MaterialWithUniforms = THREE.ShaderMaterial
+
+/**
+ * True when the material carries gradient hatch start/end colour uniforms.
+ *
+ * Those colours come from the hatch definition (packed RGB), not from the
+ * entity/layer ACI swatch. ByLayer / ACI-7 / canvas-foreground repaints must
+ * not flatten `u_startColor`/`u_endColor` to a single theme colour.
+ */
+export function actrMaterialHasGradientColorUniforms(
+  material: THREE.Material
+): boolean {
+  if (!('uniforms' in material) || material.uniforms == null) {
+    return false
+  }
+  const uniforms = material.uniforms as Record<
+    string,
+    { value?: unknown } | undefined
+  >
+  return (
+    uniforms.u_startColor?.value instanceof THREE.Color &&
+    uniforms.u_endColor?.value instanceof THREE.Color
+  )
+}
 
 /**
  * @internal
@@ -117,6 +164,7 @@ export class AcTrMaterialUtil {
   private static cloneSingleMaterial(material: THREE.Material) {
     const clonedMaterial = material.clone()
     this.resetRuntimeShaderState(clonedMaterial)
+    this.preserveSharedShaderUniforms(material, clonedMaterial)
     return clonedMaterial
   }
 
@@ -135,5 +183,29 @@ export class AcTrMaterialUtil {
     material.customProgramCacheKey =
       THREE.Material.prototype.customProgramCacheKey
     material.needsUpdate = true
+  }
+
+  /**
+   * Re-binds uniforms that must stay shared across style-cache materials and
+   * their batch-owned clones.
+   *
+   * `THREE.ShaderMaterial.clone()` deep-copies uniform bags via
+   * `UniformsUtils.clone`, which freezes line-pattern LOD / hatch thickness at
+   * the zoom value present when the batch created its private material.
+   */
+  private static preserveSharedShaderUniforms(
+    source: THREE.Material,
+    cloned: THREE.Material
+  ) {
+    if (
+      !this.hasUniformsProperty(source) ||
+      !this.hasUniformsProperty(cloned)
+    ) {
+      return
+    }
+    const sourceZoom = source.uniforms.u_cameraZoom
+    if (sourceZoom && cloned.uniforms.u_cameraZoom) {
+      cloned.uniforms.u_cameraZoom = sourceZoom
+    }
   }
 }

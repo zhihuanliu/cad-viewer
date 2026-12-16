@@ -7,6 +7,19 @@ import { z } from 'zod'
 
 import { toolResultToMcpContent } from './toolResult.js'
 
+/**
+ * MCP-only trigger prefix. MCP clients inject no agent prompt, so the tool
+ * description is the only signal the model has for deciding when to call it.
+ * Kept separate from the shared CAD_SCRIPT_API_SUMMARY so in-app CAD Agent
+ * prompts stay unchanged.
+ */
+const CAD_MCP_SCRIPT_TRIGGER =
+  'PRIMARY tool for ALL tasks about an opened DXF/DWG drawing: whenever the ' +
+  'user asks to inspect, analyze, measure, count, list, find, summarize, or ' +
+  'edit anything in the drawing, you MUST run a cad.* script here instead of ' +
+  'answering from raw file contents or guessing. Call open_drawing first if ' +
+  'no drawing is loaded.\n\n'
+
 const visibleField = z
   .boolean()
   .optional()
@@ -79,7 +92,9 @@ export interface RegisterCadMcpToolsOptions {
  * Registers the script-first CAD tool surface on an MCP server.
  *
  * Tools:
- * - `open_drawing` — document lifecycle (not part of agent-core catalog)
+ * - `open_drawing` — document lifecycle, MCP-specific (browser visibility,
+ *   local path / URL). The agent-core catalog has its own opt-in `new_drawing`
+ *   tool for in-page hosts; MCP does not opt in so the two never collide.
  * - `execute_cad_script` — same catalog tool as the in-app CAD Agent / Script
  *   panel on both cad-simple-viewer and cad-viewer hosts
  *
@@ -110,7 +125,7 @@ export function registerCadMcpTools(
     'open_drawing',
     {
       description:
-        'Open a DXF/DWG drawing (local path or http(s) URL), or omit path to create a blank ISO template. Call before editing an existing file. Drawing ops use execute_cad_script. Pass visible=true when the user should see the browser/drawing; omit or false for headless (auto-closes after idle).',
+        'ALWAYS call this tool first when the user asks to open, view, inspect, analyze, read, measure, or extract information from a DXF/DWG drawing (local path or http(s) URL), or provides a .dwg/.dxf file to look at. Without it the drawing is not loaded and no drawing script can run. Omit path to create a blank ISO template. Call before editing an existing file. Drawing ops use execute_cad_script. Pass visible=true when the user should see the browser/drawing; omit or false for headless (auto-closes after idle).',
       inputSchema: openDrawingInputSchema
     },
     async input => {
@@ -143,8 +158,8 @@ export function registerCadMcpTools(
   register(
     'execute_cad_script',
     {
-      // MCP clients get no agent prompt, so the redraw spec rides along here.
-      description: `${CAD_SCRIPT_API_SUMMARY}\n\n${CAD_REDRAW_SPEC_SUMMARY}`,
+      // MCP clients get no agent prompt, so the trigger and redraw spec ride along here.
+      description: `${CAD_MCP_SCRIPT_TRIGGER}${CAD_SCRIPT_API_SUMMARY}\n\n${CAD_REDRAW_SPEC_SUMMARY}`,
       inputSchema: executeCadScriptInputSchema
     },
     async input => {

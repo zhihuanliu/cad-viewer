@@ -4,10 +4,17 @@ import type { AcPdfColorMode } from '@mlightcad/pdf-renderer'
  * Model-space page framing for PDF export.
  *
  * - `display` — fit the live viewport (on-screen view). Needs a host view;
- *   headless exporters fall back to `extents`.
- * - `extents` — fit drawable geometry in the current space.
+ *   headless exporters fall back to `smart`.
+ * - `extents` — true union of drawable geometry in the current space
+ *   (AutoCAD Extents). Outliers stay in the box.
+ * - `smart` — outlier-aware dominant cluster (default). Matches the former
+ *   misnamed `extents` behaviour.
+ *
+ * Paper-space pages always ignore this option and use each layout's plot
+ * settings (paper size / rotation / margins). When the page-setup sheet does
+ * not cover the title block, the sheet is fitted onto that plot paper.
  */
-export type AcExPdfModelSpaceFit = 'display' | 'extents'
+export type AcExPdfModelSpaceFit = 'display' | 'extents' | 'smart'
 
 /**
  * How MTEXT/TEXT are painted in the PDF.
@@ -33,8 +40,9 @@ export type AcExPdfColorMode = AcPdfColorMode
  */
 export interface AcExPdfExportOptions {
   /**
-   * How to frame model-space pages. Defaults to `'extents'`.
-   * Paper-space pages always use their own drawable extents / paper size.
+   * How to frame **model-space** pages only. Defaults to `'smart'`.
+   * Paper-space pages follow layout plot settings; title blocks that do not
+   * fit the page-setup sheet are scaled onto that plot paper.
    */
   modelSpaceFit?: AcExPdfModelSpaceFit
   /**
@@ -63,7 +71,7 @@ export interface AcExPdfExportOptions {
 export const ACEXPDF_DEFAULT_EXPORT_OPTIONS: Readonly<
   Required<AcExPdfExportOptions>
 > = Object.freeze({
-  modelSpaceFit: 'extents',
+  modelSpaceFit: 'smart',
   exportLayouts: true,
   exportEmptyLayouts: false,
   textMode: 'text',
@@ -80,8 +88,11 @@ export const ACEXPDF_DEFAULT_EXPORT_OPTIONS: Readonly<
 export function acexPdfResolveExportOptions(
   options: AcExPdfExportOptions = {}
 ): Required<AcExPdfExportOptions> {
+  const fit = options.modelSpaceFit
+  const modelSpaceFit: AcExPdfModelSpaceFit =
+    fit === 'display' || fit === 'extents' || fit === 'smart' ? fit : 'smart'
   return {
-    modelSpaceFit: options.modelSpaceFit === 'display' ? 'display' : 'extents',
+    modelSpaceFit,
     exportLayouts: options.exportLayouts !== false,
     exportEmptyLayouts: options.exportEmptyLayouts === true,
     textMode: options.textMode === 'vector' ? 'vector' : 'text',

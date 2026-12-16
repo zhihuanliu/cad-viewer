@@ -1555,7 +1555,8 @@ export default {
     invalidScale: 'Faktor měřítka musí být větší než 0.',
     invalidBlockName: 'Neplatný název bloku.',
     blockNotFound: 'Blok nenalezen',
-    xrefNotAllowed: 'Nelze vložit externí referenci pomocí -INSERT.'
+    xrefNotAllowed: 'Nelze vložit externí referenci pomocí -INSERT.',
+    circularRef: 'Blok nemůže obsahovat odkaz na sebe ("{name}").'
   },
   xattach: {
     insertionPoint: 'Zadejte bod vložení:',
@@ -1565,6 +1566,113 @@ export default {
     unsupportedFile: 'Vyberte soubor DWG nebo DXF.',
     loading: 'Načítám externí referenci...',
     loadFailed: 'Nepodařilo se načíst vybraný soubor výkresu.'
+  },
+  clip: {
+    clippingOption: 'Zadejte možnost oříznutí',
+    noImage: 'Nebyl vybrán žádný rastr.',
+    noClipableObject:
+      'Nebyl vybrán žádný oříznutelný objekt. Vyberte rastr, blok nebo externí referenci.',
+    mixedSelection:
+      'V jednom příkazu CLIP nevybírejte současně rastry a vložené bloky/xrefy.',
+    noClippingBoundary: 'Na vybraných objektech nebyla nalezena ořezová hranice.',
+    deleteOldBoundary: 'Odstranit starou hranici?',
+    outsideMode:
+      'Režim vně — objekty vně hranice budou skryty. Zadejte ořezovou hranici',
+    insideMode:
+      'Režim uvnitř — objekty uvnitř hranice budou skryty. Zadejte ořezovou hranici',
+    firstCorner: 'Zadejte první roh:',
+    oppositeCorner: 'Zadejte protilehlý roh:',
+    firstPoint: 'Zadejte první bod:',
+    nextPoint: 'Zadejte další bod:',
+    nextPointOrEnter: 'Zadejte další bod nebo stisknutím Enter dokončete:',
+    needThreePoints: 'Mnohoúhelníková hranice vyžaduje alespoň tři body.',
+    selectPolyline: 'Vyberte křivku:',
+    rejectPolyline: 'Je vyžadována křivka.',
+    invalidPolyline:
+      'Křivka musí obsahovat pouze přímé úseky a mít alespoň tři vrcholy.',
+    invalidRectangle: 'Dva rohy musí tvořit obdélník s nenulovou plochou.',
+    invalidBoundary:
+      'Na vybraném rastru se nepodařilo vytvořit platnou ořezovou hranici.',
+    keywords: {
+      on: { display: 'Zapnuto(ON)', local: 'Zapnuto', global: 'ON' },
+      off: { display: 'Vypnuto(OFF)', local: 'Vypnuto', global: 'OFF' },
+      delete: { display: 'Odstranit(D)', local: 'Odstranit', global: 'Delete' },
+      new: { display: 'Nová hranice(N)', local: 'Nová', global: 'New' },
+      select: { display: 'Vybrat křivku(S)', local: 'Vybrat', global: 'Select' },
+      polygonal: {
+        display: 'Mnohoúhelník(P)',
+        local: 'Mnohoúhelník',
+        global: 'Polygonal'
+      },
+      rectangular: {
+        display: 'Obdélník(R)',
+        local: 'Obdélník',
+        global: 'Rectangular'
+      },
+      invert: { display: 'Invertovat ořez(I)', local: 'Invertovat', global: 'Invert' },
+      yes: { display: 'Ano(Y)', local: 'Ano', global: 'Yes' },
+      no: { display: 'Ne(N)', local: 'Ne', global: 'No' }
+    }
+  },
+  xclip: {
+    clippingOption: 'Zadejte možnost oříznutí',
+    noBlockReference: 'Nebyl vybrán blok ani externí reference.',
+    noClippingBoundary: 'U vybraných objektů nebyla nalezena ořezávací hranice.',
+    deleteOldBoundary: 'Odstranit staré hranice?',
+    outsideMode:
+      'Režim vně — objekty mimo hranici budou skryty. Zadejte ořezávací hranici',
+    insideMode:
+      'Režim uvnitř — objekty uvnitř hranice budou skryty. Zadejte ořezávací hranici',
+    firstCorner: 'Zadejte první roh:',
+    oppositeCorner: 'Zadejte protilehlý roh:',
+    firstPoint: 'Zadejte první bod:',
+    nextPoint: 'Zadejte další bod:',
+    nextPointOrEnter: 'Zadejte další bod nebo stisknutím Enter dokončete:',
+    needThreePoints: 'Polygonální hranice vyžaduje alespoň tři body.',
+    selectPolyline: 'Vyberte křivku:',
+    rejectPolyline: 'Je vyžadována křivka.',
+    invalidPolyline:
+      'Křivka musí být uzavřená, smí obsahovat pouze přímé segmenty a musí mít alespoň tři vrcholy.',
+    invalidRectangle: 'Dva rohy musí definovat obdélník s nenulovou plochou.',
+    frontClipPoint: 'Zadejte přední ořezávací bod nebo',
+    backClipPoint: 'Zadejte zadní ořezávací bod nebo',
+    clipDistance: 'Zadejte vzdálenost od hranice:',
+    keywords: {
+      on: { display: 'Zapnout(ON)', local: 'Zapnout', global: 'ON' },
+      off: { display: 'Vypnout(OFF)', local: 'Vypnout', global: 'OFF' },
+      clipdepth: {
+        display: 'Hloubka ořezu(C)',
+        local: 'Hloubka ořezu',
+        global: 'Clipdepth'
+      },
+      delete: { display: 'Odstranit(D)', local: 'Odstranit', global: 'Delete' },
+      polyline: { display: 'Křivka(P)', local: 'Křivka', global: 'Polyline' },
+      new: { display: 'Nová hranice(N)', local: 'Nová', global: 'New' },
+      select: { display: 'Vybrat křivku(S)', local: 'Vybrat', global: 'Select' },
+      polygonal: {
+        display: 'Polygonální(P)',
+        local: 'Polygonální',
+        global: 'Polygonal'
+      },
+      rectangular: {
+        display: 'Obdélníková(R)',
+        local: 'Obdélníková',
+        global: 'Rectangular'
+      },
+      invert: {
+        display: 'Invertovat ořez(I)',
+        local: 'Invertovat',
+        global: 'Invert'
+      },
+      distance: {
+        display: 'Vzdálenost(D)',
+        local: 'Vzdálenost',
+        global: 'Distance'
+      },
+      remove: { display: 'Odebrat(R)', local: 'Odebrat', global: 'Remove' },
+      yes: { display: 'Ano(Y)', local: 'Ano', global: 'Yes' },
+      no: { display: 'Ne(N)', local: 'Ne', global: 'No' }
+    }
   },
   point: {
     point: 'Zadejte bod'
@@ -2083,6 +2191,7 @@ export default {
     background: 'Barva pozadí',
     initialView: 'Počáteční pohled při otevření HTML',
     viewerMode: 'Režim offline prohlížeče',
+    enable3DNavigation: 'Povolit 3D navigaci v exportovaném HTML',
     chunkSizeMiB: 'Velikost části v MiB (vícesouborový balíček)',
     compressChunks: 'Komprimovat části (vícesouborový balíček)',
     keywords: {
@@ -2159,6 +2268,11 @@ export default {
         display: 'Zobrazení(D)',
         local: 'Zobrazení',
         global: 'Display'
+      },
+      smart: {
+        display: 'Chytrý(S)',
+        local: 'Chytrý',
+        global: 'Smart'
       },
       text: {
         display: 'Text(T)',
@@ -2695,6 +2809,48 @@ export default {
       'Ve výběru nebyla nalezena žádná šrafa (jsou potřeba pravidelné rovnoběžné čáry a čáry, které je ohraničují).',
     summary: 'Převedeno {count} šraf ({patterns}), nahrazeno {strokes} objektů.'
   },
+  block: {
+    blockName: 'Zadejte název bloku nebo [?]:',
+    redefine: 'Blok "{name}" již existuje. Předefinovat?',
+    basePoint: 'Zadejte základní bod vložení:',
+    annotative: 'Vytvořit anotační blok?',
+    mode: 'Zadejte režim převodu objektů',
+    noObjects: 'Nebyly vybrány žádné objekty.',
+    nameEmpty: 'Zadejte název bloku.',
+    nameInvalid: '"{name}" není platný název bloku.',
+    nameXref: 'Externí referenci "{name}" nelze předefinovat.',
+    circularRef: 'Blok nemůže obsahovat odkaz na sebe ("{name}").',
+    listEmpty: 'Nejsou definovány žádné pojmenované bloky.',
+    listSummary:
+      'Uživatelské bloky: {user}  Externí reference: {xrefs}  Závislé bloky: {dependent}  Nepojmenované bloky: {unnamed}',
+    keywords: {
+      yes: {
+        display: 'Ano(Y)',
+        local: 'Ano',
+        global: 'Yes'
+      },
+      no: {
+        display: 'Ne(N)',
+        local: 'Ne',
+        global: 'No'
+      },
+      convert: {
+        display: 'Převést na blok(C)',
+        local: 'Převést',
+        global: 'Convert'
+      },
+      retain: {
+        display: 'Zachovat(R)',
+        local: 'Zachovat',
+        global: 'Retain'
+      },
+      delete: {
+        display: 'Odstranit(D)',
+        local: 'Odstranit',
+        global: 'Delete'
+      }
+    }
+  },
   bsearch: {
     unsupported:
       'Žádný z vybraných objektů nelze porovnat (podporovány jsou úsečky, oblouky, kružnice, křivky, elipsy, spliny, text, odstavcový text a reference bloků).',
@@ -2904,5 +3060,122 @@ export default {
     mergeFailed: 'Vybrané texty nelze sloučit.',
     eraseFailed:
       'Nepodařilo se smazat všechny zdrojové texty. Sloučení bylo zrušeno.'
+  },
+  refedit: {
+    noBlockReference: 'Není vybrán blok ani externí reference.',
+    alreadyActive: 'Relace úpravy reference je již aktivní.',
+    minsert: 'Blok s vícenásobným vložením (MINSERT) nelze upravit na místě.',
+    xrefUnsupported:
+      'Úprava externí reference "{name}" na místě není podporována.',
+    reserved: 'Rezervovaný nebo anonymní blok "{name}" nelze upravit.',
+    missing: 'Blok "{name}" nebyl nalezen.',
+    enterFailed: 'Relaci úpravy reference se nepodařilo spustit.',
+    started:
+      'Upravuje se reference "{name}". Po dokončení použijte REFCLOSE.',
+    nestingLevel: 'Vyberte úroveň vnoření',
+    nestingCurrent: 'Aktuální reference: {name}',
+    displayAttdef: 'Zobrazit definice atributů pro úpravu?',
+    selectionMethod: 'Zadejte způsob výběru objektů',
+    selectNested: 'Vyberte vnořené objekty',
+    nestedNone: 'Z reference nebyly vybrány žádné vnořené objekty.',
+    keywords: {
+      ok: { display: 'OK', local: 'OK', global: 'OK' },
+      next: { display: 'Další(N)', local: 'Další', global: 'Next' },
+      all: { display: 'Vše(A)', local: 'Vše', global: 'All' },
+      nested: { display: 'Vnořené(N)', local: 'Vnořené', global: 'Nested' },
+      yes: { display: 'Ano(Y)', local: 'Ano', global: 'Yes' },
+      no: { display: 'Ne(N)', local: 'Ne', global: 'No' }
+    }
+  },
+  refclose: {
+    notActive: 'Není aktivní žádná relace úpravy reference.',
+    prompt: 'Zadejte možnost uložení nebo zahození změn reference',
+    saved: 'Změny reference "{name}" byly uloženy.',
+    discarded: 'Změny reference "{name}" byly zahozeny.',
+    circularRef:
+      'Blok nemůže obsahovat odkaz na sebe ("{name}"). Změny nebyly uloženy.',
+    missing: 'Blok „{name}“ nebyl nalezen. Relace úpravy reference skončila.',
+    wrongDatabase:
+      'Relace úpravy reference patří k jinému výkresu a zde ji nelze uložit.',
+    keywords: {
+      save: { display: 'Uložit(S)', local: 'Uložit', global: 'Save' },
+      discard: { display: 'Zahodit(D)', local: 'Zahodit', global: 'Discard' }
+    }
+  },
+  refset: {
+    notActive: 'Není aktivní žádná relace úpravy reference.',
+    prompt:
+      'Zadejte možnost přesunu objektů do pracovní sady nebo z pracovní sady',
+    selectAdd: 'Vyberte objekty k přidání do pracovní sady',
+    selectRemove: 'Vyberte objekty k odebrání z pracovní sady',
+    added: 'Do pracovní sady bylo přidáno {count} objektů.',
+    removed: 'Z pracovní sady bylo odebráno {count} objektů.',
+    keywords: {
+      add: { display: 'Přidat(A)', local: 'Přidat', global: 'Add' },
+      remove: { display: 'Odebrat(R)', local: 'Odebrat', global: 'Remove' }
+    }
+  },
+  bedit: {
+    blockName: 'Zadejte název bloku nebo [?]:',
+    alreadyActive: 'Editor bloků je již otevřen.',
+    opened: 'Blok "{name}" se upravuje v Editoru bloků.',
+    listEmpty: 'Nebyly nalezeny žádné uživatelské definice bloků.',
+    listSummary:
+      'Definované bloky: {user} uživatelských, {xrefs} externích referencí, {dependent} závislých, {unnamed} nepojmenovaných',
+    error: {
+      active: 'Editor bloků je již otevřen.',
+      missing: 'Blok "{name}" nebyl nalezen.',
+      xref: 'Externí referenci "{name}" nelze upravovat v Editoru bloků.',
+      reserved: 'Rezervovaný nebo anonymní blok "{name}" nelze upravit.',
+      invalid: 'Neplatný název bloku "{name}".',
+      empty: 'Název bloku nemůže být prázdný.',
+      locked: 'Editor bloků je uzamčen (BLOCKEDITLOCK).',
+      refedit:
+        'Před použitím BEDIT ukončete relaci úpravy reference na místě.'
+    }
+  },
+  bsave: {
+    notActive: 'Editor bloků není aktivní.',
+    saved: 'Definice bloku "{name}" byla uložena.',
+    error: {
+      inactive: 'Editor bloků není aktivní.',
+      missing: 'Definice bloku nebyla nalezena.',
+      wrongDatabase: 'Relace Editoru bloků patří jinému výkresu.',
+      locked: 'Editor bloků je uzamčen (BLOCKEDITLOCK).',
+      refedit: 'Relace úpravy reference je aktivní.'
+    }
+  },
+  bsaveas: {
+    notActive: 'Editor bloků není aktivní.',
+    blockName: 'Zadejte nový název bloku:',
+    saved: 'Definice bloku byla uložena jako "{name}".',
+    error: {
+      inactive: 'Editor bloků není aktivní.',
+      missing: 'Definice bloku nebyla nalezena.',
+      wrongDatabase: 'Relace Editoru bloků patří jinému výkresu.',
+      xref: 'Název externí reference "{name}" nelze použít.',
+      reserved: 'Rezervovaný nebo anonymní název "{name}" nelze použít.',
+      invalid: 'Neplatný název bloku "{name}".',
+      empty: 'Název bloku nemůže být prázdný.',
+      exists: 'Blok s názvem "{name}" již existuje.'
+    }
+  },
+  bclose: {
+    notActive: 'Editor bloků není aktivní.',
+    prompt: 'Uložit změny definice bloku?',
+    closed: 'Editor bloků pro blok "{name}" byl uzavřen.',
+    saved:
+      'Změny bloku "{name}" byly uloženy a Editor bloků byl zavřen.',
+    discarded:
+      'Změny bloku "{name}" byly zahozeny a Editor bloků byl zavřen.',
+    error: {
+      inactive: 'Editor bloků není aktivní.',
+      missing: 'Definice bloku nebyla nalezena.',
+      wrongDatabase: 'Relace Editoru bloků patří jinému výkresu.'
+    },
+    keywords: {
+      save: { display: 'Uložit(S)', local: 'Uložit', global: 'Save' },
+      discard: { display: 'Zahodit(D)', local: 'Zahodit', global: 'Discard' }
+    }
   }
 }

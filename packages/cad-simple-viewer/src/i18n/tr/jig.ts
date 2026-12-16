@@ -1661,7 +1661,8 @@ export default {
     invalidScale: 'Ölçek faktörü 0 dan büyük olmalıdır.',
     invalidBlockName: 'Geçersiz blok adı.',
     blockNotFound: 'Blok bulunamadı',
-    xrefNotAllowed: 'Harici referans -INSERT ile eklenemez.'
+    xrefNotAllowed: 'Harici referans -INSERT ile eklenemez.',
+    circularRef: 'Bir blok kendine başvuru içeremez ("{name}").'
   },
   xattach: {
     insertionPoint: 'Ekleme noktasını belirtin:',
@@ -1671,6 +1672,114 @@ export default {
     unsupportedFile: 'Lütfen bir DWG veya DXF dosyası seçin.',
     loading: 'Harici referans yükleniyor...',
     loadFailed: 'Seçilen çizim dosyası okunamadı.'
+  },
+  clip: {
+    clippingOption: 'Kırpma seçeneğini girin',
+    noImage: 'Görüntü seçilmedi.',
+    noClipableObject:
+      'Kırpılabilir nesne seçilmedi. Bir görüntü, blok veya harici başvuru seçin.',
+    mixedSelection:
+      'Aynı CLIP içinde görüntüleri ve blok/harici başvuruları birlikte seçmeyin.',
+    noClippingBoundary: 'Seçili nesnelerde kırpma sınırı bulunamadı.',
+    deleteOldBoundary: 'Eski sınır silinsin mi?',
+    outsideMode:
+      'Dış mod — sınırın dışındaki nesneler gizlenir. Kırpma sınırını belirtin',
+    insideMode:
+      'İç mod — sınırın içindeki nesneler gizlenir. Kırpma sınırını belirtin',
+    firstCorner: 'İlk köşe noktasını belirtin:',
+    oppositeCorner: 'Karşı köşe noktasını belirtin:',
+    firstPoint: 'İlk noktayı belirtin:',
+    nextPoint: 'Sonraki noktayı belirtin:',
+    nextPointOrEnter: 'Sonraki noktayı belirtin veya bitirmek için Enter tuşuna basın:',
+    needThreePoints: 'Çokgen sınır için en az üç nokta gerekir.',
+    selectPolyline: 'Poliçizgiyi seçin:',
+    rejectPolyline: 'Poliçizgi gerekli.',
+    invalidPolyline:
+      'Poliçizgi yalnızca düz çizgi parçalarından oluşmalı ve en az üç köşesi olmalıdır.',
+    invalidRectangle: 'İki köşe alanlı bir dikdörtgen tanımlamalıdır.',
+    invalidBoundary:
+      'Seçili görüntü(ler) üzerinde geçerli bir kırpma sınırı oluşturulamadı.',
+    keywords: {
+      on: { display: 'Açık(ON)', local: 'Açık', global: 'ON' },
+      off: { display: 'Kapalı(OFF)', local: 'Kapalı', global: 'OFF' },
+      delete: { display: 'Sil(D)', local: 'Sil', global: 'Delete' },
+      new: { display: 'Yeni sınır(N)', local: 'Yeni', global: 'New' },
+      select: { display: 'Poliçizgi seç(S)', local: 'Seç', global: 'Select' },
+      polygonal: { display: 'Çokgen(P)', local: 'Çokgen', global: 'Polygonal' },
+      rectangular: {
+        display: 'Dikdörtgen(R)',
+        local: 'Dikdörtgen',
+        global: 'Rectangular'
+      },
+      invert: { display: 'Kırpmayı ters çevir(I)', local: 'Ters çevir', global: 'Invert' },
+      yes: { display: 'Evet(Y)', local: 'Evet', global: 'Yes' },
+      no: { display: 'Hayır(N)', local: 'Hayır', global: 'No' }
+    }
+  },
+  xclip: {
+    clippingOption: 'Kırpma seçeneğini girin',
+    noBlockReference: 'Blok veya harici başvuru seçilmedi.',
+    noClippingBoundary: 'Seçili nesnelerde kırpma sınırı bulunamadı.',
+    deleteOldBoundary: 'Eski sınır(lar) silinsin mi?',
+    outsideMode:
+      'Dış mod — sınırın dışındaki nesneler gizlenir. Kırpma sınırını belirtin',
+    insideMode:
+      'İç mod — sınırın içindeki nesneler gizlenir. Kırpma sınırını belirtin',
+    firstCorner: 'İlk köşe noktasını belirtin:',
+    oppositeCorner: 'Karşı köşe noktasını belirtin:',
+    firstPoint: 'İlk noktayı belirtin:',
+    nextPoint: 'Sonraki noktayı belirtin:',
+    nextPointOrEnter:
+      'Sonraki noktayı belirtin veya bitirmek için Enter tuşuna basın:',
+    needThreePoints: 'Çokgen sınır için en az üç nokta gerekir.',
+    selectPolyline: 'Poliçizgiyi seçin:',
+    rejectPolyline: 'Bir poliçizgi gerekli.',
+    invalidPolyline:
+      'Poliçizgi kapalı olmalı, yalnızca düz çizgi segmentleri içermeli ve en az üç köşesi olmalıdır.',
+    invalidRectangle: 'İki köşe, alanı olan bir dikdörtgen tanımlamalıdır.',
+    frontClipPoint: 'Ön kırpma noktasını belirtin veya',
+    backClipPoint: 'Arka kırpma noktasını belirtin veya',
+    clipDistance: 'Sınırdan uzaklığı belirtin:',
+    keywords: {
+      on: { display: 'Açık(ON)', local: 'Açık', global: 'ON' },
+      off: { display: 'Kapalı(OFF)', local: 'Kapalı', global: 'OFF' },
+      clipdepth: {
+        display: 'Kırpma derinliği(C)',
+        local: 'Kırpma derinliği',
+        global: 'Clipdepth'
+      },
+      delete: { display: 'Sil(D)', local: 'Sil', global: 'Delete' },
+      polyline: {
+        display: 'Poliçizgi(P)',
+        local: 'Poliçizgi',
+        global: 'Polyline'
+      },
+      new: { display: 'Yeni sınır(N)', local: 'Yeni', global: 'New' },
+      select: {
+        display: 'Poliçizgi seç(S)',
+        local: 'Seç',
+        global: 'Select'
+      },
+      polygonal: {
+        display: 'Çokgen(P)',
+        local: 'Çokgen',
+        global: 'Polygonal'
+      },
+      rectangular: {
+        display: 'Dikdörtgen(R)',
+        local: 'Dikdörtgen',
+        global: 'Rectangular'
+      },
+      invert: {
+        display: 'Kırpmayı ters çevir(I)',
+        local: 'Ters çevir',
+        global: 'Invert'
+      },
+      distance: { display: 'Uzaklık(D)', local: 'Uzaklık', global: 'Distance' },
+      remove: { display: 'Kaldır(R)', local: 'Kaldır', global: 'Remove' },
+      yes: { display: 'Evet(Y)', local: 'Evet', global: 'Yes' },
+      no: { display: 'Hayır(N)', local: 'Hayır', global: 'No' }
+    }
   },
   point: {
     point: 'Bir nokta belirtin'
@@ -2191,6 +2300,7 @@ export default {
     background: 'Arka plan rengi',
     initialView: 'HTML açılırken başlangıç görünümü',
     viewerMode: 'Çevrimdışı görüntüleyici modu',
+    enable3DNavigation: 'Dışa aktarılan HTML içinde 3B gezinmeyi etkinleştir',
     chunkSizeMiB: 'Parça boyutu (MiB, çok dosyalı paket)',
     compressChunks: 'Parçaları sıkıştır (çok dosyalı paket)',
     keywords: {
@@ -2267,6 +2377,11 @@ export default {
         display: 'Görüntü(G)',
         local: 'Görüntü',
         global: 'Display'
+      },
+      smart: {
+        display: 'Akıllı(S)',
+        local: 'Akıllı',
+        global: 'Smart'
       },
       text: {
         display: 'Metin(M)',
@@ -2806,6 +2921,48 @@ export default {
     summary:
       '{count} tarama dönüştürüldü ({patterns}); {strokes} nesne değiştirildi.'
   },
+  block: {
+    blockName: 'Blok adını girin veya [?]:',
+    redefine: '"{name}" bloğu zaten var. Yeniden tanımlansın mı?',
+    basePoint: 'Ekleme taban noktasını belirtin:',
+    annotative: 'Açıklamalı blok oluşturulsun mu?',
+    mode: 'Nesne dönüştürme modunu girin',
+    noObjects: 'Hiçbir nesne seçilmedi.',
+    nameEmpty: 'Bir blok adı girin.',
+    nameInvalid: '"{name}" geçerli bir blok adı değil.',
+    nameXref: '"{name}" dış referansı yeniden tanımlanamaz.',
+    circularRef: 'Bir blok kendine başvuru içeremez ("{name}").',
+    listEmpty: 'Adlandırılmış blok tanımlanmamış.',
+    listSummary:
+      'Kullanıcı Blokları: {user}  Dış Referanslar: {xrefs}  Bağımlı Bloklar: {dependent}  Adsız Bloklar: {unnamed}',
+    keywords: {
+      yes: {
+        display: 'Evet(Y)',
+        local: 'Evet',
+        global: 'Yes'
+      },
+      no: {
+        display: 'Hayır(N)',
+        local: 'Hayır',
+        global: 'No'
+      },
+      convert: {
+        display: 'Bloğa dönüştür(C)',
+        local: 'Dönüştür',
+        global: 'Convert'
+      },
+      retain: {
+        display: 'Koru(R)',
+        local: 'Koru',
+        global: 'Retain'
+      },
+      delete: {
+        display: 'Sil(D)',
+        local: 'Sil',
+        global: 'Delete'
+      }
+    }
+  },
   bsearch: {
     unsupported:
       'Seçili nesnelerin hiçbiri eşleştirilemiyor (çizgi, yay, daire, çoklu çizgi, elips, spline, metin, çok satırlı metin ve blok referansları desteklenir).',
@@ -3018,5 +3175,123 @@ export default {
       'Birleştirmek için en az iki metin veya çoklu metin nesnesi seçin.',
     mergeFailed: 'Seçili metin nesneleri birleştirilemedi.',
     eraseFailed: 'Kaynak metinlerin tümü silinemedi. Birleştirme iptal edildi.'
+  },
+  refedit: {
+    noBlockReference: 'Blok veya harici başvuru seçilmedi.',
+    alreadyActive: 'Bir başvuru düzenleme oturumu zaten etkin.',
+    minsert: 'Çoklu ekleme (MINSERT) bloğu yerinde düzenlenemez.',
+    xrefUnsupported:
+      'Harici başvuru "{name}" için yerinde düzenleme desteklenmiyor.',
+    reserved: 'Ayrılmış veya anonim blok "{name}" düzenlenemez.',
+    missing: 'Blok "{name}" bulunamadı.',
+    enterFailed: 'Başvuru düzenleme oturumu başlatılamadı.',
+    started:
+      '"{name}" başvurusu düzenleniyor. Bittiğinde REFCLOSE kullanın.',
+    nestingLevel: 'İç içe geçme düzeyini seçin',
+    nestingCurrent: 'Geçerli başvuru: {name}',
+    displayAttdef: 'Düzenleme için öznitelik tanımları görüntülensin mi?',
+    selectionMethod: 'Nesne seçim yöntemini girin',
+    selectNested: 'İç içe nesneleri seçin',
+    nestedNone: 'Başvurudan iç içe nesne seçilmedi.',
+    keywords: {
+      ok: { display: 'Tamam', local: 'Tamam', global: 'OK' },
+      next: { display: 'Sonraki(N)', local: 'Sonraki', global: 'Next' },
+      all: { display: 'Tümü(A)', local: 'Tümü', global: 'All' },
+      nested: { display: 'İç içe(N)', local: 'İç içe', global: 'Nested' },
+      yes: { display: 'Evet(Y)', local: 'Evet', global: 'Yes' },
+      no: { display: 'Hayır(N)', local: 'Hayır', global: 'No' }
+    }
+  },
+  refclose: {
+    notActive: 'Etkin bir başvuru düzenleme oturumu yok.',
+    prompt: 'Başvuru değişikliklerini kaydetmek veya atmak için bir seçenek girin',
+    saved: '"{name}" başvurusundaki değişiklikler kaydedildi.',
+    discarded: '"{name}" başvurusundaki değişiklikler atıldı.',
+    circularRef:
+      'Bir blok kendine başvuru içeremez ("{name}"). Değişiklikler kaydedilmedi.',
+    missing:
+      '"{name}" bloğu bulunamadı. Referans düzenleme oturumu sona erdi.',
+    wrongDatabase:
+      'Referans düzenleme oturumu başka bir çizime ait; burada kaydedilemez.',
+    keywords: {
+      save: { display: 'Kaydet(S)', local: 'Kaydet', global: 'Save' },
+      discard: { display: 'At(D)', local: 'At', global: 'Discard' }
+    }
+  },
+  refset: {
+    notActive: 'Etkin bir başvuru düzenleme oturumu yok.',
+    prompt:
+      'Nesneleri çalışma kümesine veya çalışma kümesinden aktarmak için bir seçenek girin',
+    selectAdd: 'Çalışma kümesine eklenecek nesneleri seçin',
+    selectRemove: 'Çalışma kümesinden çıkarılacak nesneleri seçin',
+    added: 'Çalışma kümesine {count} nesne eklendi.',
+    removed: 'Çalışma kümesinden {count} nesne çıkarıldı.',
+    keywords: {
+      add: { display: 'Ekle(A)', local: 'Ekle', global: 'Add' },
+      remove: { display: 'Çıkar(R)', local: 'Çıkar', global: 'Remove' }
+    }
+  },
+  bedit: {
+    blockName: 'Blok adını girin veya [?]:',
+    alreadyActive: 'Blok Düzenleyici zaten açık.',
+    opened: '"{name}" bloğu Blok Düzenleyicide düzenleniyor.',
+    listEmpty: 'Kullanıcı blok tanımı bulunamadı.',
+    listSummary:
+      'Tanımlı bloklar: {user} kullanıcı, {xrefs} dış referans, {dependent} bağımlı, {unnamed} adsız',
+    error: {
+      active: 'Blok Düzenleyici zaten açık.',
+      missing: '"{name}" bloğu bulunamadı.',
+      xref: '"{name}" dış referansı Blok Düzenleyicide düzenlenemez.',
+      reserved: 'Ayrılmış veya anonim "{name}" bloğu düzenlenemez.',
+      invalid: 'Geçersiz blok adı "{name}".',
+      empty: 'Blok adı boş olamaz.',
+      locked: 'Blok Düzenleyici kilitli (BLOCKEDITLOCK).',
+      refedit:
+        'BEDIT kullanmadan önce yerinde başvuru düzenleme oturumunu kapatın.'
+    }
+  },
+  bsave: {
+    notActive: 'Blok Düzenleyici etkin değil.',
+    saved: '"{name}" blok tanımı kaydedildi.',
+    error: {
+      inactive: 'Blok Düzenleyici etkin değil.',
+      missing: 'Blok tanımı bulunamadı.',
+      wrongDatabase: 'Blok Düzenleyici oturumu başka bir çizime ait.',
+      locked: 'Blok Düzenleyici kilitli (BLOCKEDITLOCK).',
+      refedit: 'Bir başvuru düzenleme oturumu etkin.'
+    }
+  },
+  bsaveas: {
+    notActive: 'Blok Düzenleyici etkin değil.',
+    blockName: 'Yeni blok adını girin:',
+    saved: 'Blok tanımı "{name}" olarak kaydedildi.',
+    error: {
+      inactive: 'Blok Düzenleyici etkin değil.',
+      missing: 'Blok tanımı bulunamadı.',
+      wrongDatabase: 'Blok Düzenleyici oturumu başka bir çizime ait.',
+      xref: '"{name}" dış referans adı kullanılamaz.',
+      reserved: 'Ayrılmış veya anonim "{name}" adı kullanılamaz.',
+      invalid: 'Geçersiz blok adı "{name}".',
+      empty: 'Blok adı boş olamaz.',
+      exists: '"{name}" adında bir blok zaten var.'
+    }
+  },
+  bclose: {
+    notActive: 'Blok Düzenleyici etkin değil.',
+    prompt: 'Blok tanımındaki değişiklikler kaydedilsin mi?',
+    closed: '"{name}" bloğu için Blok Düzenleyici kapatıldı.',
+    saved:
+      '"{name}" bloğundaki değişiklikler kaydedildi ve Blok Düzenleyici kapatıldı.',
+    discarded:
+      '"{name}" bloğundaki değişiklikler atıldı ve Blok Düzenleyici kapatıldı.',
+    error: {
+      inactive: 'Blok Düzenleyici etkin değil.',
+      missing: 'Blok tanımı bulunamadı.',
+      wrongDatabase: 'Blok Düzenleyici oturumu başka bir çizime ait.'
+    },
+    keywords: {
+      save: { display: 'Kaydet(S)', local: 'Kaydet', global: 'Save' },
+      discard: { display: 'At(D)', local: 'At', global: 'Discard' }
+    }
   }
 }

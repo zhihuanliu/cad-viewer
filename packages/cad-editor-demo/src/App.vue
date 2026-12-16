@@ -23,6 +23,7 @@
         :open-view-mode="openViewMode"
         :circle-sides="circleSides"
         :paper-space-background="paperSpaceBackground"
+        :theme="viewerTheme"
         :disable-export="disableExport"
         @create="onViewerCreate"
         :base-url="BASE_URL"
@@ -32,7 +33,12 @@
 </template>
 
 <script setup lang="ts">
-import { AcApSettingManager } from '@mlightcad/cad-simple-viewer'
+import {
+  AcApMouseBindingError,
+  acapResolveMouseBindings,
+  AcApSettingManager,
+  type AcApSettings
+} from '@mlightcad/cad-simple-viewer'
 import {
   AcApDataSourceManager,
   AcApOpenViewMode,
@@ -51,6 +57,7 @@ import {
   getGoogleDriveEnvConfig,
   registerGoogleDriveFromEnv
 } from './googleDriveEnv'
+import type { LandingOpenOptions } from './landing/openOptions'
 import { initializeLocale } from './locale'
 import { getOneDriveEnvConfig, registerOneDriveFromEnv } from './onedriveEnv'
 import { registerLibreDwgConverter } from './registerLibreDwg'
@@ -116,9 +123,7 @@ let viewerRuntimeReady = false
 
 const viewerPrepared = ref(false)
 
-const settingsDefaults: {
-  navigationQuality?: 'performance' | 'balanced' | 'quality'
-} = {}
+const settingsDefaults: Partial<AcApSettings> = {}
 const navigationQuality = (
   import.meta.env.VITE_NAVIGATION_QUALITY as string | undefined
 )
@@ -134,6 +139,24 @@ if (
   throw new Error(
     'VITE_NAVIGATION_QUALITY must be performance, balanced, or quality.'
   )
+}
+const mouseBindingsEnv = (
+  import.meta.env.VITE_MOUSE_BINDINGS as string | undefined
+)?.trim()
+if (mouseBindingsEnv) {
+  try {
+    settingsDefaults.mouseBindings = acapResolveMouseBindings(
+      JSON.parse(mouseBindingsEnv)
+    )
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      error instanceof AcApMouseBindingError
+    ) {
+      throw new Error(`Invalid VITE_MOUSE_BINDINGS: ${error.message}`)
+    }
+    throw error
+  }
 }
 
 // Configure before FileUpload reads preferences for the opening screen.
@@ -225,6 +248,7 @@ const openViewMode = ref<AcApOpenViewMode | undefined>(undefined)
 const circleSides = ref(ACDB_DRAW_CIRCLE_SIDES_DRAFT)
 const paperSpaceBackground = ref(ACGI_PAPER_SPACE_BACKGROUND)
 const disableExport = ref(false)
+const viewerTheme = ref<LandingOpenOptions['theme']>('dark')
 
 const createNewDrawing = async () => {
   const { AcApDocManager, layoutBackgroundColorFromRgb } =
@@ -263,24 +287,16 @@ const onViewerCreate = async () => {
   }
 }
 
-const applyOpenOptions = (
-  mode: AcEdOpenMode,
-  mainThreadDraw: boolean,
-  showNoPlotLayers: boolean,
-  enableProgressiveRendering: boolean,
-  viewMode: AcApOpenViewMode | undefined,
-  sides: number,
-  paperBg: number,
-  exportDisabled: boolean
-) => {
-  selectedMode.value = mode
-  useMainThreadDraw.value = mainThreadDraw
-  drawNoPlotLayers.value = showNoPlotLayers
-  progressiveRendering.value = enableProgressiveRendering
-  openViewMode.value = viewMode
-  circleSides.value = sides
-  paperSpaceBackground.value = paperBg
-  disableExport.value = exportDisabled
+const applyOpenOptions = (options: LandingOpenOptions) => {
+  selectedMode.value = options.mode
+  useMainThreadDraw.value = options.useMainThreadDraw
+  drawNoPlotLayers.value = options.drawNoPlotLayers
+  progressiveRendering.value = options.progressiveRendering
+  openViewMode.value = options.openViewMode
+  circleSides.value = options.circleSides
+  paperSpaceBackground.value = options.paperSpaceBackground
+  disableExport.value = options.disableExport
+  viewerTheme.value = options.theme
 }
 
 const openViewer = async (apply: () => void) => {
@@ -288,86 +304,30 @@ const openViewer = async (apply: () => void) => {
   apply()
 }
 
-const handleFileSelect = (
-  file: File,
-  mode: AcEdOpenMode,
-  mainThreadDraw: boolean,
-  showNoPlotLayers: boolean,
-  enableProgressiveRendering: boolean,
-  viewMode: AcApOpenViewMode | undefined,
-  sides: number,
-  paperBg: number,
-  exportDisabled: boolean
-) => {
+const handleFileSelect = (file: File, options: LandingOpenOptions) => {
   void openViewer(() => {
     store.isNewDrawing = false
     store.selectedUrl = null
     store.selectedFile = file
-    applyOpenOptions(
-      mode,
-      mainThreadDraw,
-      showNoPlotLayers,
-      enableProgressiveRendering,
-      viewMode,
-      sides,
-      paperBg,
-      exportDisabled
-    )
+    applyOpenOptions(options)
   })
 }
 
-const handleUrlSelect = (
-  url: string,
-  mode: AcEdOpenMode,
-  mainThreadDraw: boolean,
-  showNoPlotLayers: boolean,
-  enableProgressiveRendering: boolean,
-  viewMode: AcApOpenViewMode | undefined,
-  sides: number,
-  paperBg: number,
-  exportDisabled: boolean
-) => {
+const handleUrlSelect = (url: string, options: LandingOpenOptions) => {
   void openViewer(() => {
     store.isNewDrawing = false
     store.selectedFile = null
     store.selectedUrl = url
-    applyOpenOptions(
-      mode,
-      mainThreadDraw,
-      showNoPlotLayers,
-      enableProgressiveRendering,
-      viewMode,
-      sides,
-      paperBg,
-      exportDisabled
-    )
+    applyOpenOptions(options)
   })
 }
 
-const handleNewDrawing = (
-  mode: AcEdOpenMode,
-  mainThreadDraw: boolean,
-  showNoPlotLayers: boolean,
-  enableProgressiveRendering: boolean,
-  viewMode: AcApOpenViewMode | undefined,
-  sides: number,
-  paperBg: number,
-  exportDisabled: boolean
-) => {
+const handleNewDrawing = (options: LandingOpenOptions) => {
   void openViewer(() => {
     store.selectedFile = null
     store.selectedUrl = null
     store.isNewDrawing = true
-    applyOpenOptions(
-      mode,
-      mainThreadDraw,
-      showNoPlotLayers,
-      enableProgressiveRendering,
-      viewMode,
-      sides,
-      paperBg,
-      exportDisabled
-    )
+    applyOpenOptions(options)
   })
 }
 </script>
@@ -380,7 +340,7 @@ const handleNewDrawing = (
   height: 100%;
   margin: 0;
   padding: 0;
-  background: var(--ml-ui-bg-page, #141414);
+  background: #070c16;
 }
 
 .upload-screen {
@@ -388,15 +348,13 @@ const handleNewDrawing = (
   inset: 0;
   width: 100%;
   height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: safe center;
+  display: block;
   overflow-x: hidden;
   overflow-y: auto;
   margin: 0;
-  padding: 16px;
+  padding: 0;
   box-sizing: border-box;
-  background: var(--ml-ui-bg-page, #141414);
+  background: #070c16;
   z-index: 1000;
   pointer-events: auto;
 }

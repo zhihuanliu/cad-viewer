@@ -142,6 +142,7 @@ import {
   commandLine,
   copyBase,
   countlist,
+  createBlock,
   defineAttribute,
   dimAligned,
   dimAngular,
@@ -154,6 +155,7 @@ import {
   dimRadius,
   dimStyle,
   editAttribute,
+  editBlock,
   ellipseArc,
   ellipseCenter,
   explode,
@@ -198,6 +200,7 @@ import {
   qselect,
   ray,
   rect,
+  refEdit,
   revFreeDraw,
   scale,
   setting,
@@ -251,8 +254,10 @@ import MlRibbonPropertyLineTypeSelect from './MlRibbonPropertyLineTypeSelect.vue
 import MlRibbonPropertyLineWeightSelect from './MlRibbonPropertyLineWeightSelect.vue'
 import MlRibbonTextHeightButton from './MlRibbonTextHeightButton.vue'
 import { classifyOverlaySelection } from './overlaySelectionKind'
+import { useBlockEditContextualRibbon } from './useBlockEditContextualRibbon'
 import { useHatchContextualRibbon } from './useHatchContextualRibbon'
 import { useMTextContextualRibbon } from './useMTextContextualRibbon'
+import { useRefEditContextualRibbon } from './useRefEditContextualRibbon'
 
 /** Shared control width for color / text-height in overlay Style panels. */
 const OVERLAY_STYLE_CONTROL_WIDTH = '120px'
@@ -354,6 +359,24 @@ const {
   characterMapInitialFont: mtextCharacterMapInitialFont,
   handleCharacterMapInsert: handleMTextCharacterMapInsert
 } = useMTextContextualRibbon({
+  activeTabId: activeRibbonTabId
+})
+const {
+  isVisible: isRefEditContextVisible,
+  isSessionActive: isRefEditSessionActive,
+  handleCommandWillStart: handleRefEditCommandWillStart,
+  handleCommandEnded: handleRefEditCommandEnded,
+  buildContextualTab: buildRefEditContextualTab
+} = useRefEditContextualRibbon({
+  activeTabId: activeRibbonTabId
+})
+const {
+  isVisible: isBEditContextVisible,
+  isSessionActive: isBEditSessionActive,
+  handleCommandWillStart: handleBEditCommandWillStart,
+  handleCommandEnded: handleBEditCommandEnded,
+  buildContextualTab: buildBEditContextualTab
+} = useBlockEditContextualRibbon({
   activeTabId: activeRibbonTabId
 })
 const {
@@ -841,6 +864,12 @@ onMounted(() => {
     handleMTextCommandWillStart
   )
   AcApDocManager.instance.editor.events.commandWillStart.addEventListener(
+    handleRefEditCommandWillStart
+  )
+  AcApDocManager.instance.editor.events.commandWillStart.addEventListener(
+    handleBEditCommandWillStart
+  )
+  AcApDocManager.instance.editor.events.commandWillStart.addEventListener(
     activateRibbonTabForDrawCommand
   )
   AcApDocManager.instance.editor.events.commandEnded.addEventListener(
@@ -848,6 +877,12 @@ onMounted(() => {
   )
   AcApDocManager.instance.editor.events.commandEnded.addEventListener(
     handleMTextCommandEnded
+  )
+  AcApDocManager.instance.editor.events.commandEnded.addEventListener(
+    handleRefEditCommandEnded
+  )
+  AcApDocManager.instance.editor.events.commandEnded.addEventListener(
+    handleBEditCommandEnded
   )
   AcApDocManager.instance.editor.events.commandEnded.addEventListener(
     syncMarkupVisibility
@@ -886,6 +921,12 @@ onUnmounted(() => {
     handleMTextCommandWillStart
   )
   AcApDocManager.instance.editor.events.commandWillStart.removeEventListener(
+    handleRefEditCommandWillStart
+  )
+  AcApDocManager.instance.editor.events.commandWillStart.removeEventListener(
+    handleBEditCommandWillStart
+  )
+  AcApDocManager.instance.editor.events.commandWillStart.removeEventListener(
     activateRibbonTabForDrawCommand
   )
   AcApDocManager.instance.editor.events.commandEnded.removeEventListener(
@@ -893,6 +934,12 @@ onUnmounted(() => {
   )
   AcApDocManager.instance.editor.events.commandEnded.removeEventListener(
     handleMTextCommandEnded
+  )
+  AcApDocManager.instance.editor.events.commandEnded.removeEventListener(
+    handleRefEditCommandEnded
+  )
+  AcApDocManager.instance.editor.events.commandEnded.removeEventListener(
+    handleBEditCommandEnded
   )
   AcApDocManager.instance.editor.events.commandEnded.removeEventListener(
     syncMarkupVisibility
@@ -1442,7 +1489,10 @@ const buildBaseTabs = (
     drawingUnits: t('main.ribbon.tooltip.drawingUnits'),
     attachDwg: t('main.ribbon.tooltip.attachDwg'),
     attachImage: t('main.ribbon.tooltip.attachImage'),
+    editReference: t('main.ribbon.tooltip.editReference'),
     insert: t('main.ribbon.tooltip.insert'),
+    createBlock: t('main.ribbon.tooltip.createBlock'),
+    editBlock: t('main.ribbon.tooltip.editBlock'),
     editAttributes: t('main.ribbon.tooltip.editAttributes'),
     defineAttribute: t('main.ribbon.tooltip.defineAttribute'),
     pan: t('main.ribbon.tooltip.pan'),
@@ -2301,6 +2351,43 @@ const buildBaseTabs = (
           ]
         },
         {
+          id: 'home-block',
+          title: t('main.ribbon.group.block'),
+          orientation: 'row',
+          collections: [
+            {
+              id: 'home-block-main',
+              layout: 'row',
+              items: [
+                {
+                  id: 'cmd-home-block',
+                  type: 'button',
+                  label: t('main.ribbon.command.createBlock'),
+                  tooltip: ribbonTooltips.createBlock,
+                  size: 'large',
+                  props: {
+                    icon: createBlock,
+                    labelWrapLines: 2,
+                    labelWrapWidth: 'max-content'
+                  }
+                },
+                {
+                  id: 'cmd-home-bedit',
+                  type: 'button',
+                  label: t('main.ribbon.command.editBlock'),
+                  tooltip: ribbonTooltips.editBlock,
+                  size: 'large',
+                  props: {
+                    icon: editBlock,
+                    labelWrapLines: 2,
+                    labelWrapWidth: 'max-content'
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
           id: 'home-modify',
           title: t('main.ribbon.group.modify'),
           orientation: 'row',
@@ -3065,6 +3152,8 @@ const buildBaseTabs = (
     },
     buildHatchContextualTab(t),
     buildMTextContextualTab(t),
+    buildRefEditContextualTab(t),
+    buildBEditContextualTab(t),
     {
       id: 'insert',
       title: t('main.ribbon.tab.insert'),
@@ -3090,6 +3179,30 @@ const buildBaseTabs = (
                       label: t('main.ribbon.command.insert'),
                       tooltip: ribbonTooltips.insert
                     }
+                  }
+                },
+                {
+                  id: 'cmd-block',
+                  type: 'button',
+                  label: t('main.ribbon.command.createBlock'),
+                  tooltip: ribbonTooltips.createBlock,
+                  size: 'large',
+                  props: {
+                    icon: createBlock,
+                    labelWrapLines: 2,
+                    labelWrapWidth: 'max-content'
+                  }
+                },
+                {
+                  id: 'cmd-bedit',
+                  type: 'button',
+                  label: t('main.ribbon.command.editBlock'),
+                  tooltip: ribbonTooltips.editBlock,
+                  size: 'large',
+                  props: {
+                    icon: editBlock,
+                    labelWrapLines: 2,
+                    labelWrapWidth: 'max-content'
                   }
                 },
                 {
@@ -3173,6 +3286,18 @@ const buildBaseTabs = (
                   size: 'large',
                   props: {
                     icon: attachImage,
+                    labelWrapLines: 2,
+                    labelWrapWidth: 'max-content'
+                  }
+                },
+                {
+                  id: 'cmd-refedit',
+                  type: 'button',
+                  label: t('main.ribbon.command.editReference'),
+                  tooltip: ribbonTooltips.editReference,
+                  size: 'large',
+                  props: {
+                    icon: refEdit,
                     labelWrapLines: 2,
                     labelWrapWidth: 'max-content'
                   }
@@ -3534,6 +3659,12 @@ const ribbonData = computed(() => {
   measurementLengthUnit.value
   // Track PICKSTYLE group bit for the Groups panel toggle.
   pickstyleGroupOn.value
+  // Rebuild when the Edit Reference contextual tab or session state changes.
+  isRefEditContextVisible.value
+  isRefEditSessionActive.value
+  // Rebuild when the Block Editor contextual tab or session state changes.
+  isBEditContextVisible.value
+  isBEditSessionActive.value
   const commandByItemId = new Map<string, string>()
   commandByItemId.set('cmd-line', 'line')
   commandByItemId.set('cmd-polyline', 'pline')
@@ -3634,7 +3765,19 @@ const ribbonData = computed(() => {
   commandByItemId.set('cmd-drawing-units', 'units')
   commandByItemId.set('cmd-xattach', 'xattach')
   commandByItemId.set('cmd-imageattach', 'imageattach')
+  commandByItemId.set('cmd-refedit', 'refedit')
+  commandByItemId.set('cmd-refclosesave', 'refclosesave')
+  commandByItemId.set('cmd-refclosediscard', 'refclosediscard')
+  commandByItemId.set('cmd-refsetadd', 'refsetadd')
+  commandByItemId.set('cmd-refsetremove', 'refsetremove')
   commandByItemId.set('cmd-attedit', 'attedit')
+  commandByItemId.set('cmd-block', 'block')
+  commandByItemId.set('cmd-home-block', 'block')
+  commandByItemId.set('cmd-bedit', 'bedit')
+  commandByItemId.set('cmd-home-bedit', 'bedit')
+  commandByItemId.set('cmd-bsave', 'bsave')
+  commandByItemId.set('cmd-bsaveas', 'bsaveas')
+  commandByItemId.set('cmd-bclose', 'bclose')
   commandByItemId.set('cmd-attdef', 'attdef')
   commandByItemId.set('cmd-bsearch', 'bsearch')
   commandByItemId.set('cmd-ai-bsearch', 'bsearch')
@@ -3844,11 +3987,22 @@ const fileMenuItems = computed<FileMenuItemModel[]>(() => {
       )
     })
   }
-  items.push({
-    id: 'About',
-    label: t('main.mainMenu.about'),
-    divided: true
-  })
+  items.push(
+    {
+      id: 'About',
+      label: t('main.mainMenu.about'),
+      divided: true
+    },
+    {
+      id: 'Options',
+      label: t('main.mainMenu.options')
+    },
+    {
+      id: 'Quit',
+      label: t('main.mainMenu.quit'),
+      divided: true
+    }
+  )
   return items
 })
 
@@ -3995,6 +4149,10 @@ const handleFileMenuSelect = async (command: unknown) => {
     AcApDocManager.instance.sendStringToExecute('units')
   } else if (command === 'About') {
     AcApDocManager.instance.sendStringToExecute('about')
+  } else if (command === 'Options') {
+    AcApDocManager.instance.sendStringToExecute('options')
+  } else if (command === 'Quit') {
+    AcApDocManager.instance.sendStringToExecute('quit')
   }
 }
 </script>

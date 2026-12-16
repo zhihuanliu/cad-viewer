@@ -79,10 +79,14 @@ export interface AcApViewCubeCompassHost {
   isCompassEnabled?: () => boolean
   /** Canvas width used for top-right placement. */
   getWidth: () => number
+  /** Optional top inset used to avoid host chrome. */
+  getTop?: () => number
   /** WebGL canvas — wheel events are forwarded here while hovering. */
   getCanvas: () => HTMLCanvasElement
   /** Drawing database for North angle / UCS list. */
   getDatabase?: () => AcDbDatabase | undefined
+  /** Show only World when the host has no live drawing database. */
+  worldOnly?: boolean
 }
 
 /**
@@ -124,12 +128,19 @@ export class AcApViewCubeCompassController {
 
   private readonly onPointerEnter = () => this.overlay.setActive(true)
   private readonly onPointerLeave = (e: PointerEvent) => {
+    // Leaving the widget clears the section highlight regardless of state.
+    this.overlay.setHoveredPart(null)
     if (this.drag || this.menuEl) return
     const related = e.relatedTarget
     if (related instanceof Node && this.overlay.element.contains(related)) {
       return
     }
     this.overlay.setActive(false)
+  }
+  private readonly onHoverMove = (e: PointerEvent) => {
+    if (this.drag || this.animating) return
+    const hit = this.overlay.hitFromEventTarget(e.target)
+    this.overlay.setHoveredPart(hit.kind === 'part' ? hit.partId : null)
   }
   private readonly onPointerDown = (e: PointerEvent) =>
     this.handlePointerDown(e)
@@ -149,6 +160,7 @@ export class AcApViewCubeCompassController {
     const el = this.overlay.element
     el.addEventListener('pointerenter', this.onPointerEnter)
     el.addEventListener('pointerleave', this.onPointerLeave)
+    el.addEventListener('pointermove', this.onHoverMove)
     el.addEventListener('pointerdown', this.onPointerDown)
     el.addEventListener('wheel', this.onWheel, { passive: false })
   }
@@ -170,14 +182,17 @@ export class AcApViewCubeCompassController {
     }
     const orientation = this.host.getViewOrientation()
     const db = this.host.getDatabase?.()
-    const north = acapViewCubeNorthAngleRad(db)
-    const ucsName = this.displayUcsName(AcApUcsService.getCurrentName(db))
+    const north = this.host.worldOnly ? 0 : acapViewCubeNorthAngleRad(db)
+    const ucsName = this.displayUcsName(
+      this.host.worldOnly ? UCS_WORLD_NAME : AcApUcsService.getCurrentName(db)
+    )
     this.overlay.update(
       visible,
       orientation,
       north,
       this.host.getWidth(),
-      ucsName
+      ucsName,
+      this.host.getTop?.()
     )
   }
 
@@ -191,6 +206,7 @@ export class AcApViewCubeCompassController {
     this.homeOrientation = orientation
   }
 
+  /** Removes event listeners and cancels any active interaction. */
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -198,6 +214,7 @@ export class AcApViewCubeCompassController {
     const el = this.overlay.element
     el.removeEventListener('pointerenter', this.onPointerEnter)
     el.removeEventListener('pointerleave', this.onPointerLeave)
+    el.removeEventListener('pointermove', this.onHoverMove)
     el.removeEventListener('pointerdown', this.onPointerDown)
     el.removeEventListener('wheel', this.onWheel)
   }
@@ -217,6 +234,8 @@ export class AcApViewCubeCompassController {
     e.preventDefault()
     e.stopPropagation()
     this.overlay.setActive(true)
+    // AutoCAD clears the section highlight while a gesture is in progress.
+    this.overlay.setHoveredPart(null)
 
     if (hit.kind === 'home') {
       this.closeUcsMenu()
@@ -365,7 +384,9 @@ export class AcApViewCubeCompassController {
 
     if (drag.mode === 'compass') {
       if (!moved && drag.hitWasCardinal) {
-        const north = acapViewCubeNorthAngleRad(this.host.getDatabase?.())
+        const north = this.host.worldOnly
+          ? 0
+          : acapViewCubeNorthAngleRad(this.host.getDatabase?.())
         const next = acapViewCubeOrientationForCardinal(
           this.host.getViewOrientation(),
           drag.hitWasCardinal,
@@ -408,9 +429,9 @@ export class AcApViewCubeCompassController {
     const db = this.host.getDatabase?.()
     // Unnamed is display-only (current non-World/named frame); selecting it
     // would no-op, so keep it out of the menu like UCS command named lists.
-    const items = AcApUcsService.listUcsNames(db).filter(
-      i => i.kind !== 'unnamed'
-    )
+    const items: AcApUcsListItem[] = this.host.worldOnly
+      ? [{ name: UCS_WORLD_NAME, kind: 'world', isCurrent: true }]
+      : AcApUcsService.listUcsNames(db).filter(i => i.kind !== 'unnamed')
     const menu = document.createElement('div')
     menu.className = 'ml-viewcube-ucs-menu'
     menu.setAttribute('role', 'menu')
@@ -489,6 +510,7 @@ export class AcApViewCubeCompassController {
   }
 
   private applyUcsItem(item: AcApUcsListItem) {
+    if (this.host.worldOnly) return
     const db = this.host.getDatabase?.()
     if (!db || item.kind === 'unnamed') return
     AcApUcsService.setCurrent(item.name, db)

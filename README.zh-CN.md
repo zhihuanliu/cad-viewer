@@ -10,24 +10,25 @@
 MLightCAD 是`全球首个完全运行在浏览器端、无需依赖任何后端服务的 Web 版 DXF/DWG 查看、对比与编辑平台`。
 通过在浏览器中直接完成 DWG/DXF 解析、几何处理和渲染，MLightCAD 实现了真正的无服务器（serverless）CAD 查看与编辑，非常适合云应用、离线使用以及对隐私敏感的工作场景。
 
-MLightCAD 不只是一个 CAD 看图工具，而是一套**完全运行在浏览器里的 CAD 基础设施**——在同一个浏览器原生 CAD 引擎之上，提供三种开箱即用的产品形态：
+MLightCAD 不只是一个 CAD 看图工具，而是一套**完全运行在浏览器里的 CAD 基础设施**——在同一个浏览器原生 CAD 引擎之上，提供四种开箱即用的产品形态：
 
 | 子项目 | 定位 | 对应包 |
 | --- | --- | --- |
 | **CAD Viewer** | 查看与审阅：打开 DWG/DXF，平移缩放、测量、批注；也可作为 SDK 嵌入你自己的产品 | [`@mlightcad/cad-simple-viewer`](https://www.npmjs.com/package/@mlightcad/cad-simple-viewer) |
-| **CAD Diff Viewer** | 图纸版本对比：左右并排或叠加两版图纸，灰色表示未变、红色表示删除、绿色表示新增，并可按变更集生成修订云线 | [`@mlightcad/cad-diff-viewer`](https://github.com/mlightcad/cad-viewer/tree/main/packages/cad-diff-viewer) |
+| **CAD Diff Viewer** | 图纸版本对比：左右并排或叠加两版图纸，灰色表示未变、红色表示删除、绿色表示新增，并可按变更集生成修订云线 | [`@mlightcad/cad-diff-viewer`](https://www.npmjs.com/package/@mlightcad/cad-diff-viewer) |
 | **CAD Editor** | 编辑与绘制：AutoCAD 风格的菜单、功能区、命令行与状态栏，打开图纸即可直接修改几何 | [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) |
+| **CAD Flow** | AI 图纸工作流：附加 DWG/DXF 或图纸图片，通过对话式智能体提取图框标题栏、BOM 与尺寸，从图片还原可编辑的 DXF 图纸，或导出 PDF / HTML / PNG | [`cad-flow`](https://github.com/mlightcad/mlightcad/tree/main/packages/cad-flow) |
 
-三者共享同一套实体数据模型、渲染引擎与插件总线，UI、导出、AI 等能力按需加载、不重复实现——查看、对比、编辑是同一个 CAD 内核的不同产品形态，而不是三个互不相干的工具。
+四者共享同一套实体数据模型、渲染引擎与插件总线，UI、导出、AI 等能力按需加载、不重复实现——查看、对比、编辑与 AI 图纸理解是同一个 CAD 内核的不同产品形态，而不是互不相干的工具。
 
 在此之上，MLightCAD 还提供市面上 CAD 软件中极为少见的能力——**一键导出为单个自包含 HTML 文件**。下载的 `.html` 内嵌图纸快照与轻量查看器运行时，接收方只需用任意现代浏览器即可离线打开、平移缩放、切换图层并测量距离，**无需安装 CAD 软件、无需服务器、无需再打开 MLightCAD**。多数桌面或 Web CAD 工具只能在自家产品内查看；MLightCAD 则把当前图纸变成可邮件发送、可归档、可放到静态站点上的便携文件，非常适合对外分享、合规留档与内网隔离环境。离线查看器的内存占用也远低于传统桌面 CAD 看图软件（见下文[内存对比](#自包含-html-内存占用)）。
 
 MLightCAD 同时支持**服务器端预渲染**：图纸在服务器上完成一次解析与处理，客户端只需直接显示预渲染结果，无需再次解析 DWG/DXF 或重建几何数据。这能大幅降低客户端内存占用，并让同一图纸的第二次及之后的打开速度显著加快，尤其适合在移动端看图。
 
 - [**🌐 主页**](https://mlightcad.com/)
-- **🌐 在线演示**：[Netlify](https://mlightcad.netlify.app/) · [GitHub Pages](https://mlightcad.github.io/cad-viewer/)
-- **🌐 API 文档**：[Read the Docs](https://cad-viewer.readthedocs.io/en/latest/)（支持版本切换）· [MCP 服务器](https://gitmcp.io/mlightcad/cad-viewer)
-- [**🌐 项目 Wiki**](https://github.com/mlightcad/cad-viewer/wiki)
+- **🌐 在线演示**：[Netlify](https://mlightcad.netlify.app/) · [GitHub Pages](https://mlightcad.github.io/mlightcad/)
+- **🌐 API 文档**：[Read the Docs](https://cad-viewer.readthedocs.io/en/latest/)（支持版本切换）· [MCP 服务器](https://gitmcp.io/mlightcad/mlightcad)
+- [**🌐 项目 Wiki**](https://github.com/mlightcad/mlightcad/wiki)
 - X (Twitter): [@mlightcad](https://x.com/mlightcad)
 - YouTube: [@mlightcad](https://www.youtube.com/@mlightcad)
 - Medium: [@mlightcad](https://medium.com/@mlightcad)
@@ -59,8 +60,8 @@ MLightCAD 同时支持**服务器端预渲染**：图纸在服务器上完成一
 官方示例应用，展示如何把 MLightCAD 集成到你自己的产品中：
 
 - [cad-simple-viewer-demo](https://github.com/mlightcad/cad-simple-viewer-example) — 基于 [`@mlightcad/cad-simple-viewer`](https://www.npmjs.com/package/@mlightcad/cad-simple-viewer) 的极简 vanilla TypeScript 宿主：打开本地或 CDN 的 DXF/DWG，用小型工具栏驱动命令，并懒加载 HTML/PDF/SVG 导出插件（不含完整 Vue UI）。
-- [cad-editor-demo](https://github.com/mlightcad/cad-viewer-example) — 基于 [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) 的完整 Vue 3 应用，含菜单、功能区、对话框、命令行与状态栏（[在线演示](https://mlightcad.github.io/cad-viewer-example/)）。
-- [cad-viewer-nextjs-demo](https://github.com/mlightcad/cad-viewer-nextjs-demo) — Next.js「CAD 网盘」演示：分片断点续传上传 DWG/DXF、SQLite 文件列表与预览缩略图，并支持以**浏览器实时解析**（`cad-simple-viewer`）或**服务端 ACEX 预渲染**（打开更快、内存更少）两种方式查看图纸。
+- [cad-editor-demo](https://github.com/mlightcad/mlightcad-example) — 基于 [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) 的完整 Vue 3 应用，含菜单、功能区、对话框、命令行与状态栏（[在线演示](https://mlightcad.github.io/cad-viewer-example/)）。
+- [cad-viewer-nextjs-demo](https://github.com/mlightcad/mlightcad-nextjs-demo) — Next.js「CAD 网盘」演示：分片断点续传上传 DWG/DXF、SQLite 文件列表与预览缩略图，并支持以**浏览器实时解析**（`cad-simple-viewer`）或**服务端 ACEX 预渲染**（打开更快、内存更少）两种方式查看图纸。
 
 ![MLightCAD Quick Demo](./assets/cad-viewer.gif)
 
@@ -71,8 +72,8 @@ MLightCAD 同时支持**服务器端预渲染**：图纸在服务器上完成一
 - **数据更安全**：文件不离开本地设备，保护隐私
 - **易于集成**：无需服务器或后端基础设施
 - 模块化架构，便于第三方系统集成
-- **清晰的分层架构**：模型层 → 渲染层 → 视图层 → UI / 插件，低层包不依赖高层包，并额外提供可独立部署的无头导出与 CLI；详见[架构总览](https://mlightcad.com/cad-viewer/docs/zh/development/architecture-overview.html)
-- **插件系统**：可扩展的插件架构，官方提供 UI、AI 助手及 HTML/PDF/SVG 导出等插件，详见[插件系统开发指南](https://mlightcad.com/cad-viewer/docs/zh/development/plugin-system.html)
+- **清晰的分层架构**：模型层 → 渲染层 → 视图层 → UI / 插件，低层包不依赖高层包，并额外提供可独立部署的无头导出与 CLI；详见[架构总览](https://mlightcad.com/mlightcad/docs/zh/development/architecture-overview.html)
+- **插件系统**：可扩展的插件架构，官方提供 UI、AI 助手及 HTML/PDF/SVG 导出等插件，详见[插件系统开发指南](https://mlightcad.com/mlightcad/docs/zh/development/plugin-system.html)
 - **移动端布局与触控**：`@mlightcad/cad-simple-viewer` 内置响应式手机/平板布局与触控手势（双指缩放、单指平移、点选），无需单独的移动端应用即可在移动浏览器中使用
 - **导出为离线 HTML**：将当前图纸导出为单个自包含 `.html` 文件，内嵌查看器（平移缩放、范围缩放、图层、距离测量、中英文界面），可在任意浏览器中离线打开，无需 MLightCAD 实例或后端。
 - 支持离线与在线编辑流程
@@ -133,8 +134,8 @@ MLightCAD 内置一套面向 AI 的 CAD 能力。脚本与工具调用都在本�
 ### 安装
 
 ```bash
-git clone https://github.com/mlightcad/cad-viewer.git
-cd cad-viewer
+git clone https://github.com/mlightcad/mlightcad.git
+cd mlightcad
 pnpm install
 ```
 
@@ -169,7 +170,7 @@ pnpm preview:simple
 
 ## 使用说明
 
-初次使用 MLightCAD？**[用户指南](https://mlightcad.com/cad-viewer/docs/)** 提供了分步说明，涵盖查看器界面、桌面端与触屏操作、批注和测量工具。
+初次使用 MLightCAD？**[用户指南](https://mlightcad.com/mlightcad/docs/)** 提供了分步说明，涵盖查看器界面、桌面端与触屏操作、批注和测量工具。
 
 ### 桌面浏览器操作
 - **选择**：鼠标左键单击实体
@@ -229,7 +230,7 @@ MLightCAD 的目标是打造一个**运行在浏览器中、功能完整、模�
 
 路线图统一维护在 Wiki 中，既包含仍在开发中的平台能力（细节层次渲染、命名视图、自定义实体等），也包含正在推进的 AI 方向（图纸理解、自动化审阅、扫描图纸识别、可验证的自然语言编辑等）：
 
-→ **[Roadmap（Wiki）](https://github.com/mlightcad/cad-viewer/wiki/Roadmap)**
+→ **[Roadmap（Wiki）](https://github.com/mlightcad/mlightcad/wiki/Roadmap)**
 
 ## 参与贡献（Contributing）
 

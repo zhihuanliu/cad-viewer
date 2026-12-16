@@ -14,6 +14,7 @@ import {
   AcEdPromptStatus
 } from '../../editor/index.js'
 import { AcApI18n } from '../../i18n/index.js'
+import { acapActiveSpace } from '../block/acapActiveSpace.js'
 
 /**
  * Dynamic preview jig for LINE command.
@@ -106,7 +107,7 @@ export class AcApLineCmd extends AcEdCommand {
       if (!startPoint) return
       const segment = new AcDbLine(new AcGePoint3d(startPoint), endPoint)
       context.doc.editPolicy?.prepareEntity(segment)
-      db.tables.blockTable.modelSpace.appendEntity(segment)
+      acapActiveSpace(db).appendEntity(segment)
       createdSegments.push(segment)
       context.view.addEntity(segment)
       appendPoint(endPoint)

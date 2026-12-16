@@ -9,6 +9,9 @@ export default {
     about: {
       description: 'mlightcad에 대한 정보를 표시합니다'
     },
+    options: {
+      description: '프로그램 설정을 사용자화합니다'
+    },
     acadver: {
       description: '도면 데이터베이스 버전 식별자를 저장합니다(읽기 전용)'
     },
@@ -151,6 +154,9 @@ export default {
       description:
         '두 도면을 비교할 때 사용하는 소수 자릿수 허용오차를 설정합니다'
     },
+    ctab: {
+      description: '현재 모형 탭 또는 배치 탭의 이름을 저장합니다'
+    },
     copy: {
       description: '선택한 객체를 새 위치에 복제하여 복사합니다',
       prompt: '객체 선택'
@@ -162,6 +168,9 @@ export default {
     copyclip: {
       description: '선택한 객체를 클립보드로 복사',
       prompt: '객체 선택'
+    },
+    cursorsize: {
+      description: '화면 크기에 대한 십자선의 크기(백분율)를 결정합니다'
     },
     cutclip: {
       description: '선택한 객체를 클립보드로 복사하고 도면에서 제거',
@@ -264,6 +273,14 @@ export default {
       description:
         '그룹 선택이 켜져 있고 그룹 구성원이 선택된 경우 그립 표시 방식을 제어합니다'
     },
+    block: {
+      description: '선택한 객체로부터 블록 정의를 작성합니다',
+      prompt: '객체 선택'
+    },
+    '-block': {
+      description: '선택한 객체로부터 블록 정의를 작성합니다(명령행)',
+      prompt: '객체 선택'
+    },
     '-bsearch': {
       description: '동일한 형상을 찾아 블록으로 변환합니다(명령행)',
       prompt: '검색할 객체 선택'
@@ -301,6 +318,67 @@ export default {
     },
     xattach: {
       description: 'DWG 또는 DXF 도면을 현재 도면에 외부 참조로 부착합니다'
+    },
+    clip: {
+      description: '선택한 이미지, 블록 또는 외부 참조를 지정한 경계로 자릅니다',
+      prompt: '객체 선택'
+    },
+    imageclip: {
+      description: '선택한 이미지의 표시를 지정한 경계로 자릅니다',
+      prompt: '객체 선택'
+    },
+    xclip: {
+      description:
+        '선택한 외부 참조 또는 블록 참조의 표시를 지정한 경계로 자릅니다',
+      prompt: '객체 선택'
+    },
+    refedit: {
+      description: '현재 도면에서 블록 정의를 직접 편집합니다',
+      prompt: '참조 선택'
+    },
+    '-refedit': {
+      description: '현재 도면에서 블록 정의를 직접 편집합니다(명령행)',
+      prompt: '참조 선택'
+    },
+    refclose: {
+      description: '제자리 참조 편집 중 변경 내용을 저장하거나 취소합니다'
+    },
+    refclosesave: {
+      description: '제자리 참조 편집 중 변경 내용을 저장하여 반영합니다'
+    },
+    refclosediscard: {
+      description: '제자리 참조 편집 중 변경 내용을 취소합니다'
+    },
+    refset: {
+      description:
+        '제자리 참조 편집 작업 집합에 객체를 추가하거나 제거합니다'
+    },
+    refsetadd: {
+      description: '제자리 참조 편집 작업 집합에 객체를 추가합니다'
+    },
+    refsetremove: {
+      description: '제자리 참조 편집 작업 집합에서 객체를 제거합니다'
+    },
+    bedit: {
+      description: '블록 정의를 블록 편집기에서 엽니다'
+    },
+    '-bedit': {
+      description: '블록 정의를 블록 편집기에서 엽니다(명령행)'
+    },
+    bsave: {
+      description: '블록 편집기에서 현재 블록 정의를 저장합니다'
+    },
+    bsaveas: {
+      description: '현재 블록 정의의 복사본을 새 이름으로 저장합니다'
+    },
+    bclose: {
+      description: '블록 편집기를 닫습니다'
+    },
+    bclosesave: {
+      description: '변경 내용을 저장하고 블록 편집기를 닫습니다'
+    },
+    bclosediscard: {
+      description: '변경 내용을 취소하고 블록 편집기를 닫습니다'
     },
     gripcolor: {
       description:
@@ -363,6 +441,15 @@ export default {
     hpislanddetection: {
       description:
         '새로 작성하는 해치 경계 내부의 아일랜드 처리 방법을 조정합니다'
+    },
+    hpislanddetectionmode: {
+      description: '새 해치 내의 아일랜드 감지 여부를 조정합니다'
+    },
+    hporigin: {
+      description: '기본 해치 패턴 원점을 설정합니다'
+    },
+    hporiginmode: {
+      description: '기본 해치 원점 결정 방법을 조정합니다'
     },
     hplayer: {
       description: '새로 작성하는 해치 및 채우기의 기본 도면층을 설정합니다'
@@ -508,6 +595,9 @@ export default {
     },
     modelbkcolor: {
       description: '모형 공간 도면 영역의 배경색을 설정합니다'
+    },
+    northdirection: {
+      description: 'WCS Y축과 그리드 북쪽 사이의 각도를 지정합니다'
     },
     leader: {
       description: '주석을 형상에 연결하는 지시선을 작성합니다'
@@ -676,6 +766,10 @@ export default {
     ribbonstate: {
       description: '리본 팔레트가 열려 있는지 닫혀 있는지 나타냅니다(읽기 전용)'
     },
+    rollovertips: {
+      description:
+        '커서를 객체 위에 놓을 때 롤오버 툴팁 표시 여부를 조정합니다'
+    },
     markuptext: {
       description: '문자 마크업 레이블을 배치합니다'
     },
@@ -730,6 +824,12 @@ export default {
     },
     select: {
       description: '객체를 선택합니다'
+    },
+    selectioneffect: {
+      description: '객체를 선택할 때 사용하는 시각 효과를 조정합니다'
+    },
+    selectioneffectcolor: {
+      description: '발광 선택 강조 색상을 설정합니다'
     },
     shortcutmenu: {
       description: '도면 영역에서 바로 가기 메뉴의 사용 가능 여부를 조정합니다'

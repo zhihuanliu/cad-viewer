@@ -35,10 +35,11 @@ export {
   AcTrLineMaterialManager
 } from './style/AcTrLineMaterialManager.js'
 export { AcTrLinePatternShaders } from './style/AcTrLinePatternShaders.js'
-export { AcTrStyleManager, type AcTrStyleManagerStats } from './style/AcTrStyleManager.js'
 export {
-  type AcTrMaterialCacheStats
-} from './style/AcTrMaterialManager.js'
+  AcTrStyleManager,
+  type AcTrStyleManagerStats
+} from './style/AcTrStyleManager.js'
+export { type AcTrMaterialCacheStats } from './style/AcTrMaterialManager.js'
 export {
   createGradientHatchShaderMaterial,
   createGradientHatchShaderMaterialFromUniforms,
@@ -50,7 +51,28 @@ export {
 } from './style/AcTrHatchPatternShaders.js'
 export { wrapPatternBaseToLocalFrame } from './style/AcTrFillMaterialManager.js'
 export * from './util/AcTrMTextColorUtil.js'
+export {
+  actrApplyVertexColors,
+  actrFillVertexColorRange,
+  actrGetVertexColorBinding,
+  actrMaterialUsesVertexColors,
+  actrSetVertexColorBinding,
+  type AcTrVertexColorBinding
+} from './util/AcTrVertexColorUtil.js'
 export { AcTrMatrixUtil } from './util/AcTrMatrixUtil.js'
+export {
+  actrApplyAllSpatialClipsInWorldSpace,
+  actrEntityHasSpatialClip,
+  actrIntersectBox3WithSpatialClip,
+  actrSpatialClipWorldAabb,
+  type AcTrSpatialClipUserData
+} from './util/AcTrSpatialClipUtil.js'
+export {
+  acTrSetHighlightSelectColor,
+  BUILTIN_HIGHLIGHT_SELECT_COLOR,
+  HIGHLIGHT_HOVER_COLOR,
+  HIGHLIGHT_SELECT_COLOR
+} from './util/AcTrMaterialUtil.js'
 export {
   getSceneDrawableUserData,
   isHighlightCloneDrawable,

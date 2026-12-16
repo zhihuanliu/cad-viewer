@@ -24,6 +24,7 @@ export default {
     RadialDimension: '半径寸法',
     RasterImage: 'ラスター イメージ',
     Ray: '放射線',
+    Region: 'リージョン',
     RotatedDimension: '回転寸法',
     Shape: 'シェイプ',
     Spline: 'スプライン',
@@ -47,6 +48,7 @@ export default {
     PolygonMesh: 'ポリゴン メッシュ',
     ProxyEntity: 'プロキシ図形',
     Solid: '塗り潰し',
+    Surface: 'サーフェス',
     UnknownEntity: '不明な図形',
     Viewport: 'ビューポート',
     Wipeout: 'ワイプアウト'
@@ -486,6 +488,7 @@ export default {
     doglegVectorZ: 'ドッグレッグ ベクトル Z',
     ecsRotation: 'ECS 回転',
     endWidth: '終了幅',
+    extentsHeight: '範囲の高さ',
     extentsWidth: '範囲の幅',
     faces: '面',
     fieldLength: 'フィールドの長さ',

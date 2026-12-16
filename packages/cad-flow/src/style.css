@@ -1,0 +1,7 @@
+/**
+ * Style entry. Order matters: `overlays.css` holds the responsive overrides
+ * and must be inlined last so it wins over the base and panel rules.
+ */
+@import './styles/base.css';
+@import './styles/panel.css';
+@import './styles/overlays.css';

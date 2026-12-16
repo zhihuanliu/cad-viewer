@@ -14,6 +14,8 @@ export * from './AcExHtmlSnapshotCompression.js'
 export * from './AcExHtmlSnapshotCodec.js'
 /** HTML-safe binary text encodings (base85 / legacy base64). */
 export * from './AcExHtmlBinaryText.js'
+/** Explicitly authorized embedding-host protocol for exported HTML viewers. */
+export * from './AcExHtmlHostBridge.js'
 /** Binary snapshot serialization used by {@link acexHtmlEncodeSnapshot}. */
 export {
   acexHtmlDecodeSnapshotBinary,
@@ -177,9 +179,13 @@ export {
   ACEX_HTML_BACKGROUND_BLACK,
   ACEX_HTML_BACKGROUND_WHITE,
   acexHtmlBackgroundRgb,
+  acexHtmlInvertNearBlackWhite,
   acexHtmlLayoutBackground,
   acexHtmlApplyBackground,
   acexHtmlRemapSnapshotForegroundForBackground,
+  acexHtmlVertexColorsContainChromatic,
+  acexHtmlShouldRemapBatchInk,
+  acexHtmlRemapVertexColorsBuffer,
   acexHtmlResolveBackground,
   type AcExHtmlBackground
 } from './AcExHtmlBackground.js'

@@ -702,6 +702,56 @@ export default {
     zAxis: 'Osa Z',
     relativeTo: 'Vzhledem k'
   },
+  blockDlg: {
+    title: 'Definice bloku',
+    name: 'Název',
+    basePoint: 'Základní bod',
+    objects: 'Objekty',
+    behavior: 'Chování',
+    settings: 'Nastavení',
+    description: 'Popis',
+    specifyOnScreen: 'Zadat na obrazovce',
+    pickPoint: 'Vybrat bod',
+    selectObjects: 'Vybrat objekty',
+    retain: 'Zachovat',
+    convert: 'Převést na blok',
+    delete: 'Odstranit',
+    annotative: 'Anotační',
+    scaleUniformly: 'Měřítko rovnoměrně',
+    allowExploding: 'Povolit rozložení',
+    blockUnit: 'Jednotka bloku',
+    noObjectsSelected: 'Nebyly vybrány žádné objekty',
+    objectsSelected: 'Vybráno objektů: {count}',
+    promptBasePoint: 'Zadejte základní bod vložení:',
+    promptSelectObjects: 'Vyberte objekty:',
+    redefineConfirm: 'Blok "{name}" již existuje. Předefinovat?',
+    yes: 'Ano',
+    no: 'Ne',
+    error: {
+      nameEmpty: 'Zadejte název bloku.',
+      nameInvalid: '"{name}" není platný název bloku.',
+      nameXref: 'Externí referenci "{name}" nelze předefinovat.',
+      noObjects: 'Vyberte objekty pro definici bloku.',
+      circularRef: 'Blok nemůže obsahovat odkaz na sebe ("{name}").'
+    }
+  },
+  editBlockDlg: {
+    title: 'Upravit definici bloku',
+    blockToCreateOrEdit: 'Blok k vytvoření nebo úpravě',
+    noPreview: 'Bez náhledu',
+    noDescription: 'Bez popisu',
+    error: {
+      active: 'Editor bloků je již otevřen.',
+      missing: 'Blok "{name}" nebyl nalezen.',
+      xref: 'Externí referenci "{name}" nelze upravovat.',
+      reserved: 'Rezervovaný nebo anonymní blok "{name}" nelze upravit.',
+      invalid: 'Neplatný název bloku "{name}".',
+      empty: 'Zadejte název bloku.',
+      locked: 'Editor bloků je uzamčen (BLOCKEDITLOCK).',
+      refedit:
+        'Před použitím BEDIT ukončete relaci úpravy reference na místě.'
+    }
+  },
   classicGroupDlg: {
     title: 'Seskupování objektů',
     groupName: 'Název skupiny',

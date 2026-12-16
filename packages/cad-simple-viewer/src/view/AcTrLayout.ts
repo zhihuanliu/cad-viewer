@@ -10,8 +10,14 @@ import {
 } from '@mlightcad/three-renderer'
 import * as THREE from 'three'
 
-import { AcEdLayerInfo, AcEdSpatialQueryResultItem } from '../editor/index.js'
-import { unionSpatialQueryItems } from '../editor/view/AcEdSpatialQueryResult.js'
+import {
+  acedCreateDefaultLayerInfo,
+  type AcEdLayerInfo
+} from '../editor/view/AcEdLayerInfo.js'
+import {
+  type AcEdSpatialQueryResultItem,
+  unionSpatialQueryItems
+} from '../editor/view/AcEdSpatialQueryResult.js'
 import type { AcTrSpatialSearchOptions } from '../spatialIndex/AcTrSpatialIndex.js'
 import {
   AcTrHierarchicalSpatialIndex,
@@ -589,10 +595,7 @@ export class AcTrLayout {
       throw new Error('Layer name is required to add one entity!')
     }
 
-    const layer = this._layers.get(entity.layerName)
-    if (!layer) {
-      throw new Error(`layer '${entity.layerName}' doesn't exist!`)
-    }
+    const layer = this.ensureLayerGroup(entity.layerName)
 
     // Read drawable bounds before batching, which may consume the subtree.
     this.extendDepthRange(entity.wcsBbox)
@@ -642,10 +645,7 @@ export class AcTrLayout {
       throw new Error('Layer name is required to add one entity!')
     }
 
-    const layer = this._layers.get(meta.layerName)
-    if (!layer) {
-      throw new Error(`layer '${meta.layerName}' doesn't exist!`)
-    }
+    const layer = this.ensureLayerGroup(meta.layerName)
 
     const appended = layer.addDirectEntity(meta)
     if (!appended) {
@@ -1097,6 +1097,18 @@ export class AcTrLayout {
   }
 
   /**
+   * Returns the layer group for `layerName`, creating a default on/thawed
+   * group when the layout map is missing it (open-time race or missed
+   * `layerAppended`). Callers that know the real layer record should register
+   * it via {@link addLayer} first so visibility/color stay correct.
+   */
+  private ensureLayerGroup(layerName: string): AcTrLayer {
+    const existing = this._layers.get(layerName)
+    if (existing) return existing
+    return this.addLayer(acedCreateDefaultLayerInfo(layerName))
+  }
+
+  /**
    * Updates layer information (such as visibility). If the layer doesn't exist, do nothing.
    * @param info - The layer information
    * @returns Returns the updated layer group.
@@ -1267,7 +1279,7 @@ export class AcTrLayout {
    * @returns Flat list of finite world XY boxes.
    */
   collectSpatialExtentBoxes(): AcEdSpatialQueryResultItem[] {
-    return this._spatialIndex.all().filter(isFiniteSpatialBBox)
+    return this._spatialIndex.allForSmartExtents().filter(isFiniteSpatialBBox)
   }
 
   /**
@@ -1279,7 +1291,7 @@ export class AcTrLayout {
   async collectSpatialExtentBoxesAsync(work: {
     maybeYield(): Promise<void>
   }): Promise<AcEdSpatialQueryResultItem[]> {
-    const all = await this._spatialIndex.allAsync(work)
+    const all = await this._spatialIndex.allForSmartExtentsAsync(work)
     const result: AcEdSpatialQueryResultItem[] = []
     for (let i = 0; i < all.length; i++) {
       const item = all[i]!
@@ -1396,6 +1408,17 @@ export class AcTrLayout {
     if (this.skipSpatialIndex) {
       return
     }
+    const spatialClip = (
+      entity.userData as {
+        spatialClip?: { inverted?: boolean }
+      }
+    ).spatialClip
+    // Keep-interior XCLIP: smart extents must use the clipped root window,
+    // not thousands of interior child leaves (those peel a neighbor sheet).
+    const xclipRootOnly = !!(spatialClip && !spatialClip.inverted)
+    if (xclipRootOnly) {
+      this._spatialIndex.markSmartExtentsRootOnly(entity.objectId)
+    }
     const lazyChildren = (
       entity.userData as { lazySpatialChildren?: AcTrLazySpatialChildren }
     ).lazySpatialChildren
@@ -1423,7 +1446,17 @@ export class AcTrLayout {
       id: AcDbObjectId
     }
 
-    if (spatialIndexChildBoxes && spatialIndexChildBoxes.length > 0) {
+    // Prefer the clip-tight entity box as the smart-extents root so a later
+    // child-index refresh cannot re-inflate past the XCLIP window.
+    if (xclipRootOnly) {
+      rootBox = {
+        minX: entity.wcsBbox.min.x,
+        minY: entity.wcsBbox.min.y,
+        maxX: entity.wcsBbox.max.x,
+        maxY: entity.wcsBbox.max.y,
+        id: entity.objectId
+      }
+    } else if (spatialIndexChildBoxes && spatialIndexChildBoxes.length > 0) {
       const union = unionSpatialQueryItems(spatialIndexChildBoxes)
       rootBox = {
         minX: union.minX,
@@ -1470,7 +1503,11 @@ export class AcTrLayout {
         id: entity.objectId
       })
 
-      if (spatialIndexChildBoxes && spatialIndexChildBoxes.length > 0) {
+      if (
+        !xclipRootOnly &&
+        spatialIndexChildBoxes &&
+        spatialIndexChildBoxes.length > 0
+      ) {
         entity.wcsBbox.min.set(rootBox.minX, rootBox.minY, entity.wcsBbox.min.z)
         entity.wcsBbox.max.set(rootBox.maxX, rootBox.maxY, entity.wcsBbox.max.z)
       }

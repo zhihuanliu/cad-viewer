@@ -1,12 +1,12 @@
 {
   "name": "@mlightcad/cad-editor-demo",
   "private": true,
-  "version": "1.8.2",
+  "version": "1.8.8",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mlightcad/cad-viewer.git"
+    "url": "https://github.com/mlightcad/mlightcad.git"
   },
   "scripts": {
     "analyze": "vite build --mode analyze",
@@ -27,7 +27,7 @@
     "preview:local": "pnpm run build:local-mtext && vite preview"
   },
   "devDependencies": {
-    "@playwright/test": "^1.55.0",
+    "@playwright/test": "1.66.0",
     "@vitejs/plugin-vue": "^6.0.8",
     "vite": "^6.4.3",
     "vite-plugin-static-copy": "^4.1.1",
@@ -52,10 +52,10 @@
     "@mlightcad/cad-simple-viewer": "workspace:*",
     "@mlightcad/cad-svg-converter": "workspace:*",
     "@mlightcad/cad-editor": "workspace:*",
-    "@mlightcad/data-model": "1.16.11",
-    "@mlightcad/libredwg-converter": "3.16.11",
-    "@mlightcad/mtext-parser": "1.5.7",
-    "@mlightcad/mtext-renderer": "0.13.10",
+    "@mlightcad/data-model": "1.16.23",
+    "@mlightcad/libredwg-converter": "3.16.23",
+    "@mlightcad/mtext-parser": "1.5.8",
+    "@mlightcad/mtext-renderer": "0.13.17",
     "@mlightcad/three-renderer": "workspace:*",
     "element-plus": "^2.13.4",
     "lodash-es": "4.17.21",

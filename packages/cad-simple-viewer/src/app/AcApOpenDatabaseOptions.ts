@@ -11,9 +11,19 @@ import { AcEdOpenMode } from '../editor/view/AcEdOpenMode.js'
 export enum AcApOpenViewMode {
   /** Poll converted geometry and frame the full drawing (`zoomToFitDrawing`). */
   Extents = 'extents',
-  /** Restore AutoCAD's saved view (layout limits or VPORT `*ACTIVE`). */
+  /**
+   * Restore AutoCAD's saved view (layout limits or VPORT `*ACTIVE`).
+   * When Write mode omits `openViewMode` (Auto), an off-screen model
+   * `*ACTIVE` falls back to converted extents; an explicit `Saved` keeps it.
+   */
   Saved = 'saved'
 }
+
+/**
+ * Whether the open-file overlay waits for text geometry
+ * ({@link AcApOpenDatabaseOptions.textLoading}).
+ */
+export type AcApTextLoadingMode = 'blocking' | 'background'
 
 /**
  * Open-time system-variable overrides.
@@ -100,6 +110,22 @@ export interface AcApOpenDatabaseOptions extends Omit<
   progressiveRendering?: boolean
 
   /**
+   * Whether the open-file overlay waits for text.
+   *
+   * - `'blocking'` (default): the overlay stays up until text geometry is
+   *   drawn too ({@link AcTrView2d.isProcessingEntities}).
+   * - `'background'`: the overlay hides as soon as linework is in the scene
+   *   ({@link AcTrView2d.isConvertingEntities}); text, which may still be
+   *   waiting for font downloads, keeps streaming in while the user can
+   *   already pan and zoom. Progress is reported on the `open-text-loading`
+   *   event bus event.
+   *
+   * Ignored when {@link progressiveRendering} is on (that mode already hides
+   * the overlay at conversion end). Headless callers that need a complete
+   * scene should keep `'blocking'` or wait via {@link AcTrView2d.waitUntilIdle}.
+   */
+  textLoading?: AcApTextLoadingMode
+  /**
    * @deprecated Ignored. Both stages of progressive rendering — mid-open
    * paints during entity convert, and whether the open overlay waits for
    * deferred text / INSERT glyph geometry — are controlled by
@@ -122,7 +148,9 @@ export interface AcApOpenDatabaseOptions extends Omit<
    *   real viewports, otherwise the viewport box).
    *
    * When omitted, Read and Review modes use {@link AcApOpenViewMode.Extents};
-   * Write mode uses {@link AcApOpenViewMode.Saved}.
+   * Write mode uses the saved view, falling back to converted model extents
+   * when the saved view is entirely outside them. Explicit Saved retains the
+   * saved view, including off-screen views.
    */
   openViewMode?: AcApOpenViewMode
 

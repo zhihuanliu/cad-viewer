@@ -1,3 +1,41 @@
+export const acapMouseBindingLabels = {
+  title: 'マウスの割り当て',
+  close: '閉じる',
+  mode2d: '2D ビュー',
+  mode3d: '3D オービット モード',
+  select: '選択 / 点を指定',
+  pan: '画面移動',
+  orbit: 'オービット',
+  confirm: 'コマンドを確定',
+  button: 'マウス ボタン',
+  left: '左ボタン',
+  middle: '中ボタン',
+  right: '右ボタン',
+  hint: 'マウス ホイールは常にズームに使用します。クリックで確定し、ドラッグで画面移動またはオービットします。',
+  conflict: 'これらの操作には同じマウス ボタンを割り当てられません:',
+  reset: '組み込みの既定値に戻す',
+  cancel: 'キャンセル',
+  save: '保存'
+}
+
+export const acapViewCubeLabels = {
+  top: '上面',
+  bottom: '底面',
+  front: '正面',
+  back: '背面',
+  left: '左面',
+  right: '右面',
+  compassAria: 'ViewCube コンパス',
+  home: 'ホーム ビュー',
+  setHome: '現在のビューをホームに設定',
+  rollCw: 'ビューを時計回りに回転',
+  rollCcw: 'ビューを反時計回りに回転',
+  ucsMenu: 'UCS メニュー',
+  ucsWorld: 'ワールド',
+  ucsPrevious: '前',
+  ucsUnnamed: '名前なし'
+}
+
 export default {
   document: {
     untitled: '無題'
@@ -134,6 +172,40 @@ export default {
     copyright: '© {year} mlightcad. 無断転載を禁じます。',
     ok: 'OK'
   },
+  mouseBindings: acapMouseBindingLabels,
+  optionsDlg: {
+    title: 'オプション',
+    close: '閉じる',
+    ok: 'OK',
+    cancel: 'キャンセル',
+    apply: '適用',
+    tabDisplay: '表示',
+    tabSelection: '選択',
+    windowElements: 'ウィンドウ要素',
+    colorTheme: 'カラーテーマ',
+    themeDark: 'ダーク',
+    themeLight: 'ライト',
+    showRolloverToolTips: 'ロールオーバー ツールチップを表示',
+    showRolloverToolTipsHint:
+      'カーソルをオブジェクト上で一時停止したときにエンティティ詳細を表示します（ROLLOVERTIPS）。',
+    layoutElements: 'レイアウト要素',
+    displayLayoutTabs: 'レイアウトとモデルのタブを表示',
+    crosshairSize: '十字カーソルのサイズ',
+    navigationPerformance: 'ナビゲーションのパフォーマンス',
+    navigationQuality: '画面移動・オービットの品質',
+    navigationQualityPerformance: 'パフォーマンス優先',
+    navigationQualityBalanced: 'バランス',
+    navigationQualityQuality: '品質優先',
+    pickboxSize: 'ピックボックスのサイズ',
+    gripSize: 'グリップのサイズ',
+    selectionModes: '選択モード',
+    selectionEffectColor: '選択効果の色',
+    colorDefault: '既定',
+    grips: 'グリップ',
+    gripObjLimit: 'グリップを表示するオブジェクト選択の上限',
+    on: 'オン',
+    off: 'オフ'
+  },
   ucsIconDlg: {
     title: 'UCS アイコン',
     close: '閉じる',
@@ -245,21 +317,5 @@ export default {
       measurements: '計測'
     }
   },
-  viewCube: {
-    top: '上面',
-    bottom: '底面',
-    front: '正面',
-    back: '背面',
-    left: '左面',
-    right: '右面',
-    compassAria: 'ViewCube コンパス',
-    home: 'ホーム ビュー',
-    setHome: '現在のビューをホームに設定',
-    rollCw: 'ビューを時計回りに回転',
-    rollCcw: 'ビューを反時計回りに回転',
-    ucsMenu: 'UCS メニュー',
-    ucsWorld: 'ワールド',
-    ucsPrevious: '前',
-    ucsUnnamed: '名前なし'
-  }
+  viewCube: acapViewCubeLabels
 }

@@ -10,6 +10,9 @@ export default {
     about: {
       description: 'عرض معلومات حول mlightcad'
     },
+    options: {
+      description: 'يخصص إعدادات البرنامج'
+    },
     acadver: {
       description: 'عرض معرّف إصدار قاعدة بيانات الرسم (للقراءة فقط)'
     },
@@ -152,6 +155,9 @@ export default {
     comparetolerance: {
       description: 'تعيين تسامح المنازل العشرية المستخدم عند مقارنة رسمين'
     },
+    ctab: {
+      description: 'يخزن اسم علامة تبويب النموذج أو التخطيط الحالية'
+    },
     copy: {
       description: 'نسخ العناصر المحددة إلى مواضع جديدة',
       prompt: 'حدد العناصر'
@@ -163,6 +169,9 @@ export default {
     copyclip: {
       description: 'ينسخ الكائنات المحددة إلى الحافظة',
       prompt: 'حدد العناصر'
+    },
+    cursorsize: {
+      description: 'يحدد حجم الشعيرات المتصالبة كنسبة مئوية من حجم الشاشة'
     },
     cutclip: {
       description: 'ينسخ الكائنات المحددة إلى الحافظة ويزيلها من الرسم',
@@ -267,6 +276,14 @@ export default {
       description:
         'التحكم في كيفية عرض المقابض عند تفعيل اختيار المجموعة وتحديد عضو من المجموعة'
     },
+    block: {
+      description: 'ينشئ تعريف كتلة من الكائنات المحددة',
+      prompt: 'حدد الكائنات'
+    },
+    '-block': {
+      description: 'ينشئ تعريف كتلة من الكائنات المحددة (سطر الأوامر)',
+      prompt: 'حدد الكائنات'
+    },
     '-bsearch': {
       description: 'يبحث عن الأشكال المتطابقة ويحولها إلى كتل (سطر الأوامر)',
       prompt: 'حدد الكائنات المراد البحث عنها'
@@ -305,6 +322,69 @@ export default {
     },
     xattach: {
       description: 'إرفاق رسم DWG أو DXF كمرجع خارجي إلى الرسم الحالي'
+    },
+    clip: {
+      description: 'يقص الصور أو الكتل أو المراجع الخارجية المحددة وفق حد محدد',
+      prompt: 'حدد الكائنات'
+    },
+    imageclip: {
+      description: 'يقص عرض الصورة المحددة وفق حد محدد',
+      prompt: 'حدد الكائنات'
+    },
+    xclip: {
+      description:
+        'قص عرض المرجع الخارجي أو مرجع الكتلة المحدد وفق حد قص محدد',
+      prompt: 'حدد الكائنات'
+    },
+    refedit: {
+      description: 'تحرير تعريف كتلة مباشرةً داخل الرسم الحالي',
+      prompt: 'حدد المرجع'
+    },
+    '-refedit': {
+      description:
+        'تحرير تعريف كتلة مباشرةً داخل الرسم الحالي (سطر الأوامر)',
+      prompt: 'حدد المرجع'
+    },
+    refclose: {
+      description:
+        'حفظ التغييرات التي أُجريت أثناء تحرير المرجع في المكان أو تجاهلها'
+    },
+    refclosesave: {
+      description: 'حفظ التغييرات التي أُجريت أثناء تحرير المرجع في المكان'
+    },
+    refclosediscard: {
+      description: 'تجاهل التغييرات التي أُجريت أثناء تحرير المرجع في المكان'
+    },
+    refset: {
+      description:
+        'إضافة كائنات إلى مجموعة عمل تحرير المرجع في المكان أو إزالتها منها'
+    },
+    refsetadd: {
+      description: 'إضافة كائنات إلى مجموعة عمل تحرير المرجع في المكان'
+    },
+    refsetremove: {
+      description: 'إزالة كائنات من مجموعة عمل تحرير المرجع في المكان'
+    },
+    bedit: {
+      description: 'يفتح تعريف الكتلة في محرر الكتل'
+    },
+    '-bedit': {
+      description: 'يفتح تعريف الكتلة في محرر الكتل (سطر الأوامر)'
+    },
+    bsave: {
+      description: 'يحفظ تعريف الكتلة الحالي في محرر الكتل'
+    },
+    bsaveas: {
+      description: 'يحفظ نسخة من تعريف الكتلة الحالي باسم جديد'
+    },
+    bclose: {
+      description: 'يغلق محرر الكتل'
+    },
+    bclosesave: {
+      description: 'يحفظ التغييرات ويغلق محرر الكتل'
+    },
+    bclosediscard: {
+      description: 'يتجاهل التغييرات ويغلق محرر الكتل'
     },
     gripcolor: {
       description: 'تحديد لون مقابض التحكم غير المحددة للعناصر المحددة'
@@ -366,6 +446,15 @@ export default {
     },
     hpislanddetection: {
       description: 'التحكم في كيفية التعامل مع الجزر داخل حدود التهشير الجديدة'
+    },
+    hpislanddetectionmode: {
+      description: 'التحكم في اكتشاف الجزر داخل التهشيرات الجديدة'
+    },
+    hporigin: {
+      description: 'تحديد نقطة أصل نمط التهشير الافتراضية'
+    },
+    hporiginmode: {
+      description: 'التحكم في كيفية تحديد أصل التهشير الافتراضي'
     },
     hplayer: {
       description: 'تحديد الطبقة الافتراضية للتهشير والتعبئة الجديدة'
@@ -508,6 +597,9 @@ export default {
     },
     modelbkcolor: {
       description: 'تحديد لون خلفية مساحة النموذج'
+    },
+    northdirection: {
+      description: 'تحديد الزاوية بين محور Y لإحداثيات العالم واتجاه شمال الشبكة'
     },
     leader: {
       description: 'إنشاء خط إشارة يربط تعليقًا توضيحيًا بمعلم في الرسم'
@@ -676,6 +768,10 @@ export default {
     ribbonstate: {
       description: 'يشير إلى ما إذا كانت لوحة الشريط مفتوحة أو مغلقة (للقراءة فقط)'
     },
+    rollovertips: {
+      description:
+        'التحكم في عرض تلميحات التمرير عند تمرير المؤشر فوق كائن'
+    },
     markuptext: {
       description: 'وضع علامة مراجعة نصية'
     },
@@ -730,6 +826,12 @@ export default {
     },
     select: {
       description: 'تحديد العناصر'
+    },
+    selectioneffect: {
+      description: 'التحكم في التأثير المرئي المستخدم عند تحديد الكائنات'
+    },
+    selectioneffectcolor: {
+      description: 'تحديد لون تمييز التحديد المتوهج'
     },
     shortcutmenu: {
       description: 'التحكم في إتاحة القوائم المختصرة داخل منطقة الرسم'

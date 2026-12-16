@@ -1,11 +1,11 @@
 {
   "name": "@mlightcad/cad-svg-plugin",
-  "version": "1.8.2",
+  "version": "1.8.8",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mlightcad/cad-viewer.git"
+    "url": "https://github.com/mlightcad/mlightcad.git"
   },
   "files": [
     "dist",
@@ -44,14 +44,14 @@
   },
   "devDependencies": {
     "@mlightcad/cad-simple-viewer": "workspace:*",
-    "@mlightcad/data-model": "1.16.11",
-    "@mlightcad/mtext-parser": "1.5.7",
-    "@mlightcad/mtext-renderer": "0.13.10"
+    "@mlightcad/data-model": "1.16.23",
+    "@mlightcad/mtext-parser": "1.5.8",
+    "@mlightcad/mtext-renderer": "0.13.17"
   },
   "peerDependencies": {
     "@mlightcad/cad-simple-viewer": "workspace:^",
-    "@mlightcad/data-model": "1.16.11",
-    "@mlightcad/mtext-parser": "1.5.7",
-    "@mlightcad/mtext-renderer": "0.13.10"
+    "@mlightcad/data-model": "1.16.23",
+    "@mlightcad/mtext-parser": "1.5.8",
+    "@mlightcad/mtext-renderer": "0.13.17"
   }
 }

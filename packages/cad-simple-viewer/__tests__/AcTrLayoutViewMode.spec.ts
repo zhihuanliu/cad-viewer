@@ -2,7 +2,7 @@ jest.mock('../src/editor/input/ui/AcEdMTextEditor', () => ({
   AcEdMTextEditor: { getActiveInputBox: jest.fn(() => null) }
 }))
 
-jest.mock('three/examples/jsm/libs/stats.module', () => ({
+jest.mock('three/examples/jsm/libs/stats.module.js', () => ({
   __esModule: true,
   default: class StatsMock {}
 }))
@@ -14,6 +14,7 @@ import type { AcTrRenderer } from '@mlightcad/three-renderer'
 import * as THREE from 'three'
 
 import { AcApSettingManager } from '../src/app/AcApSettingManager'
+import { acapResolveMouseBindings } from '../src/app/AcApMouseBindings'
 import { AcEdViewMode } from '../src/editor/view/AcEdViewMode'
 import { AcTrLayoutView } from '../src/view/AcTrLayoutView'
 import type { AcTrScene } from '../src/view/AcTrScene'
@@ -198,6 +199,76 @@ describe('AcTrLayoutView.mode', () => {
       ONE: THREE.TOUCH.PAN,
       TWO: THREE.TOUCH.DOLLY_PAN
     })
+  })
+
+  it('applies custom navigation buttons while preserving modifier behavior', () => {
+    const { view, controls } = createBareLayoutView()
+    const settings = AcApSettingManager.instance
+    settings.set(
+      'mouseBindings',
+      acapResolveMouseBindings({
+        '2d': { select: 'right', pan: 'left', confirm: 'middle' }
+      }),
+      { persist: false }
+    )
+    try {
+      view.configureMouseDown({
+        button: 0,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false
+      } as MouseEvent)
+      expect(controls.mouseButtons).toEqual({ LEFT: THREE.MOUSE.PAN })
+
+      view.configureMouseDown({
+        button: 0,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false
+      } as MouseEvent)
+      expect(controls.mouseButtons).toEqual({})
+    } finally {
+      settings.clearSessionOverride('mouseBindings')
+    }
+  })
+
+  it('renderForExport draws paper viewports and skips the HUD overlay', () => {
+    const view = Object.create(AcTrLayoutView.prototype) as AcTrLayoutView
+    addLodTestRuntime(view)
+    const drawViewports = jest.fn()
+    const restoreAfterNavigation = jest.fn()
+    const runtime = view as unknown as {
+      drawViewports: (scene: THREE.Object3D) => void
+      drawOverlay: (scene: AcTrScene) => void
+      _lodScene: THREE.Scene | undefined
+      _orbitPivotPending: boolean
+      restoreAfterNavigation: () => void
+      fitDepthToScene: (scene: AcTrScene) => void
+    }
+    runtime.drawViewports = drawViewports
+    runtime.drawOverlay = jest.fn()
+    runtime.restoreAfterNavigation = restoreAfterNavigation
+    runtime._lodScene = new THREE.Scene()
+    runtime._orbitPivotPending = true
+    runtime.fitDepthToScene = jest.fn(() => {
+      expect(runtime._orbitPivotPending).toBe(false)
+    })
+
+    const modelObject = new THREE.Object3D()
+    const scene = {
+      internalScene: new THREE.Scene(),
+      modelSpaceLayout: { internalObject: modelObject }
+    } as unknown as AcTrScene
+
+    view.renderForExport(scene)
+
+    expect(runtime.fitDepthToScene).toHaveBeenCalled()
+    expect(runtime._orbitPivotPending).toBe(true)
+    expect(restoreAfterNavigation).toHaveBeenCalled()
+    expect(drawViewports).toHaveBeenCalledWith(modelObject)
+    expect(runtime.drawOverlay).not.toHaveBeenCalled()
   })
 
   it.each([

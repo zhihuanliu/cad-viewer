@@ -17,7 +17,11 @@ import { AcTrMText } from '../object/AcTrMText.js'
 import { AcTrShape } from '../object/AcTrShape.js'
 import { AcTrMTextRenderer } from '../renderer/AcTrMTextRenderer.js'
 import { AcTrRenderContext } from '../renderer/AcTrRenderContext.js'
-import { AcTrBufferGeometryUtil, getSceneDrawableUserData } from '../util/index.js'
+import {
+  AcTrBufferGeometryUtil,
+  actrStampGeometryVertexColors,
+  getSceneDrawableUserData
+} from '../util/index.js'
 import {
   AcTrLineWalkPlacement,
   isComplexLineType,
@@ -69,7 +73,9 @@ export function resolveLineTypeScale(
   context: AcTrRenderContext
 ): number {
   const options = context.styleManager.options
-  return (options.ltscale || 1) * (options.celtscale || 1) * traits.lineTypeScale
+  return (
+    (options.ltscale || 1) * (options.celtscale || 1) * traits.lineTypeScale
+  )
 }
 
 /**
@@ -108,8 +114,10 @@ export function estimateComplexLineTypeCycles(
   }
   let cycle = 0
   for (const el of pattern) {
-    const len = el.elementLength === 0 ? 0.5 : Math.abs(el.elementLength)
-    cycle += len * scale
+    // Zero-length AutoCAD dots consume no along-line distance (same as the
+    // line-pattern shader / hatch #728). Inflating them to 0.5 skewed cycle
+    // density for DOT*/DIVIDE* complex layouts.
+    cycle += Math.abs(el.elementLength) * scale
   }
   if (!(cycle > 0)) {
     return 0
@@ -161,10 +169,7 @@ function createPlacementGlyph(
   lineTypeScale: number
 ): AcTrGlyphEntity | null {
   const flag = placement.element.elementTypeFlag
-  const size = Math.max(
-    (placement.element.scale ?? 0.1) * lineTypeScale,
-    1e-6
-  )
+  const size = Math.max((placement.element.scale ?? 0.1) * lineTypeScale, 1e-6)
   const style = resolveTextStyleForElement(placement, context)
 
   if (isComplexTextElement(flag)) {
@@ -207,10 +212,7 @@ function createPlacementGlyph(
   }
 
   // Non-text/shape flag residue with an explicit shape identity.
-  if (
-    placement.element.shapeNumber != null ||
-    placement.element.shapeName
-  ) {
+  if (placement.element.shapeNumber != null || placement.element.shapeName) {
     const shape: AcGiShapeData = {
       name: placement.element.shapeName,
       shapeNumber: placement.element.shapeNumber,
@@ -229,7 +231,9 @@ function appendComplexStrokes(
   entity: AcTrEntity,
   strokes: Array<Array<{ x: number; y: number; z?: number }>>,
   material: THREE.Material,
-  box: THREE.Box3
+  box: THREE.Box3,
+  traits?: AcGiSubEntityTraits,
+  backgroundColor?: number
 ): void {
   let segmentCount = 0
   for (const stroke of strokes) {
@@ -295,6 +299,9 @@ function appendComplexStrokes(
 
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+  if (traits != null && backgroundColor != null) {
+    actrStampGeometryVertexColors(geometry, traits, material, backgroundColor)
+  }
   const line = new THREE.LineSegments(geometry, material)
   line.position.copy(worldOffset)
   entity.add(line)
@@ -334,7 +341,14 @@ export function buildComplexLineTypeGeometry(
   const material = context.styleManager.getLineMaterial(traits, false, true)
   const box = new THREE.Box3()
 
-  appendComplexStrokes(entity, walked.strokes, material, box)
+  appendComplexStrokes(
+    entity,
+    walked.strokes,
+    material,
+    box,
+    traits,
+    context.styleManager.currentBackgroundColor
+  )
 
   for (const placement of walked.placements) {
     const glyph = createPlacementGlyph(

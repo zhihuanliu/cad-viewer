@@ -1,5 +1,7 @@
 public/cad-simple-viewer
+public/cad-editor
 public/cad-viewer
 public/cad-diff-viewer
+public/cad-flow
 public/docs
 public/self-contained-html

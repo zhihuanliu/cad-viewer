@@ -1463,7 +1463,8 @@ export default {
     invalidScale: '比例因子必须大于 0。',
     invalidBlockName: '无效的块名。',
     blockNotFound: '未找到块',
-    xrefNotAllowed: '不能使用 -INSERT 插入外部参照。'
+    xrefNotAllowed: '不能使用 -INSERT 插入外部参照。',
+    circularRef: '块不能包含对自身的参照（“{name}”）。'
   },
   xattach: {
     insertionPoint: '指定插入点：',
@@ -1473,6 +1474,88 @@ export default {
     unsupportedFile: '请选择 DWG 或 DXF 文件。',
     loading: '正在加载外部参照...',
     loadFailed: '无法读取所选图形文件。'
+  },
+  clip: {
+    clippingOption: '输入剪裁选项',
+    noImage: '未选择图像。',
+    noClipableObject: '未选择可剪裁对象。请选择图像、块或外部参照。',
+    mixedSelection: '请在同一次 CLIP 中只选择图像，或只选择块/外部参照，不要混选。',
+    noClippingBoundary: '所选对象上未找到剪裁边界。',
+    deleteOldBoundary: '是否删除旧边界？',
+    outsideMode: '外部模式 — 将隐藏边界外的对象。指定剪裁边界',
+    insideMode: '内部模式 — 将隐藏边界内的对象。指定剪裁边界',
+    firstCorner: '指定第一个角点：',
+    oppositeCorner: '指定对角点：',
+    firstPoint: '指定第一个点：',
+    nextPoint: '指定下一点：',
+    nextPointOrEnter: '指定下一点或按 Enter 完成：',
+    needThreePoints: '多边形边界至少需要三个点。',
+    selectPolyline: '选择多段线：',
+    rejectPolyline: '需要多段线。',
+    invalidPolyline: '多段线必须仅含直线段，且至少有三个顶点。',
+    invalidRectangle: '两个角点必须构成有面积的矩形。',
+    invalidBoundary: '无法在所选图像上创建有效的剪裁边界。',
+    keywords: {
+      on: { display: '开(ON)', local: '开', global: 'ON' },
+      off: { display: '关(OFF)', local: '关', global: 'OFF' },
+      delete: { display: '删除(D)', local: '删除', global: 'Delete' },
+      new: { display: '新建边界(N)', local: '新建', global: 'New' },
+      select: { display: '选择多段线(S)', local: '选择', global: 'Select' },
+      polygonal: { display: '多边形(P)', local: '多边形', global: 'Polygonal' },
+      rectangular: {
+        display: '矩形(R)',
+        local: '矩形',
+        global: 'Rectangular'
+      },
+      invert: { display: '反转剪裁(I)', local: '反转', global: 'Invert' },
+      yes: { display: '是(Y)', local: '是', global: 'Yes' },
+      no: { display: '否(N)', local: '否', global: 'No' }
+    }
+  },
+  xclip: {
+    clippingOption: '输入剪裁选项',
+    noBlockReference: '未选择块或外部参照。',
+    noClippingBoundary: '所选对象上未找到剪裁边界。',
+    deleteOldBoundary: '是否删除旧边界？',
+    outsideMode: '外部模式 — 将隐藏边界外的对象。指定剪裁边界',
+    insideMode: '内部模式 — 将隐藏边界内的对象。指定剪裁边界',
+    firstCorner: '指定第一个角点：',
+    oppositeCorner: '指定对角点：',
+    firstPoint: '指定第一个点：',
+    nextPoint: '指定下一点：',
+    nextPointOrEnter: '指定下一点或按 Enter 完成：',
+    needThreePoints: '多边形边界至少需要三个点。',
+    selectPolyline: '选择多段线：',
+    rejectPolyline: '需要多段线。',
+    invalidPolyline: '多段线必须闭合、仅含直线段，且至少有三个顶点。',
+    invalidRectangle: '两个角点必须构成有面积的矩形。',
+    frontClipPoint: '指定前向剪裁点或',
+    backClipPoint: '指定后向剪裁点或',
+    clipDistance: '指定距边界的距离：',
+    keywords: {
+      on: { display: '开(ON)', local: '开', global: 'ON' },
+      off: { display: '关(OFF)', local: '关', global: 'OFF' },
+      clipdepth: {
+        display: '剪裁深度(C)',
+        local: '剪裁深度',
+        global: 'Clipdepth'
+      },
+      delete: { display: '删除(D)', local: '删除', global: 'Delete' },
+      polyline: { display: '多段线(P)', local: '多段线', global: 'Polyline' },
+      new: { display: '新建边界(N)', local: '新建', global: 'New' },
+      select: { display: '选择多段线(S)', local: '选择', global: 'Select' },
+      polygonal: { display: '多边形(P)', local: '多边形', global: 'Polygonal' },
+      rectangular: {
+        display: '矩形(R)',
+        local: '矩形',
+        global: 'Rectangular'
+      },
+      invert: { display: '反转剪裁(I)', local: '反转', global: 'Invert' },
+      distance: { display: '距离(D)', local: '距离', global: 'Distance' },
+      remove: { display: '删除(R)', local: '删除', global: 'Remove' },
+      yes: { display: '是(Y)', local: '是', global: 'Yes' },
+      no: { display: '否(N)', local: '否', global: 'No' }
+    }
   },
   point: {
     point: '指定点'
@@ -1991,6 +2074,7 @@ export default {
     background: '背景颜色',
     initialView: '打开 HTML 时的初始视图',
     viewerMode: '离线查看器模式',
+    enable3DNavigation: '在导出的 HTML 中启用三维导航',
     chunkSizeMiB: '每个分片大小（MiB，多文件包）',
     compressChunks: '是否压缩分片（多文件包）',
     keywords: {
@@ -2067,6 +2151,11 @@ export default {
         display: '显示(D)',
         local: '显示',
         global: 'Display'
+      },
+      smart: {
+        display: '智能(S)',
+        local: '智能',
+        global: 'Smart'
       },
       text: {
         display: '文字(T)',
@@ -2596,6 +2685,48 @@ export default {
     summary:
       '已转换 {count} 个图案填充（{patterns}），替换了 {strokes} 个对象。'
   },
+  block: {
+    blockName: '输入块名或 [?]:',
+    redefine: '块“{name}”已存在。是否重定义？',
+    basePoint: '指定插入基点:',
+    annotative: '是否创建注释性块？',
+    mode: '输入对象转换模式',
+    noObjects: '未选择对象。',
+    nameEmpty: '请输入块名。',
+    nameInvalid: '“{name}”不是有效的块名。',
+    nameXref: '无法重定义外部参照“{name}”。',
+    circularRef: '块不能包含对自身的参照（“{name}”）。',
+    listEmpty: '未定义命名块。',
+    listSummary:
+      '用户块: {user}  外部参照: {xrefs}  依赖块: {dependent}  未命名块: {unnamed}',
+    keywords: {
+      yes: {
+        display: '是(Y)',
+        local: '是',
+        global: 'Yes'
+      },
+      no: {
+        display: '否(N)',
+        local: '否',
+        global: 'No'
+      },
+      convert: {
+        display: '转换为块(C)',
+        local: '转换',
+        global: 'Convert'
+      },
+      retain: {
+        display: '保留(R)',
+        local: '保留',
+        global: 'Retain'
+      },
+      delete: {
+        display: '删除(D)',
+        local: '删除',
+        global: 'Delete'
+      }
+    }
+  },
   bsearch: {
     unsupported:
       '所选对象均无法匹配（支持直线、圆弧、圆、多段线、椭圆、样条曲线、文字、多行文字和块参照）。',
@@ -2799,5 +2930,114 @@ export default {
     needTwo: '请至少选择两个单行文字或多行文字进行合并。',
     mergeFailed: '无法合并所选文字。',
     eraseFailed: '无法删除全部源文字，合并已取消。'
+  },
+  refedit: {
+    noBlockReference: '未选择块或外部参照。',
+    alreadyActive: '参照编辑会话已处于活动状态。',
+    minsert: '无法在位编辑多重插入 (MINSERT) 块。',
+    xrefUnsupported: '不支持在位编辑外部参照“{name}”。',
+    reserved: '无法编辑保留或匿名块“{name}”。',
+    missing: '未找到块“{name}”。',
+    enterFailed: '无法启动参照编辑会话。',
+    started: '正在编辑参照“{name}”。完成后请使用 REFCLOSE。',
+    nestingLevel: '选择嵌套级别',
+    nestingCurrent: '当前参照：{name}',
+    displayAttdef: '是否显示要编辑的属性定义？',
+    selectionMethod: '输入对象选择方式',
+    selectNested: '选择嵌套对象',
+    nestedNone: '未从参照中选择嵌套对象。',
+    keywords: {
+      ok: { display: '确定', local: '确定', global: 'OK' },
+      next: { display: '下一个(N)', local: '下一个', global: 'Next' },
+      all: { display: '全部(A)', local: '全部', global: 'All' },
+      nested: { display: '嵌套(N)', local: '嵌套', global: 'Nested' },
+      yes: { display: '是(Y)', local: '是', global: 'Yes' },
+      no: { display: '否(N)', local: '否', global: 'No' }
+    }
+  },
+  refclose: {
+    notActive: '没有活动的参照编辑会话。',
+    prompt: '输入选项以保存或放弃参照更改',
+    saved: '已保存对参照“{name}”的更改。',
+    discarded: '已放弃对参照“{name}”的更改。',
+    circularRef: '块不能包含对自身的参照（“{name}”）。更改未保存。',
+    missing: '未找到块“{name}”。参照编辑会话已结束。',
+    wrongDatabase: '参照编辑会话属于其他图形，无法在此保存。',
+    keywords: {
+      save: { display: '保存(S)', local: '保存', global: 'Save' },
+      discard: { display: '放弃(D)', local: '放弃', global: 'Discard' }
+    }
+  },
+  refset: {
+    notActive: '没有活动的参照编辑会话。',
+    prompt: '输入选项以将对象移入或移出工作集',
+    selectAdd: '选择要添加到工作集的对象',
+    selectRemove: '选择要从工作集移除的对象',
+    added: '已将 {count} 个对象添加到工作集。',
+    removed: '已从工作集移除 {count} 个对象。',
+    keywords: {
+      add: { display: '添加(A)', local: '添加', global: 'Add' },
+      remove: { display: '移除(R)', local: '移除', global: 'Remove' }
+    }
+  },
+  bedit: {
+    blockName: '输入块名或 [?]：',
+    alreadyActive: '块编辑器已打开。',
+    opened: '正在块编辑器中编辑块“{name}”。',
+    listEmpty: '未找到用户块定义。',
+    listSummary:
+      '已定义的块：{user} 个用户块，{xrefs} 个外部参照，{dependent} 个依赖块，{unnamed} 个未命名块',
+    error: {
+      active: '块编辑器已打开。',
+      missing: '未找到块“{name}”。',
+      xref: '无法在块编辑器中编辑外部参照“{name}”。',
+      reserved: '无法编辑保留或匿名块“{name}”。',
+      invalid: '无效的块名“{name}”。',
+      empty: '块名不能为空。',
+      locked: '块编辑器已锁定 (BLOCKEDITLOCK)。',
+      refedit: '使用 BEDIT 之前请先关闭在位参照编辑会话。'
+    }
+  },
+  bsave: {
+    notActive: '块编辑器未激活。',
+    saved: '已保存块定义“{name}”。',
+    error: {
+      inactive: '块编辑器未激活。',
+      missing: '未找到块定义。',
+      wrongDatabase: '块编辑器会话属于其他图形。',
+      locked: '块编辑器已锁定 (BLOCKEDITLOCK)。',
+      refedit: '参照编辑会话处于活动状态。'
+    }
+  },
+  bsaveas: {
+    notActive: '块编辑器未激活。',
+    blockName: '输入新块名：',
+    saved: '已将块定义另存为“{name}”。',
+    error: {
+      inactive: '块编辑器未激活。',
+      missing: '未找到块定义。',
+      wrongDatabase: '块编辑器会话属于其他图形。',
+      xref: '不能使用外部参照名称“{name}”。',
+      reserved: '不能使用保留或匿名名称“{name}”。',
+      invalid: '无效的块名“{name}”。',
+      empty: '块名不能为空。',
+      exists: '已存在名为“{name}”的块。'
+    }
+  },
+  bclose: {
+    notActive: '块编辑器未激活。',
+    prompt: '是否保存对块定义的更改？',
+    closed: '已关闭块“{name}”的块编辑器。',
+    saved: '已保存对块“{name}”的更改并关闭块编辑器。',
+    discarded: '已放弃对块“{name}”的更改并关闭块编辑器。',
+    error: {
+      inactive: '块编辑器未激活。',
+      missing: '未找到块定义。',
+      wrongDatabase: '块编辑器会话属于其他图形。'
+    },
+    keywords: {
+      save: { display: '保存(S)', local: '保存', global: 'Save' },
+      discard: { display: '放弃(D)', local: '放弃', global: 'Discard' }
+    }
   }
 }

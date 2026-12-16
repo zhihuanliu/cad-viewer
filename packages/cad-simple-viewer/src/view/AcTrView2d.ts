@@ -27,7 +27,7 @@ import {
   AcGePoint3d,
   AcGePoint3dLike,
   acgiForegroundColorForBackground,
-  AcGiMTextAttachmentPoint,
+  AcGiMTextFlowDirection,
   AcGiViewport,
   log
 } from '@mlightcad/data-model'
@@ -38,17 +38,19 @@ import {
   AcTrGlyphEntity,
   AcTrGroup,
   AcTrHtmlTransientManager,
+  actrIntersectBox3WithSpatialClip,
   AcTrMText,
   AcTrMTextRenderer,
   AcTrRenderer,
   AcTrShape,
+  actrSpatialClipWorldAabb,
   AcTrViewportView,
   hasPendingComplexLineTypeGlyphs,
   setAcTrDrawOrderZAllocator
 } from '@mlightcad/three-renderer'
 import { AcTrMatrixUtil } from '@mlightcad/three-renderer'
 import * as THREE from 'three'
-import Stats from 'three/examples/jsm/libs/stats.module'
+import Stats from 'three/examples/jsm/libs/stats.module.js'
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 
 import { AcApOpenViewMode } from '../app/AcApOpenDatabaseOptions.js'
@@ -56,6 +58,7 @@ import { AcApDocManager, AcApSettingManager } from '../app/index.js'
 import { AcApZoomCmd } from '../command/AcApZoomCmd.js'
 import { isMarkupHtmlTextEditing } from '../command/markup/AcApMarkupTextEdit.js'
 import { notifyMeasurementLayoutChanged } from '../command/measure/AcApMeasurementStore.js'
+import { applySelectionEffectColor } from '../editor/global/AcEdSelectionEffectColor.js'
 import {
   ACGI_MODEL_SPACE_BACKGROUND,
   isModelSpaceDatabase,
@@ -91,15 +94,17 @@ import {
   AcEdViewMode,
   AcEdViewportBoxProjection,
   AcEdViewportCoordinateMapper,
-  eventBus,
-  resolvePointerSelectionAction
+  eventBus
 } from '../editor/index.js'
 import {
   acedBlockReferenceIntersectsSelectionBox,
   acedEntityIntersectsSelectionBox,
   acedNeedsCrossingGeometryRefine
 } from '../editor/view/AcEdSelectionBoxIntersect.js'
-import { isEffectiveSpatialQueryHit } from '../editor/view/AcEdSpatialQueryResult.js'
+import {
+  isEffectiveSpatialQueryHit,
+  unionSpatialQueryItems
+} from '../editor/view/AcEdSpatialQueryResult.js'
 import { AcApI18n } from '../i18n/AcApI18n.js'
 import {
   type AcApUcsChangedEventArgs,
@@ -110,13 +115,15 @@ import type { AcTrLazySpatialChildren } from '../spatialIndex/index.js'
 import { acapRunDatabaseEdit } from '../util/AcApDatabaseEdit.js'
 import {
   acapResolveContentFrameBox,
-  acapResolveLayoutFrameBox
+  acapResolveLayoutFrameBox,
+  acapResolveSavedModelViewFallback
 } from '../util/AcApLayoutViewFraming.js'
 import {
   collectTextStyleFontNames,
   planTextStyleFontPreload
 } from '../util/AcApTextStyleFontPreload.js'
 import { AcTrGeometryUtil } from '../util/index.js'
+import { acapCommitTextEditorResult } from './acapCommitTextEditorResult.js'
 import type { AcApCompareDisplayOptions } from './AcApCompareDisplay.js'
 import {
   ACAP_READING_MODE_BACKGROUND,
@@ -189,6 +196,26 @@ export const DEFAULT_VIEW_2D_OPTIONS: AcTrView2dOptions = {
 }
 
 /**
+ * Spatial data shared by the layer fragments of one INSERT
+ * (see `AcTrView2d.prepareGroupSpatial`).
+ */
+interface AcTrGroupSpatial {
+  lazyChildren?: AcTrLazySpatialChildren
+  /** Child boxes to register once, on the first fragment. */
+  groupChildBoxes?: AcEdSpatialQueryResultItem[]
+  aggregateSpatialBbox: THREE.Box3
+  /**
+   * XCLIP payload from the INSERT group root. Layer fragments replace that
+   * root, so each fragment must carry the same clip for addEntity to apply it.
+   */
+  spatialClip?: {
+    points: Array<{ x: number; y: number; z?: number }>
+    displayBoundary?: boolean
+    inverted?: boolean
+  }
+}
+
+/**
  * A 2D CAD viewer component that renders CAD drawings using Three.js.
  *
  * This class extends {@link AcEdBaseView} and provides functionality for:
@@ -229,6 +256,9 @@ export class AcTrView2d extends AcEdBaseView {
   private _scene: AcTrScene
   /** Flag indicating if the WebGL scene needs to be re-rendered */
   private _isDirty: boolean
+  private _sceneRenderCount = 0
+  private _sceneRenderFailureCount = 0
+  private _entityGeometryFailureCount = 0
   /** Flag indicating if CSS2D / HTML overlays need a CSS2DRenderer pass */
   private _htmlDirty: boolean
   /** Performance monitoring statistics display */
@@ -301,6 +331,16 @@ export class AcTrView2d extends AcEdBaseView {
    * **first visit** to every other layout the user has not framed yet.
    */
   private _openViewMode: AcApOpenViewMode = AcApOpenViewMode.Extents
+  private _autoSavedViewFallback = false
+  /**
+   * Pending Auto saved-view validation (waiter + layout `viewChanged`
+   * listener). Cancelled on document/session teardown so a parked layout
+   * view is not retained by the interval for up to the 120s timeout.
+   */
+  private _autoSavedViewValidation: {
+    waiter: AcEdConditionWaiter
+    dispose: () => void
+  } | null = null
   /**
    * Layout cameras captured by {@link clearForRegen}. Each entry is applied
    * (and dropped) when the regen recreates that layout's view.
@@ -353,6 +393,7 @@ export class AcTrView2d extends AcEdBaseView {
    * geometry paints incrementally while the open overlay is still visible.
    */
   private _progressiveRendering = false
+  private _backgroundTextLoading = false
   /**
    * When true, open-time convert includes off/frozen-layer entities so HTML
    * export does not need a second convert pass for those entities.
@@ -438,6 +479,8 @@ export class AcTrView2d extends AcEdBaseView {
   }> = []
   /** Currently executing deferred geometry runners. */
   private _deferredGeometryActive = 0
+  /** See {@link holdDeferredGeometry}. */
+  private _holdDeferredGeometry = false
   /**
    * Debounced glyph rebuild after {@link FontManager.events.fontLoaded} so a
    * burst of lazy face loads (simsun + malgun, etc.) triggers one redraw pass.
@@ -512,8 +555,15 @@ export class AcTrView2d extends AcEdBaseView {
     /** Cumulative deferred-queue wait (enqueue → job start). */
     finishGeometryQueueWait: 0,
     handleGroup: 0,
+    insertsSplit: 0,
+    insertsDeferredWhole: 0,
     addEntity: 0,
     awaitFonts: 0,
+    /**
+     * Wall time spent inside {@link batchConvert} slices of the convert drain.
+     * Serial, so it is real wall time (unlike the cumulative glyph timers).
+     */
+    convertDrain: 0,
     glyphEntityCount: 0,
     mtextCount: 0,
     shapeCount: 0,
@@ -536,12 +586,12 @@ export class AcTrView2d extends AcEdBaseView {
   private ensureDeferredFontsReady(): Promise<void> {
     if (!this._deferredFontsReady) {
       const t0 = performance.now()
-      // Preset (fallback) + STYLE-table faces must both be ready before glyph
-      // bake. Linework convert does not await this promise.
-      const ready = Promise.all([
-        this.awaitPresetFontsReadySafe(),
-        this.awaitTextStyleFontsReady()
-      ]).then(
+      // Only STYLE-table faces gate glyph bake. The default/symbol preset is
+      // started at open but never awaited here: mtext-renderer awaits the
+      // fallback chain per draw when the text actually needs it (CJK on a
+      // style without a CJK face), so a drawing whose text styles cover their
+      // own characters no longer waits for simsun/hztxt.
+      const ready = this.awaitTextStyleFontsReady().then(
         () => undefined,
         () => undefined
       )
@@ -553,17 +603,12 @@ export class AcTrView2d extends AcEdBaseView {
   }
 
   /**
-   * Awaits DocManager preset preload when the singleton exists.
-   * No-op in unit tests that construct a view without a manager.
+   * Convert-drain wall time (ms) accumulated so far in this open, without
+   * resetting it. OPENPROF reads it when `db.read` resolves to tell how much
+   * scene conversion ran inside the read.
    */
-  private async awaitPresetFontsReadySafe(): Promise<void> {
-    const singleton = AcApDocManager as unknown as {
-      _instance?: AcApDocManager
-    }
-    if (!singleton._instance) {
-      return
-    }
-    await singleton._instance.awaitPresetFontsReady()
+  peekConvertDrainMs(): number {
+    return this._convertPhaseMs.convertDrain
   }
 
   /**
@@ -581,8 +626,11 @@ export class AcTrView2d extends AcEdBaseView {
       finishGeometryAsyncDraw: 0,
       finishGeometryQueueWait: 0,
       handleGroup: 0,
+      insertsSplit: 0,
+      insertsDeferredWhole: 0,
       addEntity: 0,
       awaitFonts: 0,
+      convertDrain: 0,
       glyphEntityCount: 0,
       mtextCount: 0,
       shapeCount: 0,
@@ -622,6 +670,13 @@ export class AcTrView2d extends AcEdBaseView {
    * (`cooperativeYield` false) skips these paints entirely.
    */
   private static readonly NON_PROGRESSIVE_OPEN_PAINT_INTERVAL_MS = 4000
+  /**
+   * Paint cadence (ms) while text streams in after linework is done and the
+   * overlay has hidden ({@link backgroundTextLoading}). The user is looking
+   * at the drawing, so text should appear promptly, but each paint redraws
+   * the whole scene, so not on every glyph job.
+   */
+  private static readonly TEXT_STREAM_PAINT_INTERVAL_MS = 500
   /**
    * Max concurrent deferred glyph/INSERT geometry finalizers. Large drawings
    * enqueue thousands of jobs; keep this modest to limit peak JS heap during
@@ -672,6 +727,8 @@ export class AcTrView2d extends AcEdBaseView {
       antialias: true,
       alpha: true
     })
+    // Required for INSERT XCLIP (AcDbSpatialFilter) material.clippingPlanes.
+    renderer.localClippingEnabled = true
     container.appendChild(renderer.domElement)
     renderer.domElement.style.display = 'block'
     renderer.domElement.style.maxWidth = '100%'
@@ -689,9 +746,12 @@ export class AcTrView2d extends AcEdBaseView {
     // Pointer and wheel both claim shortcut focus so undo/erase still work
     // after zooming without a prior click, without stealing focus from host
     // inputs/textareas/contenteditable fields.
-    const onCanvasPointerDown = () => {
+    const onCanvasPointerDown = (event: PointerEvent) => {
       onProgressiveInput()
       this.focusViewerForShortcuts()
+      if (event.pointerType !== 'touch') {
+        this._layoutViewManager?.activeLayoutView?.configureMouseDown(event)
+      }
     }
     const onCanvasWheel = () => {
       onProgressiveInput()
@@ -768,14 +828,20 @@ export class AcTrView2d extends AcEdBaseView {
     // inversion (`MODELBKCOLOR` for model space, `PAPERBKCOLOR` for the
     // active layout). `COLORTHEME` only affects UI chrome — see
     // `useDark` / `AcEdUiTheme`, not the renderer foreground.
+    // `SELECTIONEFFECTCOLOR` drives selection highlight paint.
     const sysVarManager = AcDbSysVarManager.instance()
     const modelBkVar = AcDbSystemVariables.MODELBKCOLOR.toLowerCase()
     const paperBkVar = AcDbSystemVariables.PAPERBKCOLOR.toLowerCase()
     const ucsIconVar = AcDbSystemVariables.UCSICON.toLowerCase()
+    const selectionEffectColorVar =
+      AcDbSystemVariables.SELECTIONEFFECTCOLOR.toLowerCase()
     this._onSysVarChanged = args => {
       const nameLower = args.name.toLowerCase()
       if (nameLower === ucsIconVar && args.database) {
         AcApUcsService.syncIconSettingsFromSysVar(args.database)
+      }
+      if (nameLower === selectionEffectColorVar && args.database) {
+        this.applySelectionEffectColorFromDatabase(args.database)
       }
       if (nameLower === modelBkVar || nameLower === paperBkVar) {
         const database = args.database
@@ -809,6 +875,7 @@ export class AcTrView2d extends AcEdBaseView {
     let selectionStartWcs: AcGePoint2dLike | null = null
     let selectionStartCanvas: AcGePoint2dLike | null = null
     let selectionPreviewEl: HTMLDivElement | null = null
+    let selectionButton: number | null = null
 
     const canHandleIdlePointer = () => {
       return (
@@ -838,6 +905,7 @@ export class AcTrView2d extends AcEdBaseView {
     const resetSelectionDrag = () => {
       selectionStartWcs = null
       selectionStartCanvas = null
+      selectionButton = null
       clearSelectionPreview()
     }
 
@@ -961,12 +1029,13 @@ export class AcTrView2d extends AcEdBaseView {
     this.canvas.addEventListener(
       'mousedown',
       e => {
-        if (e.button !== 0) return
+        if (!this.isMouseSelectionGesture(e)) return
         if (!canHandleSelectionGesture()) return
         if (acedIsTouchDerivedMouseEvent(e) || acedShouldIgnoreCompatMouse()) {
           return
         }
 
+        selectionButton = e.button
         beginSelectionPreview(e.clientX, e.clientY)
       },
       { signal: viewDomSignal }
@@ -1002,6 +1071,7 @@ export class AcTrView2d extends AcEdBaseView {
           resetSelectionDrag()
           return
         }
+        if (e.button !== selectionButton) return
         if (!selectionStartWcs || !selectionStartCanvas) return
         if (acedIsTouchDerivedMouseEvent(e) || acedShouldIgnoreCompatMouse()) {
           return
@@ -1018,6 +1088,7 @@ export class AcTrView2d extends AcEdBaseView {
           action,
           this.isSelectionClick(selectionStartCanvas, endCanvas)
         )
+        selectionButton = null
       },
       { signal: viewDomSignal }
     )
@@ -1051,19 +1122,60 @@ export class AcTrView2d extends AcEdBaseView {
       }
     })
 
+    const openDoubleClickedEntity = (e: MouseEvent) => {
+      if (!this.isMouseSelectionGesture(e)) return
+      if (!canHandleSelectionGesture()) return
+      if (!this.entitySelectionEnabled) return
+      if (AcApDocManager.instance.curDocument.openMode !== AcEdOpenMode.Write) {
+        return
+      }
+      void this.openPickedEntityEditor(e)
+    }
+    this.canvas.addEventListener('dblclick', openDoubleClickedEntity, {
+      signal: viewDomSignal
+    })
+    // Do not let the browser menu interrupt a right-button selection drag or
+    // a navigation gesture (e.g. right-button orbit in 3D).
     this.canvas.addEventListener(
-      'dblclick',
+      'contextmenu',
       e => {
-        if (e.button !== 0) return
-        if (!canHandleSelectionGesture()) return
-        if (!this.entitySelectionEnabled) return
         if (
           AcApDocManager.instance.curDocument.editPolicy ||
-          AcApDocManager.instance.curDocument.openMode !== AcEdOpenMode.Write
+          AcApDocManager.instance.curDocument.openMode !== AcEdOpenMode.Write ||
+          this.isMouseSelectionGesture(e) ||
+          this.isMouseNavigationGesture(e)
         ) {
+          e.preventDefault()
+        }
+      },
+      { signal: viewDomSignal }
+    )
+    let lastAuxClick:
+      | { button: number; x: number; y: number; time: number }
+      | undefined
+    this.canvas.addEventListener(
+      'auxclick',
+      e => {
+        if (!this.isMouseSelectionGesture(e)) {
+          lastAuxClick = undefined
           return
         }
-        void this.openPickedEntityEditor(e)
+        e.preventDefault()
+        if (
+          lastAuxClick?.button === e.button &&
+          e.timeStamp - lastAuxClick.time <= 500 &&
+          Math.hypot(e.clientX - lastAuxClick.x, e.clientY - lastAuxClick.y) < 4
+        ) {
+          lastAuxClick = undefined
+          openDoubleClickedEntity(e)
+        } else {
+          lastAuxClick = {
+            button: e.button,
+            x: e.clientX,
+            y: e.clientY,
+            time: e.timeStamp
+          }
+        }
       },
       { signal: viewDomSignal }
     )
@@ -1242,7 +1354,7 @@ export class AcTrView2d extends AcEdBaseView {
   }
 
   private getPointerSelectionAction(e: MouseEvent) {
-    return resolvePointerSelectionAction(e)
+    return this.getSelectionActionFromEvent(e, 'add')
   }
 
   /**
@@ -1300,6 +1412,10 @@ export class AcTrView2d extends AcEdBaseView {
   /** Whether right-drag (or one-finger touch) rotates the active camera. */
   get isFreeOrbit(): boolean {
     return this.activeLayoutView?.freeOrbitEnabled ?? false
+  }
+
+  override get mouseBindingMode() {
+    return this.isFreeOrbit ? '3d' : '2d'
   }
 
   override isPlanView(): boolean {
@@ -1395,6 +1511,21 @@ export class AcTrView2d extends AcEdBaseView {
     return this._isDirty
   }
 
+  /** Number of successful WebGL layout render passes since view creation. */
+  get sceneRenderCount() {
+    return this._sceneRenderCount
+  }
+
+  /** Number of failed WebGL layout render passes since view creation. */
+  get sceneRenderFailureCount() {
+    return this._sceneRenderFailureCount
+  }
+
+  /** Number of logged entity-conversion and deferred-geometry failures. */
+  get entityGeometryFailureCount() {
+    return this._entityGeometryFailureCount
+  }
+
   /**
    * True while batch conversion or deferred glyph/group geometry is still
    * running.
@@ -1462,6 +1593,41 @@ export class AcTrView2d extends AcEdBaseView {
   set progressiveRendering(value: boolean) {
     this._progressiveRendering = value
     this.resetProgressiveOpenStats()
+  }
+
+  /**
+   * When true, the current open draws text in the background: the open
+   * overlay hides once linework is converted, and text that lands afterwards
+   * repaints at {@link TEXT_STREAM_PAINT_INTERVAL_MS} instead of the slower
+   * under-overlay cadence. See {@link AcApOpenDatabaseOptions.textLoading}.
+   */
+  get backgroundTextLoading() {
+    return this._backgroundTextLoading
+  }
+  set backgroundTextLoading(value: boolean) {
+    this._backgroundTextLoading = value
+  }
+
+  /**
+   * When true, deferred glyph / text-bearing INSERT jobs queue up but do not
+   * run. {@link AcApDocManager} sets it while `db.read` is still streaming
+   * entities in a background-text open, so linework gets the main thread
+   * first: text layout and font parsing interleaved with the read otherwise
+   * push the first frame out by seconds once fonts arrive early. Text-style
+   * font downloads still start as soon as a job is queued, so the network
+   * time overlaps the read. Clearing it starts the queued jobs.
+   */
+  get holdDeferredGeometry() {
+    return this._holdDeferredGeometry
+  }
+  set holdDeferredGeometry(value: boolean) {
+    if (this._holdDeferredGeometry === value) {
+      return
+    }
+    this._holdDeferredGeometry = value
+    if (!value) {
+      this.pumpDeferredGeometryQueue()
+    }
   }
 
   /**
@@ -1932,7 +2098,24 @@ export class AcTrView2d extends AcEdBaseView {
     this.applyCanvasBackground(
       readLayoutBackgroundColor(database, this.isModelSpaceLayout(database))
     )
+    this.applySelectionEffectColorFromDatabase(database)
+    this.editor.syncCursorFromDatabase(database)
     this._readingMode.reapplyIfEnabled()
+  }
+
+  /**
+   * Applies `SELECTIONEFFECTCOLOR` and refreshes currently selected entities
+   * so unbatched / glyph overlays pick up the new tint immediately.
+   */
+  private applySelectionEffectColorFromDatabase(database: AcDbDatabase) {
+    applySelectionEffectColor(database)
+    const ids = this.selectionSet.ids
+    if (ids.length === 0) {
+      this._isDirty = true
+      return
+    }
+    this.unhighlight(ids)
+    this.highlight(ids)
   }
 
   /** Whether transient reading mode is active on this view. */
@@ -2006,7 +2189,10 @@ export class AcTrView2d extends AcEdBaseView {
 
           threeEntity.objectId = entity.objectId
           threeEntity.ownerId = entity.ownerId
-          threeEntity.layerName = entity.layer
+          threeEntity.layerName = this.ensureSceneLayer(
+            entity.layer,
+            overlayDb
+          )
           threeEntity.visible = entity.visibility !== false
           if (
             threeEntity instanceof AcTrGroup &&
@@ -2332,14 +2518,30 @@ export class AcTrView2d extends AcEdBaseView {
 
   /**
    * @inheritdoc
+   * @param onComplete - Called after the initial fit finishes or is skipped.
+   * @param signal - Cancels a pending fit when the open is no longer observed.
    */
-  zoomToFitDrawing(timeout: number = 0, layoutBtrId?: AcDbObjectId) {
+  zoomToFitDrawing(
+    timeout: number = 0,
+    layoutBtrId?: AcDbObjectId,
+    onComplete?: () => void,
+    signal?: AbortSignal
+  ) {
+    const complete = () => {
+      signal?.removeEventListener('abort', cancel)
+      onComplete?.()
+    }
+    const cancel = () => {
+      waiter.stop()
+      complete()
+    }
     const waiter = new AcEdConditionWaiter(
       // Include deferred glyph/group jobs so text extents land before final fit.
       () => !this.isProcessingEntities,
       () => {
         if (layoutBtrId && this._externallyFramedLayouts.delete(layoutBtrId)) {
           this.endProgressiveOpenFit()
+          complete()
           return
         }
         this._progressiveOpenFit.applyFinalFit(() => this.getDrawingExtents())
@@ -2348,11 +2550,17 @@ export class AcTrView2d extends AcEdBaseView {
         if (originalBtrId) {
           AcApZoomCmd.rememberOriginalView(this, originalBtrId)
         }
+        complete()
       },
       300, // check every 300 ms
       timeout
     )
-    waiter.start()
+    if (signal?.aborted) {
+      complete()
+    } else {
+      signal?.addEventListener('abort', cancel, { once: true })
+      waiter.start()
+    }
   }
 
   /**
@@ -2408,6 +2616,13 @@ export class AcTrView2d extends AcEdBaseView {
       )
       waiter.start()
     })
+  }
+
+  /**
+   * @inheritdoc
+   */
+  getSmartDrawingExtents(): Promise<AcGeBox2d | undefined> {
+    return this.resolveSmartFitBox()
   }
 
   /**
@@ -2467,6 +2682,25 @@ export class AcTrView2d extends AcEdBaseView {
       this.selectionSet.add(attributedBlock.objectId)
       AcApDocManager.instance.sendStringToExecute('attedit')
       return
+    }
+
+    if (entity instanceof AcDbBlockReference) {
+      const blockName = entity.blockName?.trim()
+      if (blockName) {
+        e.preventDefault()
+        this.selectionSet.clear()
+        this.selectionSet.add(entity.objectId)
+        const { acapBlockEditSession } = await import(
+          '../command/block/AcApBlockEditSession.js'
+        )
+        acapBlockEditSession.setPreferredBlockName(blockName)
+        if (AcApDocManager.instance.lookupGlobalCmd('bedit')) {
+          AcApDocManager.instance.sendStringToExecute('bedit')
+        } else {
+          AcApDocManager.instance.sendStringToExecute('-bedit')
+        }
+        return
+      }
     }
 
     if (entity instanceof AcDbMText) {
@@ -2580,9 +2814,10 @@ export class AcTrView2d extends AcEdBaseView {
         },
         // Match the entity's DXF style (group 7), not the drawing's current TEXTSTYLE.
         textStyleName: mtext.styleName,
-        // Keep DXF group 44 so vertical layout matches the drawing (do not
+        // Keep DXF group 44/73 so vertical layout matches the drawing (do not
         // rewrite to the ribbon default before the editor opens).
         initialLineSpaceFactor: mtext.lineSpacingFactor,
+        initialLineSpaceStyle: mtext.lineSpacingStyle,
         toolbarFontFamilies: await this.getMTextToolbarFontFamilies()
       })
       if (!result) return
@@ -2621,28 +2856,50 @@ export class AcTrView2d extends AcEdBaseView {
     this.setEntitySceneVisible(text.objectId, false)
     this._isDirty = true
 
-    const height = Number(text.height)
+    // Match AcDbText.subWorldDraw / resolveAnnotativePresentation so the
+    // inline editor uses the same anchor, attachment, height, and rotation
+    // as the in-scene draw (annotative scales, non-LEFT/BASELINE modes).
+    const presentation = text.resolveAnnotativePresentation()
+    const height = Number(presentation.height)
     const textHeight =
       Number.isFinite(height) && height > 0 ? height : this.pixelsToWorldY(24)
     const content = text.textString ?? ''
-    const width = Math.max(
-      textHeight * Math.max(content.length, 1) * 0.6,
-      textHeight
-    )
-    const rotation = Number(text.rotation)
+    // AcDbText is always a single line. Do not invent a wrap column from
+    // `height * length * 0.6` — that underestimates CJK advances (especially
+    // with widthFactor < 1 still totaling more than 0.6×height per glyph) and
+    // soft-wraps the last character in mtext-input-box while the drawing
+    // stays on one line. Pass 0 so the renderer matches TEXT no-wrap layout;
+    // the editor chrome then follows the rendered glyph AABB.
+    const width = 0
+    const rotation = Number(presentation.rotation)
+    const rawLocation = presentation.position
+    const location = {
+      x: rawLocation.x,
+      y: rawLocation.y,
+      z: rawLocation.z ?? 0
+    }
 
     const editor = new AcEdMTextEditor()
     let applied = false
     try {
       const result = await editor.open({
         view: this,
-        location: text.position,
+        location,
         width,
         textHeight,
         initialText: content,
-        // Single-line TEXT inserts on the baseline by default.
-        initialAttachmentPoint: AcGiMTextAttachmentPoint.BaselineLeft,
+        initialAttachmentPoint: presentation.attachmentPoint,
+        // Same flow as AcDbText.subWorldDraw (baseline-anchored single line).
+        initialDrawingDirection: AcGiMTextFlowDirection.BOTTOM_TO_TOP,
         ...(Number.isFinite(rotation) ? { rotation } : {}),
+        // Match AcDbText.subWorldDraw: entity widthFactor (DXF 41) overrides
+        // the STYLE table value used for MTEXT.
+        textStyleName: text.styleName,
+        textStyleOverrides: {
+          ...(Number.isFinite(text.widthFactor) && text.widthFactor > 0
+            ? { widthFactor: text.widthFactor }
+            : {})
+        },
         toolbarFontFamilies: await this.getMTextToolbarFontFamilies()
       })
       if (!result) return
@@ -2650,11 +2907,7 @@ export class AcTrView2d extends AcEdBaseView {
       acapRunDatabaseEdit(db, 'Edit Text', () => {
         const opened = db.openEntityForWrite(text)
         if (!(opened instanceof AcDbText)) return
-        opened.position = new AcGePoint3d(result.location)
-        opened.textString = result.contents
-        if (Number.isFinite(result.height) && result.height > 0) {
-          opened.height = result.height
-        }
+        acapCommitTextEditorResult(opened, presentation, result)
       })
       applied = true
     } finally {
@@ -3200,8 +3453,13 @@ export class AcTrView2d extends AcEdBaseView {
    * @inheritdoc
    */
   addLayer(layer: AcDbLayerTableRecord) {
-    this._scene.addLayer(this.toLayerInfo(layer))
+    const { touchedObjectIds } = this._scene.addLayer(this.toLayerInfo(layer))
     this._layerAppearance.syncFromLiveRecord(layer)
+    // Stub→real may freeze an INSERT layer that already converted; reapply
+    // session-hidden so cross-layer fragments stay consistent with updateLayer.
+    for (const objectId of touchedObjectIds) {
+      this.applySessionHiddenObjectState(objectId)
+    }
     this._isDirty = true
   }
 
@@ -3538,11 +3796,10 @@ export class AcTrView2d extends AcEdBaseView {
    * edits are remapped to the parent {@link AcDbBlockReference} before the
    * scene is updated.
    *
-   * Multi-entity edits (MOVE, etc.) dispatch one `entityModified` per entity.
-   * Reconversion is enqueued through {@link enqueueConvert} /
-   * {@link drainConvertQueue} so those updates share one serial convert worker
-   * instead of launching parallel {@link batchConvert} runs that race on shared
-   * INSERT templates and hierarchical spatial indexes.
+   * Multi-entity edits (MOVE, ROTATE, …) should arrive as one `entityModified`
+   * with an entity array. This method removes those drawables with a single
+   * {@link AcTrScene.removeEntities} so batch buffers are compacted once, then
+   * reconverts through {@link enqueueConvert} / {@link drainConvertQueue}.
    */
   updateEntity(entity: AcDbEntity | AcDbEntity[]) {
     const entities = this.resolveSceneUpdateEntities(
@@ -3554,6 +3811,7 @@ export class AcTrView2d extends AcEdBaseView {
       .map(item => item.objectId)
       .filter(objectId => this.selectionSet.has(objectId))
 
+    const toRemove: AcDbObjectId[] = []
     for (let i = 0; i < entities.length; ++i) {
       const item = entities[i]
       const objectId = String(item.objectId ?? '')
@@ -3574,13 +3832,19 @@ export class AcTrView2d extends AcEdBaseView {
         AcTrMTextRenderer.getInstance().removeMeshGlyphInstances(objectId)
       }
       if (this._scene.hasEntity(item.objectId)) {
-        this._scene.removeEntity(item.objectId)
+        toRemove.push(item.objectId)
       }
     }
 
-    // Same serial convert path as addEntity / progressive open — not a
-    // per-call void batchConvert, which raced when MOVE flushed many
-    // entityModified events.
+    // One bulk removal: batches are compacted once, not once per entity.
+    // Per-id removeEntity → optimize was near-quadratic for large MOVE/ROTATE.
+    if (toRemove.length === 1) {
+      this._scene.removeEntity(toRemove[0])
+    } else if (toRemove.length > 1) {
+      this._scene.removeEntities(toRemove)
+    }
+
+    // Same serial convert path as addEntity / progressive open.
     this.enqueueConvert(entities)
     void (async () => {
       await this.drainConvertQueue()
@@ -3695,8 +3959,79 @@ export class AcTrView2d extends AcEdBaseView {
    * Used by {@link applyInitialZoom} on the first visit to any layout that
    * was not already framed at open time.
    */
-  setOpenViewMode(mode: AcApOpenViewMode) {
+  setOpenViewMode(mode: AcApOpenViewMode, autoSavedViewFallback = false) {
     this._openViewMode = mode
+    this._autoSavedViewFallback = autoSavedViewFallback
+  }
+
+  /**
+   * Stops a pending {@link validateAutoSavedModelView} waiter and drops its
+   * layout `viewChanged` listener.
+   */
+  cancelAutoSavedViewValidation() {
+    const pending = this._autoSavedViewValidation
+    if (!pending) return
+    this._autoSavedViewValidation = null
+    pending.dispose()
+    pending.waiter.stop()
+  }
+
+  /**
+   * Validates Auto's saved model view once the converted geometry is ready.
+   * Manual camera changes and document/layout switches cancel the pending fit.
+   *
+   * @param savedView - Saved model-space camera bounds.
+   * @param onComplete - Called after validation completes or is cancelled.
+   */
+  validateAutoSavedModelView(savedView: AcGeBox2d, onComplete?: () => void) {
+    this.cancelAutoSavedViewValidation()
+    const scene = this._scene
+    const layoutView = this.activeLayoutView
+    const layoutId = this.activeLayoutBtrId
+    let viewChanged = false
+    let completed = false
+    const onViewChanged = () => {
+      viewChanged = true
+    }
+    layoutView.events.viewChanged.addEventListener(onViewChanged)
+    const dispose = () => {
+      layoutView.events.viewChanged.removeEventListener(onViewChanged)
+      if (this._autoSavedViewValidation?.dispose === dispose) {
+        this._autoSavedViewValidation = null
+      }
+      if (!completed) {
+        completed = true
+        onComplete?.()
+      }
+    }
+    const cancelled = () =>
+      viewChanged ||
+      this._scene !== scene ||
+      this.activeLayoutBtrId !== layoutId ||
+      this.activeLayoutView !== layoutView
+    const waiter = new AcEdConditionWaiter(
+      () =>
+        cancelled() ||
+        // An idle initial scene without drawable extents has nothing to fit.
+        (!this.isProcessingEntities &&
+          (this.getDrawingExtents() != null || onComplete != null)),
+      () => {
+        dispose()
+        if (cancelled() || this.isProcessingEntities) return
+        const box = acapResolveSavedModelViewFallback(
+          savedView,
+          this.getDrawingExtents()
+        )
+        if (box) {
+          this.zoomTo(box)
+          AcApZoomCmd.rememberOriginalView(this, layoutId)
+        }
+      },
+      300,
+      120_000
+    )
+    this._autoSavedViewValidation = { waiter, dispose }
+    waiter.start()
   }
 
   /**
@@ -3755,6 +4090,21 @@ export class AcTrView2d extends AcEdBaseView {
         }
         this._isDirty = true
         AcApZoomCmd.rememberOriginalView(this, btrId)
+
+        // Open-into-paper then first Model visit: converted extents may still
+        // be missing when *ACTIVE is applied. Mirror open-time Auto validation.
+        if (
+          this._autoSavedViewFallback &&
+          this._openViewMode === AcApOpenViewMode.Saved &&
+          btrId === this.modelSpaceBtrId
+        ) {
+          const db = AcApDocManager.instance.curDocument.database
+          const aspect = this.width / Math.max(this.height, 1)
+          const savedBox = db.tables.viewportTable.getActiveVportBox(aspect)
+          if (savedBox) {
+            this.validateAutoSavedModelView(savedBox)
+          }
+        }
       },
       300,
       0
@@ -3777,7 +4127,16 @@ export class AcTrView2d extends AcEdBaseView {
       const db = AcApDocManager.instance.curDocument.database
       const aspect = this.width / Math.max(this.height, 1)
       const savedBox = db.tables.viewportTable.getActiveVportBox(aspect)
-      if (savedBox) return savedBox
+      if (savedBox) {
+        return (
+          (this._autoSavedViewFallback &&
+            acapResolveSavedModelViewFallback(
+              savedBox,
+              this.getDrawingExtents()
+            )) ||
+          savedBox
+        )
+      }
     }
 
     const layoutView = this._layoutViewManager.getAt(btrId)
@@ -3862,9 +4221,11 @@ export class AcTrView2d extends AcEdBaseView {
     })
     const initializedLayouts = new Set(this._initializedLayouts)
     const openViewMode = this._openViewMode
+    const autoSavedViewFallback = this._autoSavedViewFallback
     this.resetScene()
     this._initializedLayouts = initializedLayouts
     this._openViewMode = openViewMode
+    this._autoSavedViewFallback = autoSavedViewFallback
   }
 
   /**
@@ -3873,6 +4234,7 @@ export class AcTrView2d extends AcEdBaseView {
    */
   private resetScene() {
     this.abortConversion()
+    this.cancelAutoSavedViewValidation()
     // Scene.clear keeps active/model BTR ids (regen reuses them). Capture
     // before layouts are dropped so we can rebind cameras afterward.
     const activeLayoutBtrId = this._scene.activeLayoutBtrId
@@ -3898,6 +4260,7 @@ export class AcTrView2d extends AcEdBaseView {
     this._initializedLayouts.clear()
     this._externallyFramedLayouts.clear()
     this._openViewMode = AcApOpenViewMode.Extents
+    this._autoSavedViewFallback = false
     this._loadingLayouts.clear()
     this._renderer.dispose()
     // Drop block templates when the scene is torn down (next open / close).
@@ -3918,6 +4281,7 @@ export class AcTrView2d extends AcEdBaseView {
       initializedLayouts: this._initializedLayouts,
       externallyFramedLayouts: this._externallyFramedLayouts,
       openViewMode: this._openViewMode,
+      autoSavedViewFallback: this._autoSavedViewFallback,
       loadingLayouts: this._loadingLayouts,
       missedImages: this._missedImages,
       missedFonts: this._renderer.snapshotMissedFonts(),
@@ -3938,6 +4302,7 @@ export class AcTrView2d extends AcEdBaseView {
     this.clearFontLoadedRedrawTimer()
     this.clearMeshGlyphFlushTimer()
     this.cancelOpenLineworkFrame()
+    this.cancelAutoSavedViewValidation()
     this._convertQueue.length = 0
     this._viewportRepairOwnerIds.clear()
     this._numOfEntitiesToProcess = 0
@@ -3951,6 +4316,7 @@ export class AcTrView2d extends AcEdBaseView {
     this._initializedLayouts = state.initializedLayouts
     this._externallyFramedLayouts = state.externallyFramedLayouts
     this._openViewMode = state.openViewMode ?? AcApOpenViewMode.Extents
+    this._autoSavedViewFallback = state.autoSavedViewFallback ?? false
     this._loadingLayouts = state.loadingLayouts
     this._missedImages = state.missedImages
     this._lineWeightGeometryReady = state.lineWeightGeometryReady ?? false
@@ -3976,6 +4342,7 @@ export class AcTrView2d extends AcEdBaseView {
     this._convertEpoch++
     this.clearFontLoadedRedrawTimer()
     this.cancelOpenLineworkFrame()
+    this.cancelAutoSavedViewValidation()
     this._convertQueue.length = 0
     this._viewportRepairOwnerIds.clear()
     this._numOfEntitiesToProcess = 0
@@ -3990,6 +4357,7 @@ export class AcTrView2d extends AcEdBaseView {
     this._initializedLayouts = new Set()
     this._externallyFramedLayouts = new Set()
     this._openViewMode = AcApOpenViewMode.Extents
+    this._autoSavedViewFallback = false
     this._loadingLayouts = new Set()
     this._missedImages = new Map()
     this._renderer.clearMissedFonts()
@@ -4190,6 +4558,7 @@ export class AcTrView2d extends AcEdBaseView {
       const end = Math.min(state.pending.length, state.cursor + slice)
       const startedAt = performance.now()
       await this.batchConvert(state.pending.slice(state.cursor, end))
+      this._convertPhaseMs.convertDrain += performance.now() - startedAt
       state.cursor = end
       if (this._convertEpoch !== epoch) return
 
@@ -4476,14 +4845,21 @@ export class AcTrView2d extends AcEdBaseView {
 
     this.selectionSet.clear()
     this.htmlTransientManager.dispose()
-    // Mesh-glyph compare lives on the MTextRenderer singleton; clear it so a
-    // replacement view does not inherit reading-mode tint from this one.
-    AcTrMTextRenderer.getInstance().setMeshGlyphCompareDisplay({
-      enabled: false
-    })
+    // Process-wide helpers: skip when a remounted DocManager already owns them
+    // (destroy clears the singleton before awaiting view teardown — #1067).
+    const releaseSharedResources = AcApDocManager.tryGetInstance() == null
+    if (releaseSharedResources) {
+      // Mesh-glyph compare lives on the MTextRenderer singleton; clear it so a
+      // replacement view does not inherit reading-mode tint from this one.
+      AcTrMTextRenderer.getInstance().setMeshGlyphCompareDisplay({
+        enabled: false
+      })
+    }
     this._scene.clear()
     this._renderer.dispose()
-    AcDbRenderingCache.instance.clear()
+    if (releaseSharedResources) {
+      AcDbRenderingCache.instance.clear()
+    }
 
     const webgl = this._renderer.internalRenderer
     webgl.dispose()
@@ -4586,7 +4962,9 @@ export class AcTrView2d extends AcEdBaseView {
     if (throttleOpenPaint) {
       const intervalMs = this._progressiveRendering
         ? AcTrView2d.PROGRESSIVE_OPEN_PAINT_INTERVAL_MS
-        : AcTrView2d.NON_PROGRESSIVE_OPEN_PAINT_INTERVAL_MS
+        : this._backgroundTextLoading && !stillLoading
+          ? AcTrView2d.TEXT_STREAM_PAINT_INTERVAL_MS
+          : AcTrView2d.NON_PROGRESSIVE_OPEN_PAINT_INTERVAL_MS
       if (performance.now() - this._lastProgressivePaintAt < intervalMs) {
         return
       }
@@ -4599,7 +4977,16 @@ export class AcTrView2d extends AcEdBaseView {
         this._lastProgressivePaintAt = performance.now()
         this._progressivePaintUrgent = false
       }
-      needsRedraw = this._layoutViewManager.render(this._scene)
+      try {
+        const layoutView = this._layoutViewManager.activeLayoutView
+        if (layoutView) {
+          needsRedraw = layoutView.render(this._scene)
+          this._sceneRenderCount++
+        }
+      } catch (error) {
+        this._sceneRenderFailureCount++
+        throw error
+      }
     }
     // Camera / WebGL dirty also reprojects CSS2D overlays. HTML-only dirty
     // skips the WebGL pass so measurement badges and markup DOM can update
@@ -4815,6 +5202,39 @@ export class AcTrView2d extends AcEdBaseView {
         layerName
       )
     return layer ? this.toLayerInfo(layer) : undefined
+  }
+
+  /**
+   * Ensures the scene (and every layout) has a layer group for `layerName`,
+   * preferring the live layer-table record so off/frozen/color stay correct.
+   *
+   * Open-time convert can reach {@link AcTrLayout.addEntity} before
+   * `layerAppended` has populated the layout map (or while {@link AcApContext}
+   * was suspended and ignored those events). Returns the canonical layer name
+   * to use for scene bucketing.
+   */
+  private ensureSceneLayer(
+    layerName: string,
+    database?: AcDbDatabase | null
+  ): string {
+    if (!layerName) return layerName
+    if (this._scene.layers.has(layerName)) return layerName
+
+    const record = database?.tables.layerTable.getAt(layerName)
+    if (record) {
+      if (!this._scene.layers.has(record.name)) {
+        this.addLayer(record)
+      }
+      return record.name
+    }
+
+    const upper = layerName.trim().toUpperCase()
+    for (const name of this._scene.layers.keys()) {
+      if (name.trim().toUpperCase() === upper) return name
+    }
+
+    this._scene.ensureLayerRegistered(layerName)
+    return layerName
   }
 
   /**
@@ -5230,6 +5650,11 @@ export class AcTrView2d extends AcEdBaseView {
       epoch,
       enqueuedAt: performance.now()
     })
+    if (this._holdDeferredGeometry) {
+      // Jobs wait for the read to end, but their fonts need not.
+      void this.ensureDeferredFontsReady()
+      return
+    }
     this.pumpDeferredGeometryQueue()
   }
 
@@ -5238,6 +5663,9 @@ export class AcTrView2d extends AcEdBaseView {
    * {@link DEFERRED_GEOMETRY_CONCURRENCY}.
    */
   private pumpDeferredGeometryQueue(): void {
+    if (this._holdDeferredGeometry) {
+      return
+    }
     while (
       this._deferredGeometryActive < AcTrView2d.DEFERRED_GEOMETRY_CONCURRENCY &&
       this._deferredGeometryQueue.length > 0
@@ -5267,6 +5695,9 @@ export class AcTrView2d extends AcEdBaseView {
           }
         })
         .catch(error => {
+          if (job.epoch === this._convertEpoch) {
+            this._entityGeometryFailureCount++
+          }
           log.error('[AcTrView2d] Deferred entity geometry failed:', error)
         })
         .finally(() => {
@@ -5296,6 +5727,9 @@ export class AcTrView2d extends AcEdBaseView {
     // slots until their `finally` runs. Zeroing here lets pump over-schedule
     // when those completions decrement the counter afterward.
     this._pendingGeometryJobs = 0
+    // Abort/clear/session swap drop the queue; also clear the hold so a
+    // missed DocManager release cannot leave later jobs stuck forever.
+    this._holdDeferredGeometry = false
     this._textStyleFontPreloadPromise = null
     this._textStyleFontPreloadEpoch = -1
     this._deferredFontsReady = null
@@ -5524,6 +5958,10 @@ export class AcTrView2d extends AcEdBaseView {
             ) {
               superseded = true
             } else {
+              directMeta.layerName = this.ensureSceneLayer(
+                directMeta.layerName,
+                entity.database
+              )
               added = this._scene.addDirectEntity(
                 directMeta,
                 shouldExtendBboxForDirectEntity(entity)
@@ -5583,7 +6021,10 @@ export class AcTrView2d extends AcEdBaseView {
         if (threeEntity) {
           threeEntity.objectId = entity.objectId
           threeEntity.ownerId = entity.ownerId
-          threeEntity.layerName = entity.layer
+          threeEntity.layerName = this.ensureSceneLayer(
+            entity.layer,
+            entity.database
+          )
           threeEntity.visible = entity.visibility !== false
           if (
             threeEntity instanceof AcTrGroup &&
@@ -5601,7 +6042,27 @@ export class AcTrView2d extends AcEdBaseView {
           const deferGeometry =
             !options.forExport && this.needsDeferredFontGeometry(threeEntity)
 
-          if (isMultiLayerGroup) {
+          // Text-bearing INSERT: commit its linework now and only its text
+          // after fonts, instead of holding the whole block back.
+          const deferredText =
+            deferGeometry && threeEntity instanceof AcTrGroup
+              ? await this.commitGroupLineworkFirst(
+                  threeEntity,
+                  progressive,
+                  epoch,
+                  convertGen
+                )
+              : null
+          if (
+            !deferredText &&
+            deferGeometry &&
+            threeEntity instanceof AcTrGroup
+          ) {
+            this._convertPhaseMs.insertsDeferredWhole++
+          }
+          if (deferredText) {
+            this.enqueueDeferredGeometry(deferredText, epoch)
+          } else if (isMultiLayerGroup) {
             if (deferGeometry) {
               this.enqueueDeferredGeometry(
                 () =>
@@ -5694,6 +6155,9 @@ export class AcTrView2d extends AcEdBaseView {
           }
         }
       } catch (error) {
+        if (epoch === this._convertEpoch) {
+          this._entityGeometryFailureCount++
+        }
         const failedId = String(entity.objectId ?? '')
         if (failedId) {
           this._claimedConvertObjectIds.delete(failedId)
@@ -5738,10 +6202,12 @@ export class AcTrView2d extends AcEdBaseView {
         lazySpatialChildren?: AcTrLazySpatialChildren
       }
       userData.lazySpatialChildren = lazy
+      this.tightenGroupSpatialBoundsToXClip(group)
       return
     }
     group.refreshWcsChildBoxesFromChildren()
     if (group.wcsChildBoxes.length === 0) {
+      this.tightenGroupSpatialBoundsToXClip(group)
       return
     }
 
@@ -5760,6 +6226,58 @@ export class AcTrView2d extends AcEdBaseView {
       spatialIndexChildBoxes?: AcEdSpatialQueryResultItem[]
     }
     userData.spatialIndexChildBoxes = childBoxes
+    this.tightenGroupSpatialBoundsToXClip(group)
+  }
+
+  /**
+   * Shrinks keep-interior XCLIP INSERT spatial bounds to the clip window so
+   * Zoom Smart / PDF fitBox do not frame clipped-away block geometry.
+   */
+  private tightenGroupSpatialBoundsToXClip(group: AcTrGroup) {
+    const spatialClip = (
+      group.userData as {
+        spatialClip?: AcTrGroupSpatial['spatialClip']
+      }
+    ).spatialClip
+    if (!spatialClip || spatialClip.inverted) {
+      return
+    }
+
+    const userData = group.userData as {
+      spatialIndexChildBoxes?: AcEdSpatialQueryResultItem[]
+      lazySpatialChildren?: AcTrLazySpatialChildren
+    }
+    const childBoxes = userData.spatialIndexChildBoxes
+    if (childBoxes && childBoxes.length > 0) {
+      const clipped = AcTrView2d.clipSpatialItemsToWorldClip(
+        childBoxes,
+        spatialClip,
+        group.matrix
+      )
+      if (!clipped) {
+        return
+      }
+      userData.spatialIndexChildBoxes = clipped.boxes
+      group.wcsBbox.copy(clipped.aggregate)
+      return
+    }
+
+    if (userData.lazySpatialChildren) {
+      const lazy = userData.lazySpatialChildren
+      const clipped = AcTrView2d.clipSpatialItemsToWorldClip(
+        lazy.boxes,
+        spatialClip,
+        group.matrix
+      )
+      if (clipped) {
+        userData.lazySpatialChildren = {
+          boxes: clipped.boxes,
+          matrix: lazy.matrix
+        }
+      }
+    }
+
+    actrIntersectBox3WithSpatialClip(group.wcsBbox, spatialClip, group.matrix)
   }
 
   private async handleGroup(
@@ -5771,95 +6289,407 @@ export class AcTrView2d extends AcEdBaseView {
     const t0 = performance.now()
     try {
       await this.finishEntityGeometry(group, progressive)
-      if (epoch !== this._convertEpoch) {
-        group.dispose()
-        return
-      }
-      const objectId = String(group.objectId ?? '')
-      if (
-        objectId &&
-        (this._entityConvertGeneration.get(objectId) ?? 0) !== convertGen
-      ) {
+      if (!this.isGroupCommitCurrent(group, epoch, convertGen)) {
         group.dispose()
         return
       }
       this.syncGroupSpatialBoundsForIndexing(group)
+      const spatial = this.prepareGroupSpatial(group)
+      const children = this.detachGroupChildren(group, group.children)
+      await this.commitGroupFragments(group, children, spatial, {
+        progressive,
+        epoch,
+        layerZeroOnly: false
+      })
+      group.dispose()
+      this.markGroupCommitted(progressive)
+    } finally {
+      this._convertPhaseMs.handleGroup += performance.now() - t0
+    }
+  }
 
-      const children = group.children
-      const objectsGroupByLayer: Map<string, THREE.Object3D[]> = new Map()
-      children.forEach(child => {
-        if (child.visible === false) {
+  /**
+   * Commits the linework of a text-bearing INSERT now and returns a job that
+   * commits its text once fonts are ready, or `null` when the INSERT cannot be
+   * split (no linework, or a pending text shell outside the child tree) and
+   * must be deferred whole.
+   *
+   * Both halves are layer fragments sharing the INSERT object id, the same
+   * shape {@link handleGroup} already produces for multi-layer blocks, so
+   * selection, hiding and highlighting treat them as one object. Without the
+   * split a title block's frame waited for its labels' fonts.
+   */
+  private async commitGroupLineworkFirst(
+    group: AcTrGroup,
+    progressive: boolean,
+    epoch: number,
+    convertGen: number
+  ): Promise<(() => Promise<void>) | null> {
+    const textHosts: THREE.Object3D[] = []
+    const linework: THREE.Object3D[] = []
+    for (const child of group.children) {
+      if (AcTrView2d.isPendingGlyphHost(child)) {
+        textHosts.push(child)
+      } else {
+        linework.push(child)
+      }
+    }
+    if (linework.length === 0 || textHosts.length === 0) {
+      return null
+    }
+    if (!AcTrView2d.pendingGlyphSourcesInHosts(group, textHosts)) {
+      return null
+    }
+
+    const t0 = performance.now()
+    const layerZeroOnly = group.isOnTheSameLayer
+    this.syncGroupSpatialBoundsForIndexing(group)
+    const spatial = this.prepareGroupSpatial(group)
+    // Keep the text hosts on the group so its asyncDraw finds them later.
+    group.children = textHosts
+    for (const child of linework) {
+      child.parent = null
+    }
+    await this.commitGroupFragments(group, linework, spatial, {
+      progressive,
+      epoch,
+      layerZeroOnly
+    })
+    this.markGroupCommitted(progressive)
+    this._convertPhaseMs.handleGroup += performance.now() - t0
+    this._convertPhaseMs.insertsSplit++
+
+    return async () => {
+      const t1 = performance.now()
+      try {
+        await this.finishEntityGeometry(group, progressive)
+        if (!this.isGroupCommitCurrent(group, epoch, convertGen)) {
+          group.dispose()
           return
         }
-        const layerName = child.userData.layerName
-        if (!objectsGroupByLayer.has(layerName)) {
-          objectsGroupByLayer.set(layerName, [])
+        // Text boxes are only final after asyncDraw. Re-register the full
+        // child box list (ensureChildIndex replaces the INSERT's child index)
+        // so picking a block label hits it; a lazy template shares boxes
+        // computed with the block and needs no update.
+        const textSpatial: AcTrGroupSpatial = {
+          aggregateSpatialBbox: spatial.aggregateSpatialBbox.clone(),
+          spatialClip: spatial.spatialClip
         }
-        objectsGroupByLayer.get(layerName)?.push(child)
+        if (!spatial.lazyChildren) {
+          group.refreshWcsChildBoxesFromChildren()
+          let childBoxes = AcTrView2d.copyChildBoxes(group)
+          // Re-apply keep-interior XCLIP: unclipped text AABBs outside the
+          // window would re-inflate the root / child index and undo
+          // prepareGroupSpatial tightening (Zoom Smart peels the neighbor).
+          if (spatial.spatialClip && !spatial.spatialClip.inverted) {
+            const clipped = AcTrView2d.clipSpatialItemsToWorldClip(
+              childBoxes,
+              spatial.spatialClip,
+              group.matrix
+            )
+            if (clipped) {
+              childBoxes = clipped.boxes
+              if (clipped.aggregate) {
+                textSpatial.aggregateSpatialBbox =
+                  spatial.aggregateSpatialBbox.clone().union(clipped.aggregate)
+              }
+            }
+          }
+          if (childBoxes.length > 0) {
+            textSpatial.groupChildBoxes = childBoxes
+            if (
+              !spatial.spatialClip ||
+              spatial.spatialClip.inverted
+            ) {
+              textSpatial.aggregateSpatialBbox = spatial.aggregateSpatialBbox
+                .clone()
+                .union(unionGroupWcsChildBoxes(group))
+            }
+          }
+        }
+        const hosts = this.detachGroupChildren(group, group.children)
+        await this.commitGroupFragments(group, hosts, textSpatial, {
+          progressive,
+          epoch,
+          layerZeroOnly
+        })
+        group.dispose()
+        this.markGroupCommitted(progressive)
+      } finally {
+        this._convertPhaseMs.handleGroup += performance.now() - t1
+      }
+    }
+  }
+
+  /**
+   * Whether a direct INSERT child still has an empty glyph shell in it.
+   */
+  private static isPendingGlyphHost(child: THREE.Object3D): boolean {
+    if (child instanceof AcTrGlyphEntity) {
+      return !child.hasDrawableGeometry()
+    }
+    if (child instanceof AcTrGroup) {
+      for (const entity of child.getSourceEntities()) {
+        if (
+          entity instanceof AcTrGlyphEntity &&
+          !entity.hasDrawableGeometry()
+        ) {
+          return true
+        }
+      }
+      return AcTrView2d.directChildrenHavePendingGlyphs(child)
+    }
+    if (child instanceof AcTrEntity) {
+      return (
+        hasPendingComplexLineTypeGlyphs(child) ||
+        AcTrView2d.directChildrenHavePendingGlyphs(child)
+      )
+    }
+    return false
+  }
+
+  /**
+   * True when every pending glyph source of `group` sits inside `hosts`, so
+   * the text half really holds all of the INSERT's text.
+   */
+  private static pendingGlyphSourcesInHosts(
+    group: AcTrGroup,
+    hosts: THREE.Object3D[]
+  ): boolean {
+    const pending = new Set<THREE.Object3D>()
+    for (const entity of group.getSourceEntities()) {
+      if (entity instanceof AcTrGlyphEntity && !entity.hasDrawableGeometry()) {
+        pending.add(entity)
+      }
+    }
+    if (pending.size === 0) {
+      return true
+    }
+    for (const host of hosts) {
+      host.traverse(node => {
+        pending.delete(node)
       })
-      // Important:
-      // Sometimes one group may contain huge amount of objects (> 100,000). So it is important
-      // to re-parent object with the fast approach. Calling add/remove method in THREE.Object3D
-      // is very slow because it do lots of things
-      // - Remove children from old group
-      // - Insert them into new group
-      // - Reset parent pointer
-      // - Do one updateMatrixWorld() at the end (optional)
-      // So we operate its children directly.
-      group.children = []
-      for (const child of children) {
-        child.parent = null
+      if (pending.size === 0) {
+        return true
       }
+    }
+    return pending.size === 0
+  }
 
-      const renderContext = group.renderContext
-      const groupObjectId = group.objectId
-      const groupLayerName = group.layerName
+  private isGroupCommitCurrent(
+    group: AcTrGroup,
+    epoch: number,
+    convertGen: number
+  ): boolean {
+    if (epoch !== this._convertEpoch) {
+      return false
+    }
+    const objectId = String(group.objectId ?? '')
+    return (
+      !objectId ||
+      (this._entityConvertGeneration.get(objectId) ?? 0) === convertGen
+    )
+  }
 
-      // AcDbRenderingCache.draw (and similar paths such as AcDbTable) already call
-      // applyMatrix on the group, which updates wcsBbbox and wcsChildBoxes to WCS.
-      // Do not multiply group.matrix here — that would double-transform spatial bounds.
-      const lazyChildren = (
-        group.userData as { lazySpatialChildren?: AcTrLazySpatialChildren }
-      ).lazySpatialChildren
-      if (process.env.NODE_ENV !== 'production' && !lazyChildren) {
-        assertAcTrGroupWcsBboxesConsistent(group)
+  private static copyChildBoxes(
+    group: AcTrGroup
+  ): AcEdSpatialQueryResultItem[] {
+    return group.wcsChildBoxes.map(box => ({
+      minX: box.minX,
+      minY: box.minY,
+      maxX: box.maxX,
+      maxY: box.maxY,
+      id: box.id
+    }))
+  }
+
+  /**
+   * Intersects spatial-index items with a keep-interior XCLIP world AABB.
+   * Returns `undefined` when the clip cannot form a finite AABB.
+   */
+  private static clipSpatialItemsToWorldClip(
+    boxes: readonly AcEdSpatialQueryResultItem[],
+    spatialClip: NonNullable<AcTrGroupSpatial['spatialClip']>,
+    localToWorld: THREE.Matrix4
+  ):
+    | {
+        boxes: AcEdSpatialQueryResultItem[]
+        aggregate: THREE.Box3
       }
+    | undefined {
+    const clipWorld = actrSpatialClipWorldAabb(spatialClip, localToWorld)
+    if (!clipWorld || clipWorld.isEmpty()) {
+      return undefined
+    }
+    const clipped: AcEdSpatialQueryResultItem[] = []
+    for (const child of boxes) {
+      const minX = Math.max(child.minX, clipWorld.min.x)
+      const minY = Math.max(child.minY, clipWorld.min.y)
+      const maxX = Math.min(child.maxX, clipWorld.max.x)
+      const maxY = Math.min(child.maxY, clipWorld.max.y)
+      if (minX <= maxX && minY <= maxY) {
+        clipped.push({ ...child, minX, minY, maxX, maxY })
+      }
+    }
+    if (clipped.length > 0) {
+      const union = unionSpatialQueryItems(clipped)
+      return {
+        boxes: clipped,
+        aggregate: new THREE.Box3(
+          new THREE.Vector3(union.minX, union.minY, clipWorld.min.z),
+          new THREE.Vector3(union.maxX, union.maxY, clipWorld.max.z)
+        )
+      }
+    }
+    return { boxes: clipped, aggregate: clipWorld.clone() }
+  }
 
-      const groupChildBoxes: AcEdSpatialQueryResultItem[] = lazyChildren
-        ? []
-        : group.wcsChildBoxes.map(box => ({
-            minX: box.minX,
-            minY: box.minY,
-            maxX: box.maxX,
-            maxY: box.maxY,
-            id: box.id
-          }))
-      const aggregateSpatialBbox = lazyChildren
-        ? group.wcsBbox.clone()
-        : groupChildBoxes.length > 0
-          ? unionGroupWcsChildBoxes(group)
-          : group.wcsBbox.clone()
+  /**
+   * Spatial data shared by every layer fragment of one INSERT.
+   */
+  private prepareGroupSpatial(group: AcTrGroup): AcTrGroupSpatial {
+    // AcDbRenderingCache.draw (and similar paths such as AcDbTable) already call
+    // applyMatrix on the group, which updates wcsBbbox and wcsChildBoxes to WCS.
+    // Do not multiply group.matrix here — that would double-transform spatial bounds.
+    const lazyChildren = (
+      group.userData as { lazySpatialChildren?: AcTrLazySpatialChildren }
+    ).lazySpatialChildren
+    if (process.env.NODE_ENV !== 'production' && !lazyChildren) {
+      assertAcTrGroupWcsBboxesConsistent(group)
+    }
+
+    let groupChildBoxes: AcEdSpatialQueryResultItem[] = lazyChildren
+      ? []
+      : AcTrView2d.copyChildBoxes(group)
+    let aggregateSpatialBbox = lazyChildren
+      ? group.wcsBbox.clone()
+      : groupChildBoxes.length > 0
+        ? unionGroupWcsChildBoxes(group)
+        : group.wcsBbox.clone()
+    // Top-level XCLIP lives on the INSERT group root. Layer fragments discard
+    // that root, so snapshot it here and stamp onto every fragment entity.
+    const spatialClip = (
+      group.userData as {
+        spatialClip?: AcTrGroupSpatial['spatialClip']
+      }
+    ).spatialClip
+    // Keep-interior XCLIP: framing / smart extents / spatial-index roots must
+    // use the visible clip window, not the full unclipped block AABB. Otherwise
+    // PDF Smart/Extents fitBox and Zoom Smart inflate past adjacent sheets.
+    if (spatialClip && !spatialClip.inverted) {
       if (groupChildBoxes.length > 0) {
-        group.wcsBbox = aggregateSpatialBbox.clone()
+        const clipped = AcTrView2d.clipSpatialItemsToWorldClip(
+          groupChildBoxes,
+          spatialClip,
+          group.matrix
+        )
+        if (clipped) {
+          groupChildBoxes = clipped.boxes
+          aggregateSpatialBbox = clipped.aggregate
+        }
+      } else {
+        actrIntersectBox3WithSpatialClip(
+          aggregateSpatialBbox,
+          spatialClip,
+          group.matrix
+        )
       }
-      // Every layer fragment shares one INSERT object id, and the child spatial
-      // index is keyed by that id. Attaching the full child-box list to each
-      // fragment makes addEntity rebuild the same index once per layer. A
-      // whole-floor block (00-1~4F: 181515 children, 81 layers) spent ~74s
-      // there while "Rendering drawing ..." stayed up.
-      let registeredChildIndex = false
-      const yieldToEventLoop = () =>
-        new Promise<void>(resolve => setTimeout(resolve, 0))
-      let lastGroupYieldAt = progressive ? performance.now() : 0
-      for (const [layerName, objects] of objectsGroupByLayer) {
-        // Nested layer-0 may already be resolved to an inner INSERT layer during
-        // flatten. Remaining "0" buckets inherit this (outermost) INSERT layer.
-        const effectiveLayerName =
-          layerName === '0' ? groupLayerName : layerName
+    }
+    if (groupChildBoxes.length > 0 || (spatialClip && !spatialClip.inverted)) {
+      group.wcsBbox = aggregateSpatialBbox.clone()
+    }
+    return { lazyChildren, groupChildBoxes, aggregateSpatialBbox, spatialClip }
+  }
 
-        // Material remap must still treat authored layer-0 drawables as layer-0
-        // ByLayer even when nest resolution already rewrote layerName.
-        const sourceLayerForMaterials = objects.some(object => {
+  /**
+   * Detaches `children` from `group` without THREE's per-child bookkeeping.
+   */
+  private detachGroupChildren(
+    group: AcTrGroup,
+    children: THREE.Object3D[]
+  ): THREE.Object3D[] {
+    // Important:
+    // Sometimes one group may contain huge amount of objects (> 100,000). So it is important
+    // to re-parent object with the fast approach. Calling add/remove method in THREE.Object3D
+    // is very slow because it do lots of things
+    // - Remove children from old group
+    // - Insert them into new group
+    // - Reset parent pointer
+    // - Do one updateMatrixWorld() at the end (optional)
+    // So we operate its children directly.
+    group.children = []
+    for (const child of children) {
+      child.parent = null
+    }
+    return children
+  }
+
+  private markGroupCommitted(progressive: boolean) {
+    if (progressive) {
+      this.markProgressiveDirty()
+      this._progressiveOpenFit.afterGeometryBatch(() =>
+        this.getDrawingExtents()
+      )
+    } else {
+      this.markInteractiveOpenDirty()
+    }
+  }
+
+  /**
+   * Adds `objects` (detached INSERT children) to the scene as one render
+   * entity per layer, all carrying the INSERT object id.
+   *
+   * @param options.layerZeroOnly - Treat every child as authored on layer 0
+   *   (a same-layer block), so all of them inherit the INSERT layer.
+   */
+  private async commitGroupFragments(
+    group: AcTrGroup,
+    objects: THREE.Object3D[],
+    spatial: AcTrGroupSpatial,
+    options: { progressive: boolean; epoch: number; layerZeroOnly: boolean }
+  ) {
+    const { progressive, epoch, layerZeroOnly } = options
+    const objectsGroupByLayer: Map<string, THREE.Object3D[]> = new Map()
+    objects.forEach(child => {
+      if (child.visible === false) {
+        return
+      }
+      // MLeader / Dimension composite parts drawn outside RenderingCache
+      // often omit layerName. Treat missing as layer "0" so they inherit the
+      // group (entity) layer instead of committing with undefined.
+      const layerName = layerZeroOnly
+        ? '0'
+        : ((child.userData.layerName as string | undefined) ?? '0')
+      if (!objectsGroupByLayer.has(layerName)) {
+        objectsGroupByLayer.set(layerName, [])
+      }
+      objectsGroupByLayer.get(layerName)?.push(child)
+    })
+
+    const renderContext = group.renderContext
+    const groupObjectId = group.objectId
+    const groupLayerName = group.layerName
+    const { lazyChildren, aggregateSpatialBbox, spatialClip } = spatial
+    const groupChildBoxes = spatial.groupChildBoxes ?? []
+    // Every layer fragment shares one INSERT object id, and the child spatial
+    // index is keyed by that id. Attaching the full child-box list to each
+    // fragment makes addEntity rebuild the same index once per layer. A
+    // whole-floor block (00-1~4F: 181515 children, 81 layers) spent ~74s
+    // there while "Rendering drawing ..." stayed up.
+    let registeredChildIndex = false
+    const yieldToEventLoop = () =>
+      new Promise<void>(resolve => setTimeout(resolve, 0))
+    let lastGroupYieldAt = progressive ? performance.now() : 0
+    for (const [layerName, layerObjects] of objectsGroupByLayer) {
+      // Nested layer-0 may already be resolved to an inner INSERT layer during
+      // flatten. Remaining "0" buckets inherit this (outermost) INSERT layer.
+      const effectiveLayerName = layerName === '0' ? groupLayerName : layerName
+
+      // Material remap must still treat authored layer-0 drawables as layer-0
+      // ByLayer even when nest resolution already rewrote layerName.
+      const sourceLayerForMaterials =
+        layerZeroOnly ||
+        layerObjects.some(object => {
           const data = object.userData as {
             authoredLayerName?: string
             layerName?: string
@@ -5869,84 +6699,80 @@ export class AcTrView2d extends AcEdBaseView {
           ? '0'
           : layerName
 
-        // Keep runtime layer metadata/material cache aligned with the inherited layer so
-        // later layer style edits (color, linetype, lineweight, transparency) target this
-        // object set correctly.
-        this._inheritedLayerMaterialMapper.remap(
-          objects,
-          sourceLayerForMaterials,
-          effectiveLayerName
-        )
+      // Keep runtime layer metadata/material cache aligned with the inherited layer so
+      // later layer style edits (color, linetype, lineweight, transparency) target this
+      // object set correctly.
+      this._inheritedLayerMaterialMapper.remap(
+        layerObjects,
+        sourceLayerForMaterials,
+        effectiveLayerName
+      )
 
-        // One INSERT can expand to children from multiple layers. Here we create one
-        // render entity per layer bucket but preserve the INSERT object id for all
-        // buckets, so selection/highlight still maps back to the same database object.
-        // Within each layer bucket, the object id remains unique in scene indexing.
-        const entity = new AcTrEntity(renderContext)
-        // Copy the INSERT matrix exactly — applyMatrix4 decomposes and drops
-        // reflections from mirrored block scales.
-        entity.matrix.copy(group.matrix)
-        entity.matrixAutoUpdate = false
-        entity.matrixWorldNeedsUpdate = true
-        entity.objectId = groupObjectId
-        entity.ownerId = group.ownerId
-        // If block-definition entities are on layer "0", this bucket now uses the layer
-        // of the block reference itself (effectiveLayerName).
-        entity.layerName = effectiveLayerName
-        entity.userData.insertLayerName = groupLayerName
-        entity.wcsBbox = aggregateSpatialBbox.clone()
-        const entityUserData = entity.userData as {
-          spatialIndexChildBoxes?: AcEdSpatialQueryResultItem[]
-        }
-        if (!registeredChildIndex && lazyChildren) {
-          ;(
-            entity.userData as { lazySpatialChildren?: AcTrLazySpatialChildren }
-          ).lazySpatialChildren = lazyChildren
-          registeredChildIndex = true
-        } else if (!registeredChildIndex && groupChildBoxes.length > 0) {
-          entityUserData.spatialIndexChildBoxes = groupChildBoxes
-          registeredChildIndex = true
-        }
-
-        // Important:
-        // DO NOT USE spread operator when adding objects because it may be one very large array
-        // and can result in maximum call stack size exceeded
-        for (let i = 0; i < objects.length; i++) {
-          entity.add(objects[i])
-        }
-        entity.updateMatrixWorld(true)
-        this._layerAppearance.refreshTextMaterialsInObjectTree(entity)
-        const tAdd = performance.now()
-        this._scene.addEntity(entity, true)
-        this._convertPhaseMs.addEntity += performance.now() - tAdd
-        this.applySessionHiddenObjectState(groupObjectId)
-        entity.dispose()
-
-        // Progressive open hides the overlay at CONVERSION END while deferred
-        // INSERT finalize may still split many layers — time-budgeted yields
-        // so pan/zoom handlers can run between layer commits.
-        if (
-          progressive &&
-          epoch === this._convertEpoch &&
-          performance.now() - lastGroupYieldAt >=
-            AcTrView2d.PROGRESSIVE_OPEN_YIELD_BUDGET_MS
-        ) {
-          await yieldToEventLoop()
-          lastGroupYieldAt = performance.now()
-        }
+      // One INSERT can expand to children from multiple layers. Here we create one
+      // render entity per layer bucket but preserve the INSERT object id for all
+      // buckets, so selection/highlight still maps back to the same database object.
+      // Within each layer bucket, the object id remains unique in scene indexing.
+      const entity = new AcTrEntity(renderContext)
+      // Copy the INSERT matrix exactly — applyMatrix4 decomposes and drops
+      // reflections from mirrored block scales.
+      entity.matrix.copy(group.matrix)
+      entity.matrixAutoUpdate = false
+      entity.matrixWorldNeedsUpdate = true
+      entity.objectId = groupObjectId
+      entity.ownerId = group.ownerId
+      // If block-definition entities are on layer "0", this bucket now uses the layer
+      // of the block reference itself (effectiveLayerName).
+      entity.layerName = this.ensureSceneLayer(
+        effectiveLayerName,
+        this._renderer.context.database
+      )
+      entity.userData.insertLayerName = groupLayerName
+      // Preserve XCLIP so BatchedGroup.addEntity can apply clippingPlanes —
+      // without this, top-level spatial filters vanish when the INSERT is
+      // split into per-layer fragments (nested clips on descendants still survive).
+      if (spatialClip) {
+        entity.userData.spatialClip = spatialClip
       }
-      group.dispose()
-
-      if (progressive) {
-        this.markProgressiveDirty()
-        this._progressiveOpenFit.afterGeometryBatch(() =>
-          this.getDrawingExtents()
-        )
-      } else {
-        this.markInteractiveOpenDirty()
+      entity.wcsBbox = aggregateSpatialBbox.clone()
+      const entityUserData = entity.userData as {
+        spatialIndexChildBoxes?: AcEdSpatialQueryResultItem[]
       }
-    } finally {
-      this._convertPhaseMs.handleGroup += performance.now() - t0
+      if (!registeredChildIndex && lazyChildren) {
+        ;(
+          entity.userData as { lazySpatialChildren?: AcTrLazySpatialChildren }
+        ).lazySpatialChildren = lazyChildren
+        registeredChildIndex = true
+      } else if (!registeredChildIndex && groupChildBoxes.length > 0) {
+        entityUserData.spatialIndexChildBoxes = groupChildBoxes
+        registeredChildIndex = true
+      }
+
+      // Important:
+      // DO NOT USE spread operator when adding objects because it may be one very large array
+      // and can result in maximum call stack size exceeded
+      for (let i = 0; i < layerObjects.length; i++) {
+        entity.add(layerObjects[i])
+      }
+      entity.updateMatrixWorld(true)
+      this._layerAppearance.refreshTextMaterialsInObjectTree(entity)
+      const tAdd = performance.now()
+      this._scene.addEntity(entity, true)
+      this._convertPhaseMs.addEntity += performance.now() - tAdd
+      this.applySessionHiddenObjectState(groupObjectId)
+      entity.dispose()
+
+      // Progressive open hides the overlay at CONVERSION END while deferred
+      // INSERT finalize may still split many layers — time-budgeted yields
+      // so pan/zoom handlers can run between layer commits.
+      if (
+        progressive &&
+        epoch === this._convertEpoch &&
+        performance.now() - lastGroupYieldAt >=
+          AcTrView2d.PROGRESSIVE_OPEN_YIELD_BUDGET_MS
+      ) {
+        await yieldToEventLoop()
+        lastGroupYieldAt = performance.now()
+      }
     }
   }
 
@@ -6031,7 +6857,12 @@ export class AcTrView2d extends AcEdBaseView {
       if (epoch !== this._convertEpoch) {
         return
       }
+      // Convert/glyph pools can go busy again during the 16ms coalesce window.
+      // Reschedule instead of dropping the flush — otherwise late asyncDraw
+      // waves never build InstancedMeshes (or only an early partial flush
+      // sticks around).
       if (this._numOfEntitiesToProcess > 0 || this._pendingGeometryJobs > 0) {
+        this.scheduleMeshGlyphWorldBatchFlush()
         return
       }
       this.flushMeshGlyphWorldBatch()

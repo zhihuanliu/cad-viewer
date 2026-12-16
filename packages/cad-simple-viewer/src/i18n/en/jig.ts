@@ -1564,7 +1564,8 @@ export default {
     invalidScale: 'Scale factor must be greater than 0.',
     invalidBlockName: 'Invalid block name.',
     blockNotFound: 'Block not found',
-    xrefNotAllowed: 'Cannot insert an external reference with -INSERT.'
+    xrefNotAllowed: 'Cannot insert an external reference with -INSERT.',
+    circularRef: 'A block cannot contain a reference to itself ("{name}").'
   },
   xattach: {
     insertionPoint: 'Specify insertion point:',
@@ -1574,6 +1575,181 @@ export default {
     unsupportedFile: 'Please select a DWG or DXF file.',
     loading: 'Loading external reference...',
     loadFailed: 'Failed to read the selected drawing file.'
+  },
+  clip: {
+    clippingOption: 'Enter clipping option',
+    noImage: 'No image selected.',
+    noClipableObject:
+      'No clipable object selected. Select an image, block, or external reference.',
+    mixedSelection:
+      'Select either images or block/xref inserts, not both in the same CLIP.',
+    noClippingBoundary: 'No clipping boundary found on the selected objects.',
+    deleteOldBoundary: 'Delete old boundary?',
+    outsideMode:
+      'Outside mode — objects outside the boundary will be hidden. Specify clipping boundary',
+    insideMode:
+      'Inside mode — objects inside the boundary will be hidden. Specify clipping boundary',
+    firstCorner: 'Specify first corner point:',
+    oppositeCorner: 'Specify opposite corner point:',
+    firstPoint: 'Specify first point:',
+    nextPoint: 'Specify next point:',
+    nextPointOrEnter: 'Specify next point or press Enter to finish:',
+    needThreePoints: 'A polygonal boundary requires at least three points.',
+    selectPolyline: 'Select polyline:',
+    rejectPolyline: 'A polyline is required.',
+    invalidPolyline:
+      'The polyline must use straight segments only and have at least three vertices.',
+    invalidRectangle: 'The two corners must define a rectangle with area.',
+    invalidBoundary:
+      'Could not create a valid clipping boundary on the selected image(s).',
+    keywords: {
+      on: {
+        display: 'ON',
+        local: 'ON',
+        global: 'ON'
+      },
+      off: {
+        display: 'OFF',
+        local: 'OFF',
+        global: 'OFF'
+      },
+      delete: {
+        display: 'Delete(D)',
+        local: 'Delete',
+        global: 'Delete'
+      },
+      new: {
+        display: 'New boundary(N)',
+        local: 'New',
+        global: 'New'
+      },
+      select: {
+        display: 'Select polyline(S)',
+        local: 'Select',
+        global: 'Select'
+      },
+      polygonal: {
+        display: 'Polygonal(P)',
+        local: 'Polygonal',
+        global: 'Polygonal'
+      },
+      rectangular: {
+        display: 'Rectangular(R)',
+        local: 'Rectangular',
+        global: 'Rectangular'
+      },
+      invert: {
+        display: 'Invert clip(I)',
+        local: 'Invert',
+        global: 'Invert'
+      },
+      yes: {
+        display: 'Yes(Y)',
+        local: 'Yes',
+        global: 'Yes'
+      },
+      no: {
+        display: 'No(N)',
+        local: 'No',
+        global: 'No'
+      }
+    }
+  },
+  xclip: {
+    clippingOption: 'Enter clipping option',
+    noBlockReference: 'No block or xref selected.',
+    noClippingBoundary: 'No clipping boundary found on the selected objects.',
+    deleteOldBoundary: 'Delete old boundary(s)?',
+    outsideMode:
+      'Outside mode — objects outside the boundary will be hidden. Specify clipping boundary',
+    insideMode:
+      'Inside mode — objects inside the boundary will be hidden. Specify clipping boundary',
+    firstCorner: 'Specify first corner point:',
+    oppositeCorner: 'Specify opposite corner point:',
+    firstPoint: 'Specify first point:',
+    nextPoint: 'Specify next point:',
+    nextPointOrEnter: 'Specify next point or press Enter to finish:',
+    needThreePoints: 'A polygonal boundary requires at least three points.',
+    selectPolyline: 'Select polyline:',
+    rejectPolyline: 'A polyline is required.',
+    invalidPolyline:
+      'The polyline must be closed, use straight segments only, and have at least three vertices.',
+    invalidRectangle: 'The two corners must define a rectangle with area.',
+    frontClipPoint: 'Specify front clip point or',
+    backClipPoint: 'Specify back clip point or',
+    clipDistance: 'Specify distance from boundary:',
+    keywords: {
+      on: {
+        display: 'ON',
+        local: 'ON',
+        global: 'ON'
+      },
+      off: {
+        display: 'OFF',
+        local: 'OFF',
+        global: 'OFF'
+      },
+      clipdepth: {
+        display: 'Clipdepth(C)',
+        local: 'Clipdepth',
+        global: 'Clipdepth'
+      },
+      delete: {
+        display: 'Delete(D)',
+        local: 'Delete',
+        global: 'Delete'
+      },
+      polyline: {
+        display: 'Polyline(P)',
+        local: 'Polyline',
+        global: 'Polyline'
+      },
+      new: {
+        display: 'New boundary(N)',
+        local: 'New',
+        global: 'New'
+      },
+      select: {
+        display: 'Select polyline(S)',
+        local: 'Select',
+        global: 'Select'
+      },
+      polygonal: {
+        display: 'Polygonal(P)',
+        local: 'Polygonal',
+        global: 'Polygonal'
+      },
+      rectangular: {
+        display: 'Rectangular(R)',
+        local: 'Rectangular',
+        global: 'Rectangular'
+      },
+      invert: {
+        display: 'Invert clip(I)',
+        local: 'Invert',
+        global: 'Invert'
+      },
+      distance: {
+        display: 'Distance(D)',
+        local: 'Distance',
+        global: 'Distance'
+      },
+      remove: {
+        display: 'Remove(R)',
+        local: 'Remove',
+        global: 'Remove'
+      },
+      yes: {
+        display: 'Yes(Y)',
+        local: 'Yes',
+        global: 'Yes'
+      },
+      no: {
+        display: 'No(N)',
+        local: 'No',
+        global: 'No'
+      }
+    }
   },
   point: {
     point: 'Specify a point'
@@ -2093,6 +2269,7 @@ export default {
     background: 'Background color',
     initialView: 'Initial view when opening HTML',
     viewerMode: 'Offline viewer mode',
+    enable3DNavigation: 'Enable 3D navigation in exported HTML',
     chunkSizeMiB: 'Chunk size in MiB (multi-file package)',
     compressChunks: 'Compress chunks (multi-file package)',
     keywords: {
@@ -2169,6 +2346,11 @@ export default {
         display: 'Display(D)',
         local: 'Display',
         global: 'Display'
+      },
+      smart: {
+        display: 'Smart(S)',
+        local: 'Smart',
+        global: 'Smart'
       },
       text: {
         display: 'Text(T)',
@@ -2703,6 +2885,49 @@ export default {
     summary:
       'Converted {count} hatch(es) ({patterns}), replacing {strokes} object(s).'
   },
+  block: {
+    blockName: 'Enter block name or [?]:',
+    redefine:
+      'Block "{name}" already exists. Redefine it?',
+    basePoint: 'Specify insertion base point:',
+    annotative: 'Create annotative block?',
+    mode: 'Enter object conversion mode',
+    noObjects: 'No objects selected.',
+    nameEmpty: 'Enter a block name.',
+    nameInvalid: '"{name}" is not a valid block name.',
+    nameXref: 'Cannot redefine external reference "{name}".',
+    circularRef: 'A block cannot contain a reference to itself ("{name}").',
+    listEmpty: 'No named blocks defined.',
+    listSummary:
+      'User Blocks: {user}  External References: {xrefs}  Dependent Blocks: {dependent}  Unnamed Blocks: {unnamed}',
+    keywords: {
+      yes: {
+        display: 'Yes(Y)',
+        local: 'Yes',
+        global: 'Yes'
+      },
+      no: {
+        display: 'No(N)',
+        local: 'No',
+        global: 'No'
+      },
+      convert: {
+        display: 'Convert to block(C)',
+        local: 'Convert',
+        global: 'Convert'
+      },
+      retain: {
+        display: 'Retain(R)',
+        local: 'Retain',
+        global: 'Retain'
+      },
+      delete: {
+        display: 'Delete(D)',
+        local: 'Delete',
+        global: 'Delete'
+      }
+    }
+  },
   bsearch: {
     unsupported:
       'None of the selected objects can be matched (lines, arcs, circles, polylines, ellipses, splines, text, mtext and block references are supported).',
@@ -2912,5 +3137,125 @@ export default {
     mergeFailed: 'Could not combine the selected text entities.',
     eraseFailed:
       'Could not erase all source text entities. The combine was cancelled.'
+  },
+  refedit: {
+    noBlockReference: 'No block or xref selected.',
+    alreadyActive: 'A reference editing session is already active.',
+    minsert: 'Cannot edit a multiple-insert (MINSERT) block in place.',
+    xrefUnsupported:
+      'In-place editing of external reference "{name}" is not supported.',
+    reserved: 'Cannot edit reserved or anonymous block "{name}".',
+    missing: 'Block "{name}" was not found.',
+    enterFailed: 'Could not start the reference editing session.',
+    started: 'Editing reference "{name}". Use REFCLOSE when finished.',
+    nestingLevel: 'Select nesting level',
+    nestingCurrent: 'Current reference: {name}',
+    displayAttdef: 'Display attribute definitions for editing?',
+    selectionMethod: 'Enter object selection method',
+    selectNested: 'Select nested objects',
+    nestedNone: 'No nested objects from the reference were selected.',
+    keywords: {
+      ok: { display: 'OK', local: 'OK', global: 'OK' },
+      next: { display: 'Next(N)', local: 'Next', global: 'Next' },
+      all: { display: 'All(A)', local: 'All', global: 'All' },
+      nested: { display: 'Nested(N)', local: 'Nested', global: 'Nested' },
+      yes: { display: 'Yes(Y)', local: 'Yes', global: 'Yes' },
+      no: { display: 'No(N)', local: 'No', global: 'No' }
+    }
+  },
+  refclose: {
+    notActive: 'No reference editing session is active.',
+    prompt: 'Enter an option to save or discard reference changes',
+    saved: 'Saved changes to reference "{name}".',
+    discarded: 'Discarded changes to reference "{name}".',
+    circularRef:
+      'A block cannot contain a reference to itself ("{name}"). Changes were not saved.',
+    missing: 'Block "{name}" was not found. The reference editing session ended.',
+    wrongDatabase:
+      'The reference editing session belongs to another drawing and cannot be saved here.',
+    keywords: {
+      save: { display: 'Save(S)', local: 'Save', global: 'Save' },
+      discard: {
+        display: 'Discard(D)',
+        local: 'Discard',
+        global: 'Discard'
+      }
+    }
+  },
+  refset: {
+    notActive: 'No reference editing session is active.',
+    prompt: 'Enter an option to transfer objects to or from the working set',
+    selectAdd: 'Select objects to add to the working set',
+    selectRemove: 'Select objects to remove from the working set',
+    added: 'Added {count} object(s) to the working set.',
+    removed: 'Removed {count} object(s) from the working set.',
+    keywords: {
+      add: { display: 'Add(A)', local: 'Add', global: 'Add' },
+      remove: { display: 'Remove(R)', local: 'Remove', global: 'Remove' }
+    }
+  },
+  bedit: {
+    blockName: 'Enter block name or [?]:',
+    alreadyActive: 'The Block Editor is already open.',
+    opened: 'Editing block "{name}" in the Block Editor.',
+    listEmpty: 'No user block definitions found.',
+    listSummary:
+      'Defined blocks: {user} user, {xrefs} xrefs, {dependent} dependent, {unnamed} unnamed',
+    error: {
+      active: 'The Block Editor is already open.',
+      missing: 'Block "{name}" was not found.',
+      xref: 'Cannot edit external reference "{name}" in the Block Editor.',
+      reserved: 'Cannot edit reserved or anonymous block "{name}".',
+      invalid: 'Invalid block name "{name}".',
+      empty: 'Block name cannot be empty.',
+      locked: 'Block Editor is locked (BLOCKEDITLOCK).',
+      refedit: 'Close the in-place reference editing session before using BEDIT.'
+    }
+  },
+  bsave: {
+    notActive: 'The Block Editor is not active.',
+    saved: 'Saved block definition "{name}".',
+    error: {
+      inactive: 'The Block Editor is not active.',
+      missing: 'The block definition was not found.',
+      wrongDatabase: 'The Block Editor session belongs to another drawing.',
+      locked: 'Block Editor is locked (BLOCKEDITLOCK).',
+      refedit: 'A reference editing session is active.'
+    }
+  },
+  bsaveas: {
+    notActive: 'The Block Editor is not active.',
+    blockName: 'Enter new block name:',
+    saved: 'Saved block definition as "{name}".',
+    error: {
+      inactive: 'The Block Editor is not active.',
+      missing: 'The block definition was not found.',
+      wrongDatabase: 'The Block Editor session belongs to another drawing.',
+      xref: 'Cannot use external reference name "{name}".',
+      reserved: 'Cannot use reserved or anonymous name "{name}".',
+      invalid: 'Invalid block name "{name}".',
+      empty: 'Block name cannot be empty.',
+      exists: 'A block named "{name}" already exists.'
+    }
+  },
+  bclose: {
+    notActive: 'The Block Editor is not active.',
+    prompt: 'Save changes to the block definition?',
+    closed: 'Closed the Block Editor for block "{name}".',
+    saved: 'Saved changes to block "{name}" and closed the Block Editor.',
+    discarded: 'Discarded changes to block "{name}" and closed the Block Editor.',
+    error: {
+      inactive: 'The Block Editor is not active.',
+      missing: 'The block definition was not found.',
+      wrongDatabase: 'The Block Editor session belongs to another drawing.'
+    },
+    keywords: {
+      save: { display: 'Save(S)', local: 'Save', global: 'Save' },
+      discard: {
+        display: 'Discard(D)',
+        local: 'Discard',
+        global: 'Discard'
+      }
+    }
   }
 }

@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="MLightCAD Demo Gallery: CAD Simple Viewer, CAD Diff Viewer, CAD Editor, CDN bootstrap, and DWG-to-HTML export — browser-native DWG/DXF demos with no backend and no upload.">
+    <meta name="description" content="MLightCAD Demo Gallery: CAD Simple Viewer, CAD Diff Viewer, CAD Editor, CAD Flow, CDN bootstrap, and DWG-to-HTML export — browser-native DWG/DXF demos, AI drawing workflows, and offline HTML with no CAD server.">
     <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
     <meta name="theme-color" content="#0b0f14">
-    <link rel="canonical" href="https://mlightcad.github.io/cad-viewer/">
+    <link rel="canonical" href="https://mlightcad.github.io/mlightcad/">
     <title>MLightCAD Demo Gallery</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -496,8 +496,9 @@
           <h1>Demo Gallery</h1>
           <p class="lead">
             Live demos in the same order as the MLightCAD product line — CAD Simple Viewer,
-            CAD Diff Viewer, CAD Editor, CAD SDK embed, and DWG to HTML. Everything runs in the
-            browser; drawings are never uploaded.
+            CAD Diff Viewer, CAD Editor, CAD Flow, CAD SDK embed, and DWG to HTML. Everything
+            runs in the browser with no CAD server; CAD Flow's AI features call the model you
+            configure yourself.
           </p>
         </div>
         <figure class="hero__visual">
@@ -578,7 +579,32 @@
               <li>Measure and review markup in the same session as drafting</li>
               <li>Privacy by design — parse and edit on-device, no conversion farm</li>
             </ul>
-            <a class="button" href="./cad-viewer/" target="_blank" rel="noopener">Open CAD Editor</a>
+            <a class="button" href="./cad-editor/" target="_blank" rel="noopener">Open CAD Editor</a>
+          </article>
+
+          <article class="card">
+            <h3>CAD Flow</h3>
+            <div class="pill-row">
+              <span class="pill">AI agent</span>
+              <span class="pill">Extract &amp; generate</span>
+              <span class="pill">Browser-only</span>
+            </div>
+            <p>
+              Understand every drawing with an AI drawing workflow: attach a DWG/DXF or a
+              drawing image, then chat with an agent to read the drawing and see the results
+              beside it.
+            </p>
+            <ul>
+              <li>Extract title blocks, BOMs, dimensions, and drawing summaries — ask for an Excel export in chat</li>
+              <li>Restore an editable DXF from an image, or export the drawing to PDF / HTML / PNG</li>
+              <li>Seven-language UI, light / dark theme, and a built-in viewer panel for drawings and results</li>
+              <li>Configure your own model in Settings — the API key stays in your browser, with no backend</li>
+            </ul>
+            <a class="button" href="./cad-flow/" target="_blank" rel="noopener">Open CAD Flow</a>
+            <p class="note">
+              AI tasks need a model configured on the in-app <strong>Settings → LLM</strong>
+              page; extraction, generation, and conversion engines run entirely in the browser.
+            </p>
           </article>
         </div>
       </section>
@@ -612,7 +638,7 @@
               Serve over HTTP(S) (for example <code>pnpm serve</code> from <code>packages/cad-demo-gallery</code>).
               Opening the file via <code>file://</code> will fail because browsers block ES module CDN imports.
               Source:
-              <a href="https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-demo-gallery/public/cdn-bootstrap/cad-viewer.html"><code>packages/cad-demo-gallery/public/cdn-bootstrap/cad-viewer.html</code></a>.
+              <a href="https://github.com/mlightcad/mlightcad/blob/main/packages/cad-demo-gallery/public/cdn-bootstrap/cad-viewer.html"><code>packages/cad-demo-gallery/public/cdn-bootstrap/cad-viewer.html</code></a>.
             </p>
           </article>
         </div>
@@ -671,7 +697,7 @@
                   <li><strong>Same pipeline as the live converter</strong> — generated with <code>cad-simple-viewer-cli</code></li>
                 </ul>
                 <a class="button" href="./self-contained-html/canteen.html" target="_blank" rel="noopener">Open offline HTML demo</a>
-                <a class="button secondary" href="https://github.com/mlightcad/cad-viewer/tree/main/packages/cad-simple-viewer-cli" target="_blank" rel="noopener">CLI docs</a>
+                <a class="button secondary" href="https://github.com/mlightcad/mlightcad/tree/main/packages/cad-simple-viewer-cli" target="_blank" rel="noopener">CLI docs</a>
               </div>
               <div>
                 <p class="note">
@@ -743,6 +769,35 @@
               Locally, <code>pnpm export:demo-html</code> does the same export and unzip step.
             </p>
           </article>
+
+          <article class="card card-wide">
+            <h3>HTML viewer host bridge</h3>
+            <div class="pill-row">
+              <span class="pill">Host chrome</span>
+              <span class="pill">postMessage</span>
+              <span class="pill">Opt-in</span>
+            </div>
+            <p>
+              Embed an offline HTML export in a parent page and drive zoom, layers, measure, and
+              theme from host-owned chrome. The child file is exported with
+              <code>hostBridge: { parentOrigin }</code> and loaded with <code>?toolbar=host</code>
+              so the built-in offline toolbar stays hidden after connect.
+            </p>
+            <ul>
+              <li><strong>Same canteen sample</strong> — bridge-enabled single-file HTML next to the standalone demos</li>
+              <li><strong>Origin-validated channel</strong> — parent sends <code>hello</code> / commands; viewer replies with <code>ready</code> and <code>state-changed</code></li>
+              <li><strong>Product-shell pattern</strong> — keep drawing and file dialogs inside the iframe</li>
+            </ul>
+            <a class="button" href="./host-bridge-demo/index.html" target="_blank" rel="noopener">Open host bridge demo</a>
+            <a class="button secondary" href="https://mlightcad.com/mlightcad/docs/development/html-viewer-host-bridge.html" target="_blank" rel="noopener">Developer guide</a>
+            <p class="note">
+              CI on <code>main</code> writes <code>self-contained-html/canteen-bridge.html</code> with
+              <code>HOST_BRIDGE_PARENT_ORIGIN=https://mlightcad.com</code> (the live Pages origin after the
+              github.io → mlightcad.com redirect). Locally, set
+              <code>HOST_BRIDGE_PARENT_ORIGIN=http://localhost:3000</code> when running
+              <code>pnpm export:demo-html</code>.
+            </p>
+          </article>
         </div>
       </section>
 
@@ -762,7 +817,7 @@
               Step-by-step guides for the viewer interface, desktop and touch operations,
               the simulated mouse and magnifier, markup, and measurement tools.
             </p>
-            <a class="button" href="https://mlightcad.com/cad-viewer/docs/" target="_blank" rel="noopener">Open User Guide</a>
+            <a class="button" href="https://mlightcad.com/mlightcad/docs/" target="_blank" rel="noopener">Open User Guide</a>
           </article>
 
           <article class="card">

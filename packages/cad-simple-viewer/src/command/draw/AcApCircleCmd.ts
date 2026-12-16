@@ -20,6 +20,7 @@ import {
   AcEdPromptStatus
 } from '../../editor/index.js'
 import { AcApI18n } from '../../i18n/index.js'
+import { acapActiveSpace } from '../block/acapActiveSpace.js'
 
 interface CircleDefinition {
   center: AcGePoint3dLike
@@ -520,7 +521,7 @@ export class AcApCircleCmd extends AcEdCommand {
     if (!circle) return
     const entity = new AcDbCircle(circle.center, circle.radius)
     context.doc.editPolicy?.prepareEntity(entity)
-    context.doc.database.tables.blockTable.modelSpace.appendEntity(entity)
+    acapActiveSpace(context.doc.database).appendEntity(entity)
   }
 
   /**

@@ -24,6 +24,7 @@ export default {
     RadialDimension: 'Poloměrová kóta',
     RasterImage: 'Rastrový obrázek',
     Ray: 'Polopřímka',
+    Region: 'Oblast',
     RotatedDimension: 'Otočená kóta',
     Shape: 'Tvar',
     Spline: 'Splajn',
@@ -47,6 +48,7 @@ export default {
     PolygonMesh: 'Polygonová síť',
     ProxyEntity: 'Proxy entita',
     Solid: 'Těleso',
+    Surface: 'Plocha',
     UnknownEntity: 'Neznámá entita',
     Viewport: 'Výřez',
     Wipeout: 'Maskování'
@@ -486,6 +488,7 @@ export default {
     doglegVectorZ: 'Vektor zalomení Z',
     ecsRotation: 'ECS rotace',
     endWidth: 'Koncová šířka',
+    extentsHeight: 'Výška rozsahu',
     extentsWidth: 'Šířka rozsahu',
     faces: 'Stěny',
     fieldLength: 'Délka pole',

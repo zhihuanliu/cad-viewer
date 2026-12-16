@@ -10,6 +10,9 @@ export default {
     about: {
       description: 'Displays information about mlightcad'
     },
+    options: {
+      description: 'Customizes the settings for the program'
+    },
     acadver: {
       description: 'Stores the drawing database version identifier (read-only)'
     },
@@ -161,6 +164,9 @@ export default {
       description:
         'Sets the decimal-place tolerance used when comparing two drawings'
     },
+    ctab: {
+      description: 'Stores the name of the current Model or layout tab'
+    },
     copy: {
       description: 'Copies selected entities by cloning them to new positions',
       prompt: 'Select entities'
@@ -173,6 +179,9 @@ export default {
     copyclip: {
       description: 'Copies selected objects to the clipboard',
       prompt: 'Select entities'
+    },
+    cursorsize: {
+      description: 'Determines the size of the crosshairs as a percentage of the screen size'
     },
     cutclip: {
       description:
@@ -280,6 +289,15 @@ export default {
       description:
         'Controls how grips are displayed when group selection is on and a group member is selected'
     },
+    block: {
+      description: 'Creates a block definition from selected objects',
+      prompt: 'Select objects'
+    },
+    '-block': {
+      description:
+        'Creates a block definition from selected objects (command line)',
+      prompt: 'Select objects'
+    },
     '-bsearch': {
       description:
         'Finds identical geometry and converts it into blocks (command line)',
@@ -321,6 +339,75 @@ export default {
     xattach: {
       description:
         'Attaches a DWG or DXF drawing as an external reference to the current drawing'
+    },
+    clip: {
+      description:
+        'Crops selected images, blocks, or external references to a specified boundary',
+      prompt: 'Select objects'
+    },
+    imageclip: {
+      description:
+        'Crops the display of a selected image to a specified boundary',
+      prompt: 'Select objects'
+    },
+    xclip: {
+      description:
+        'Crops the display of a selected external reference or block reference to a specified boundary',
+      prompt: 'Select objects'
+    },
+    refedit: {
+      description:
+        'Edits a block definition directly within the current drawing',
+      prompt: 'Select reference'
+    },
+    '-refedit': {
+      description:
+        'Edits a block definition directly within the current drawing (command line)',
+      prompt: 'Select reference'
+    },
+    refclose: {
+      description:
+        'Saves back or discards changes made during in-place reference editing'
+    },
+    refclosesave: {
+      description: 'Saves back changes made during in-place reference editing'
+    },
+    refclosediscard: {
+      description: 'Discards changes made during in-place reference editing'
+    },
+    refset: {
+      description:
+        'Adds or removes objects from the in-place reference editing working set'
+    },
+    refsetadd: {
+      description: 'Adds objects to the in-place reference editing working set'
+    },
+    refsetremove: {
+      description:
+        'Removes objects from the in-place reference editing working set'
+    },
+    bedit: {
+      description: 'Opens the block definition in the Block Editor'
+    },
+    '-bedit': {
+      description:
+        'Opens the block definition in the Block Editor (command line)'
+    },
+    bsave: {
+      description: 'Saves the current block definition in the Block Editor'
+    },
+    bsaveas: {
+      description:
+        'Saves a copy of the current block definition under a new name'
+    },
+    bclose: {
+      description: 'Closes the Block Editor'
+    },
+    bclosesave: {
+      description: 'Saves changes and closes the Block Editor'
+    },
+    bclosediscard: {
+      description: 'Discards changes and closes the Block Editor'
     },
     gripcolor: {
       description:
@@ -388,6 +475,17 @@ export default {
     hpislanddetection: {
       description:
         'Controls how islands within newly created hatch boundaries are treated'
+    },
+    hpislanddetectionmode: {
+      description:
+        'Controls whether islands within new hatches are detected'
+    },
+    hporigin: {
+      description: 'Sets the default hatch pattern origin point'
+    },
+    hporiginmode: {
+      description:
+        'Controls how the default hatch origin point is determined'
     },
     hplayer: {
       description: 'Sets the default layer for newly created hatches and fills'
@@ -538,6 +636,10 @@ export default {
     },
     modelbkcolor: {
       description: 'Sets the background color of the model-space drawing area'
+    },
+    northdirection: {
+      description:
+        'Specifies the angle between the WCS Y axis and grid north'
     },
     leader: {
       description: 'Creates a leader line that connects annotation to a feature'
@@ -715,6 +817,10 @@ export default {
       description:
         'Indicates whether the ribbon palette is open or closed (read-only)'
     },
+    rollovertips: {
+      description:
+        'Controls the display of rollover tooltips when the cursor hovers over an object'
+    },
     markuptext: {
       description: 'Places a text markup label'
     },
@@ -769,6 +875,13 @@ export default {
     },
     select: {
       description: 'Selects entities'
+    },
+    selectioneffect: {
+      description:
+        'Controls the visual effect used when objects are selected'
+    },
+    selectioneffectcolor: {
+      description: 'Sets the color of the glowing selection highlight'
     },
     shortcutmenu: {
       description:

@@ -1,3 +1,41 @@
+export const acapMouseBindingLabels = {
+  title: 'Fare atamaları',
+  close: 'Kapat',
+  mode2d: '2B görünüm',
+  mode3d: '3B yörünge modu',
+  select: 'Seç / nokta belirle',
+  pan: 'Kaydır',
+  orbit: 'Yörüngede döndür',
+  confirm: 'Komutu onayla',
+  button: 'Fare düğmesi',
+  left: 'Sol düğme',
+  middle: 'Orta düğme',
+  right: 'Sağ düğme',
+  hint: 'Fare tekerleği her zaman yakınlaştırır. Tıklama onaylar; sürükleme kaydırır veya yörüngede döndürür.',
+  conflict: 'Bu eylemler aynı fare düğmesini kullanamaz:',
+  reset: 'Yerleşik varsayılanları geri yükle',
+  cancel: 'İptal',
+  save: 'Kaydet'
+}
+
+export const acapViewCubeLabels = {
+  top: 'ÜST',
+  bottom: 'ALT',
+  front: 'ÖN',
+  back: 'ARKA',
+  left: 'SOL',
+  right: 'SAĞ',
+  compassAria: 'ViewCube pusulası',
+  home: 'Ana görünüm',
+  setHome: 'Geçerli görünümü ana görünüm yap',
+  rollCw: 'Görünümü saat yönünde döndür',
+  rollCcw: 'Görünümü saat yönünün tersine döndür',
+  ucsMenu: 'UCS menüsü',
+  ucsWorld: 'Dünya',
+  ucsPrevious: 'Önceki',
+  ucsUnnamed: 'Adsız'
+}
+
 export default {
   document: {
     untitled: 'Adsız'
@@ -132,6 +170,40 @@ export default {
     copyright: '© {year} mlightcad. Tüm hakları saklıdır.',
     ok: 'Tamam'
   },
+  mouseBindings: acapMouseBindingLabels,
+  optionsDlg: {
+    title: 'Seçenekler',
+    close: 'Kapat',
+    ok: 'Tamam',
+    cancel: 'İptal',
+    apply: 'Uygula',
+    tabDisplay: 'Görüntü',
+    tabSelection: 'Seçim',
+    windowElements: 'Pencere Öğeleri',
+    colorTheme: 'Renk teması',
+    themeDark: 'Koyu',
+    themeLight: 'Açık',
+    showRolloverToolTips: 'Geçiş araç ipuçlarını göster',
+    showRolloverToolTipsHint:
+      'İmleç bir nesnenin üzerinde durduğunda nesne ayrıntılarını göster (ROLLOVERTIPS).',
+    layoutElements: 'Yerleşim Öğeleri',
+    displayLayoutTabs: 'Yerleşim ve Model sekmelerini görüntüle',
+    crosshairSize: 'Artı imleç boyutu',
+    navigationPerformance: 'Gezinme Performansı',
+    navigationQuality: 'Kaydırma ve yörünge kalitesi',
+    navigationQualityPerformance: 'Performans',
+    navigationQualityBalanced: 'Dengeli',
+    navigationQualityQuality: 'Kalite',
+    pickboxSize: 'Seçim kutusu boyutu',
+    gripSize: 'Tutamak boyutu',
+    selectionModes: 'Seçim modları',
+    selectionEffectColor: 'Seçim efekti rengi',
+    colorDefault: 'Varsayılan',
+    grips: 'Tutamaklar',
+    gripObjLimit: 'Tutamakların görüntülenmesi için nesne seçim sınırı',
+    on: 'Açık',
+    off: 'Kapalı'
+  },
   ucsIconDlg: {
     title: 'UCS Simgesi',
     close: 'Kapat',
@@ -243,21 +315,5 @@ export default {
       measurements: 'Ölçümler'
     }
   },
-  viewCube: {
-    top: 'ÜST',
-    bottom: 'ALT',
-    front: 'ÖN',
-    back: 'ARKA',
-    left: 'SOL',
-    right: 'SAĞ',
-    compassAria: 'ViewCube pusulası',
-    home: 'Ana görünüm',
-    setHome: 'Geçerli görünümü ana görünüm yap',
-    rollCw: 'Görünümü saat yönünde döndür',
-    rollCcw: 'Görünümü saat yönünün tersine döndür',
-    ucsMenu: 'UCS menüsü',
-    ucsWorld: 'Dünya',
-    ucsPrevious: 'Önceki',
-    ucsUnnamed: 'Adsız'
-  }
+  viewCube: acapViewCubeLabels
 }

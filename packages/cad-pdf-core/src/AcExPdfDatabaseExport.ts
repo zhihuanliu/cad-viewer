@@ -28,11 +28,20 @@ export interface AcExPdfDatabaseExportOptions extends AcExPdfExportOptions {
   /** Font name substitutions passed to the glyph engine. */
   fontMapping?: AcGiFontMapping
   /**
-   * Visible WCS box for {@link AcExPdfExportOptions.modelSpaceFit} `'display'`.
-   * Ignored for `'extents'`. When omitted, `'display'` behaves like
-   * `'extents'` (headless hosts have no live view).
+   * Host-provided WCS box for model-space **Display** framing (live view).
+   * Only applied when {@link AcExPdfExportOptions.modelSpaceFit} is
+   * `'display'`. Smart / Extents use the PDF drawable cluster / union (with
+   * XCLIP-aware INSERT framing) so multi-sheet xrefs are not collapsed to a
+   * single clip window by canvas smart-extents peeling.
    */
   displayBox?: AcExPdfFitBox
+  /**
+   * Explicit WCS window for model-space pages (headless / regression). Always
+   * applied when set, including multi-layout exports from paper space.
+   * Takes precedence over {@link AcExPdfDatabaseExportOptions.displayBox}.
+   * Paper-space pages ignore this and keep layout plot framing.
+   */
+  fitBox?: AcExPdfFitBox
   /**
    * MTEXT/SHAPE glyph engine. Defaults to {@link acexPdfCreateGlyphProvider},
    * which requires an initialized `AcTrMTextRenderer`.
@@ -61,6 +70,14 @@ export function acexPdfBuildRendererOptions(
   options: AcExPdfDatabaseExportOptions = {}
 ): AcPdfExportOptions {
   const resolved = acexPdfResolveExportOptions(options)
+  const hasExplicitFitBox = !!options.fitBox
+  const fit = hasExplicitFitBox
+    ? 'current'
+    : resolved.modelSpaceFit === 'display'
+      ? 'current'
+      : resolved.modelSpaceFit === 'extents'
+        ? 'extents'
+        : 'smart'
   const pdfOptions: AcPdfExportOptions = {
     title: options.title,
     ltscale: db.ltscale,
@@ -68,7 +85,7 @@ export function acexPdfBuildRendererOptions(
     showLineWeight: !!db.lwdisplay,
     fontMapping: options.fontMapping,
     background: 'none',
-    fit: resolved.modelSpaceFit === 'display' ? 'current' : 'extents',
+    fit,
     layouts: resolved.exportLayouts ? 'all' : 'current',
     exportEmptyLayouts: resolved.exportEmptyLayouts,
     glyphProvider: options.glyphProvider ?? acexPdfCreateGlyphProvider(),
@@ -79,12 +96,17 @@ export function acexPdfBuildRendererOptions(
     pdfOptions.textFontResolver = options.textFontResolver
   }
 
-  if (resolved.modelSpaceFit === 'display' && options.displayBox) {
-    // Display framing must use coordinates from the space being framed.
-    // When exporting all layouts from paper space, the active camera is in
+  // Explicit headless window always frames model-space pages.
+  if (options.fitBox) {
+    pdfOptions.fitBox = options.fitBox
+  } else if (options.displayBox && resolved.modelSpaceFit === 'display') {
+    // Display framing only: Smart/Extents must use PDF drawable boxes so
+    // keep-interior XCLIP INSERTs (framingBox) frame every visible sheet.
+    // Canvas smart-extents can still peel a neighboring sheet when leaf boxes
+    // dominate; headless export already proved the drawable path is correct.
+    // Host framing must use coordinates from the space being framed.
+    // When exporting all layouts from paper space, the active view box is in
     // paper WCS — applying that box to the model-space page would be wrong.
-    // In that case omit fitBox so the model page falls back to extents;
-    // paper pages already ignore model-space fitBox in exportAllLayouts.
     const inModelSpace =
       db.currentSpaceId === db.tables.blockTable.modelSpace.objectId
     if (inModelSpace || !resolved.exportLayouts) {
@@ -98,9 +120,10 @@ export function acexPdfBuildRendererOptions(
  * Renders a drawing database to vector PDF bytes.
  *
  * Shared by the browser plugin (`cpdf` / `-cpdf`) and the headless
- * `cad-pdf-exporter`. Framing matches HTML export: `'extents'` fits drawable
- * geometry; `'display'` uses {@link AcExPdfDatabaseExportOptions.displayBox}.
- * Paper-space pages ignore model-space fit and use their own extents.
+ * `cad-pdf-exporter`. Model-space framing: `'smart'` (default) clusters
+ * drawable geometry, `'extents'` uses a true union, `'display'` uses
+ * {@link AcExPdfDatabaseExportOptions.displayBox}. Paper-space pages use the
+ * layout page-setup paper size when present (AutoCAD Layout plot).
  *
  * @param db - Drawing to export
  * @param options - User options and host services

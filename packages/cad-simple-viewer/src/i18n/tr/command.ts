@@ -10,6 +10,9 @@ export default {
     about: {
       description: 'mlightcad hakkında bilgi gösterir'
     },
+    options: {
+      description: 'Program ayarlarını özelleştirir'
+    },
     acadver: {
       description: 'Çizim veritabanı sürüm tanımlayıcısını saklar (salt okunur)'
     },
@@ -165,6 +168,9 @@ export default {
       description:
         'İki çizimi karşılaştırırken kullanılan ondalık basamak toleransını ayarlar'
     },
+    ctab: {
+      description: 'Geçerli Model veya yerleşim sekmesinin adını depolar'
+    },
     copy: {
       description: 'Seçili varlıkları klonlayarak yeni konumlara kopyalar',
       prompt: 'Varlıkları seçin'
@@ -177,6 +183,9 @@ export default {
     copyclip: {
       description: 'Seçili nesneleri panoya kopyalar',
       prompt: 'Varlıkları seçin'
+    },
+    cursorsize: {
+      description: 'Artı imlecin ekran boyutuna göre yüzdesini belirler'
     },
     cutclip: {
       description: 'Seçili nesneleri panoya kopyalar ve çizimden kaldırır',
@@ -287,6 +296,15 @@ export default {
       description:
         'Grup seçimi açıkken ve bir grup üyesi seçildiğinde tutamaçların nasıl görüntüleneceğini denetler'
     },
+    block: {
+      description: 'Seçili nesnelerden bir blok tanımı oluşturur',
+      prompt: 'Nesneleri seçin'
+    },
+    '-block': {
+      description:
+        'Seçili nesnelerden bir blok tanımı oluşturur (komut satırı)',
+      prompt: 'Nesneleri seçin'
+    },
     '-bsearch': {
       description:
         'Aynı geometriyi bulur ve bloklara dönüştürür (komut satırı)',
@@ -329,6 +347,76 @@ export default {
     xattach: {
       description:
         'Geçerli çizime harici başvuru olarak bir DWG veya DXF çizimi ekler'
+    },
+    clip: {
+      description:
+        'Seçili görüntüleri, blokları veya harici başvuruları belirtilen sınıra göre kırpar',
+      prompt: 'Nesneleri seçin'
+    },
+    imageclip: {
+      description: 'Seçili görüntünün görüntüsünü belirtilen sınıra göre kırpar',
+      prompt: 'Nesneleri seçin'
+    },
+    xclip: {
+      description:
+        'Seçili harici başvurunun veya blok başvurusunun görüntüsünü belirtilen sınıra göre kırpar',
+      prompt: 'Nesneleri seçin'
+    },
+    refedit: {
+      description:
+        'Blok tanımını geçerli çizim içinde doğrudan düzenler',
+      prompt: 'Başvuru seçin'
+    },
+    '-refedit': {
+      description:
+        'Blok tanımını geçerli çizim içinde doğrudan düzenler (komut satırı)',
+      prompt: 'Başvuru seçin'
+    },
+    refclose: {
+      description:
+        'Yerinde başvuru düzenlemesi sırasında yapılan değişiklikleri kaydeder veya atar'
+    },
+    refclosesave: {
+      description:
+        'Yerinde başvuru düzenlemesi sırasında yapılan değişiklikleri kaydeder'
+    },
+    refclosediscard: {
+      description:
+        'Yerinde başvuru düzenlemesi sırasında yapılan değişiklikleri atar'
+    },
+    refset: {
+      description:
+        'Yerinde başvuru düzenleme çalışma kümesine nesne ekler veya çıkarır'
+    },
+    refsetadd: {
+      description:
+        'Yerinde başvuru düzenleme çalışma kümesine nesne ekler'
+    },
+    refsetremove: {
+      description:
+        'Yerinde başvuru düzenleme çalışma kümesinden nesne çıkarır'
+    },
+    bedit: {
+      description: 'Blok tanımını Blok Düzenleyicide açar'
+    },
+    '-bedit': {
+      description: 'Blok tanımını Blok Düzenleyicide açar (komut satırı)'
+    },
+    bsave: {
+      description: 'Blok Düzenleyicide geçerli blok tanımını kaydeder'
+    },
+    bsaveas: {
+      description:
+        'Geçerli blok tanımının bir kopyasını yeni bir adla kaydeder'
+    },
+    bclose: {
+      description: 'Blok Düzenleyiciyi kapatır'
+    },
+    bclosesave: {
+      description: 'Değişiklikleri kaydeder ve Blok Düzenleyiciyi kapatır'
+    },
+    bclosediscard: {
+      description: 'Değişiklikleri atar ve Blok Düzenleyiciyi kapatır'
     },
     gripcolor: {
       description:
@@ -402,6 +490,17 @@ export default {
     hpislanddetection: {
       description:
         'Yeni oluşturulan tarama sınırları içindeki adaların nasıl işleneceğini denetler'
+    },
+    hpislanddetectionmode: {
+      description:
+        'Yeni taramalarda ada algılamasının açık olup olmadığını denetler'
+    },
+    hporigin: {
+      description: 'Varsayılan tarama deseni orijin noktasını ayarlar'
+    },
+    hporiginmode: {
+      description:
+        'Varsayılan tarama orijininin nasıl belirleneceğini denetler'
     },
     hplayer: {
       description:
@@ -555,6 +654,9 @@ export default {
     },
     modelbkcolor: {
       description: 'Model alanı çizim alanının arka plan rengini ayarlar'
+    },
+    northdirection: {
+      description: 'WCS Y ekseni ile ızgara kuzeyi arasındaki açıyı belirtir'
     },
     leader: {
       description: 'Açıklamayı bir öğeye bağlayan bir kılavuz çizgisi oluşturur'
@@ -732,6 +834,10 @@ export default {
       description:
         'Şerit paletinin açık mı kapalı mı olduğunu gösterir (salt okunur)'
     },
+    rollovertips: {
+      description:
+        'İmleç bir nesnenin üzerindeyken geçiş araç ipuçlarının görüntülenmesini denetler'
+    },
     markuptext: {
       description: 'Metin işareti yerleştirir'
     },
@@ -786,6 +892,13 @@ export default {
     },
     select: {
       description: 'Varlıkları seçer'
+    },
+    selectioneffect: {
+      description:
+        'Nesneler seçildiğinde kullanılan görsel efekti denetler'
+    },
+    selectioneffectcolor: {
+      description: 'Parlayan seçim vurgusunun rengini ayarlar'
     },
     shortcutmenu: {
       description:

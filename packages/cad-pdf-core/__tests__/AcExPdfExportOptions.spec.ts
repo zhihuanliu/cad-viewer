@@ -21,7 +21,7 @@ function createDb() {
 describe('acexPdfResolveExportOptions', () => {
   it('fills defaults', () => {
     expect(acexPdfResolveExportOptions()).toEqual({
-      modelSpaceFit: 'extents',
+      modelSpaceFit: 'smart',
       exportLayouts: true,
       exportEmptyLayouts: false,
       textMode: 'text',
@@ -47,10 +47,25 @@ describe('acexPdfResolveExportOptions', () => {
     })
     expect(
       acexPdfResolveExportOptions({
+        modelSpaceFit: 'extents'
+      }).modelSpaceFit
+    ).toBe('extents')
+    expect(
+      acexPdfResolveExportOptions({
+        modelSpaceFit: 'smart'
+      }).modelSpaceFit
+    ).toBe('smart')
+    expect(
+      acexPdfResolveExportOptions({
         colorMode: 'grey' as never,
-        textMode: 'outline' as never
+        textMode: 'outline' as never,
+        modelSpaceFit: 'unknown' as never
       })
-    ).toMatchObject({ colorMode: 'color', textMode: 'text' })
+    ).toMatchObject({
+      colorMode: 'color',
+      textMode: 'text',
+      modelSpaceFit: 'smart'
+    })
   })
 })
 
@@ -87,7 +102,7 @@ describe('acexPdfBuildRendererOptions', () => {
     ).toBeUndefined()
   })
 
-  it('uses the display box only for display framing', () => {
+  it('applies a host framing box for display only', () => {
     const db = createDb()
     expect(
       acexPdfBuildRendererOptions(db, {
@@ -96,6 +111,7 @@ describe('acexPdfBuildRendererOptions', () => {
         glyphProvider: stubGlyphs
       }).fitBox
     ).toEqual(displayBox)
+    // Smart/Extents ignore host boxes — PDF drawable framing (XCLIP-aware).
     expect(
       acexPdfBuildRendererOptions(db, {
         modelSpaceFit: 'extents',
@@ -103,12 +119,77 @@ describe('acexPdfBuildRendererOptions', () => {
         glyphProvider: stubGlyphs
       }).fitBox
     ).toBeUndefined()
-    // Headless: display framing without a view box falls back to extents.
+    expect(
+      acexPdfBuildRendererOptions(db, {
+        modelSpaceFit: 'smart',
+        displayBox,
+        glyphProvider: stubGlyphs
+      }).fitBox
+    ).toBeUndefined()
+    expect(
+      acexPdfBuildRendererOptions(db, {
+        modelSpaceFit: 'extents',
+        glyphProvider: stubGlyphs
+      }).fit
+    ).toBe('extents')
+    expect(
+      acexPdfBuildRendererOptions(db, {
+        modelSpaceFit: 'smart',
+        glyphProvider: stubGlyphs
+      }).fit
+    ).toBe('smart')
+    // Headless: display framing without a view box falls back to smart.
     expect(
       acexPdfBuildRendererOptions(db, {
         modelSpaceFit: 'display',
         glyphProvider: stubGlyphs
       }).fitBox
     ).toBeUndefined()
+  })
+
+  it('applies an explicit fitBox even when exporting all layouts from paper', () => {
+    const db = createDb()
+    db.createDefaultData({ layout: true })
+    const layout1 = db.objects.layout.getAt('Layout1')
+    expect(layout1).toBeDefined()
+    db.currentSpaceId = layout1!.blockTableRecordId
+    const windowBox = { min: { x: -12, y: -12 }, max: { x: 68, y: 40 } }
+    const opts = acexPdfBuildRendererOptions(db, {
+      modelSpaceFit: 'smart',
+      exportLayouts: true,
+      fitBox: windowBox,
+      glyphProvider: stubGlyphs
+    })
+    expect(opts.fit).toBe('current')
+    expect(opts.fitBox).toEqual(windowBox)
+  })
+
+  it('omits a paper-space host box when exporting all layouts', () => {
+    const db = createDb()
+    db.createDefaultData({ layout: true })
+    const layout1 = db.objects.layout.getAt('Layout1')
+    expect(layout1).toBeDefined()
+    db.currentSpaceId = layout1!.blockTableRecordId
+    const paperBox = { min: { x: 0, y: 0 }, max: { x: 420, y: 297 } }
+    for (const modelSpaceFit of ['display', 'extents', 'smart'] as const) {
+      expect(
+        acexPdfBuildRendererOptions(db, {
+          modelSpaceFit,
+          exportLayouts: true,
+          displayBox: paperBox,
+          glyphProvider: stubGlyphs
+        }).fitBox
+      ).toBeUndefined()
+    }
+    // Current-space-only Display export may keep the host box (paper pages
+    // ignore it). Smart/Extents never apply a host box.
+    expect(
+      acexPdfBuildRendererOptions(db, {
+        modelSpaceFit: 'display',
+        exportLayouts: false,
+        displayBox: paperBox,
+        glyphProvider: stubGlyphs
+      }).fitBox
+    ).toEqual(paperBox)
   })
 })

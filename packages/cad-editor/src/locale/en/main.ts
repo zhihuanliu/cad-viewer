@@ -6,7 +6,9 @@ export default {
     exportMenu: 'Export',
     export: 'Export to DXF',
     exportImage: 'Export to Image',
-    about: 'About'
+    options: 'Options',
+    about: 'About',
+    quit: 'Exit'
   },
   ribbon: {
     tab: {
@@ -17,7 +19,9 @@ export default {
       review: 'Review',
       measurement: 'Measurement',
       hatchContext: 'Hatch',
-      mtextEditorContext: 'Text Editor'
+      mtextEditorContext: 'Text Editor',
+      refeditContext: 'Edit Reference',
+      beditContext: 'Block Editor'
     },
     hatch: {
       group: {
@@ -230,6 +234,45 @@ export default {
         other: 'Other...'
       }
     },
+    refedit: {
+      group: {
+        editReference: 'Edit Reference'
+      },
+      command: {
+        save: 'Save\nChanges',
+        discard: 'Discard\nChanges',
+        addToWorkingSet: 'Add to\nWorking Set',
+        removeFromWorkingSet: 'Remove from\nWorking Set'
+      },
+      tooltip: {
+        save: 'Saves back changes made during in-place reference editing',
+        discard: 'Discards changes made during in-place reference editing',
+        addToWorkingSet:
+          'Adds objects to the in-place reference editing working set',
+        removeFromWorkingSet:
+          'Removes objects from the in-place reference editing working set'
+      }
+    },
+    bedit: {
+      group: {
+        openSave: 'Open/Save',
+        close: 'Close'
+      },
+      command: {
+        editBlock: 'Edit\nBlock',
+        saveBlock: 'Save\nBlock',
+        saveBlockAs: 'Save Block\nAs',
+        closeBlockEditor: 'Close\nBlock Editor'
+      },
+      tooltip: {
+        editBlock: 'Opens the block definition in the Block Editor (BEDIT).',
+        saveBlock:
+          'Saves the current block definition in the Block Editor (BSAVE).',
+        saveBlockAs:
+          'Saves a copy of the current block definition under a new name (BSAVEAS).',
+        closeBlockEditor: 'Closes the Block Editor (BCLOSE).'
+      }
+    },
     group: {
       smartBlocks: 'Smart Blocks',
       draw: 'Draw',
@@ -391,8 +434,13 @@ export default {
         'Attach a DWG or DXF drawing as an external reference (XATTACH).',
       attachImage:
         'Attach a raster image as an external reference (IMAGEATTACH).',
+      editReference:
+        'Edit a block definition directly within the current drawing (REFEDIT).',
       insert:
         'Open the Blocks palette to browse and insert block definitions (INSERT).',
+      createBlock:
+        'Create a block definition from selected objects (BLOCK).',
+      editBlock: 'Opens the block definition in the Block Editor (BEDIT).',
       editAttributes:
         'Open the Enhanced Attribute Editor to edit block attribute values and display properties (ATTEDIT).',
       defineAttribute:
@@ -558,7 +606,10 @@ export default {
       drawingUnits: 'Drawing\nUnits',
       attachDwg: 'Attach\nDWG',
       attachImage: 'Attach\nImage',
+      editReference: 'Edit\nReference',
       insert: 'Insert',
+      createBlock: 'Create\nBlock',
+      editBlock: 'Edit\nBlock',
       editAttributes: 'Edit\nAttributes',
       defineAttribute: 'Define\nAttribute',
       pan: 'Pan',
@@ -1302,6 +1353,7 @@ export default {
   },
   message: {
     loadingFonts: 'Loading fonts ...',
+    loadingText: 'Loading text ...',
     loadingDwgConverter: 'Loading DWG converter...',
     fontsNotFound: 'Fonts {fonts} can not be found in font repository!',
     fontsNotLoaded: 'Fonts {fonts} can not be loaded!',

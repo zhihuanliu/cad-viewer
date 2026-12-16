@@ -56,6 +56,7 @@ export async function convertDatabaseToPdf(
   return withWorkingDatabase(database, () =>
     withDrawNoPlotLayers(database, drawNoPlotLayers, async () => {
       const resolved = acexPdfResolveExportOptions({
+        modelSpaceFit: options.modelSpaceFit,
         exportLayouts: options.exportLayouts,
         exportEmptyLayouts: options.exportEmptyLayouts,
         textMode: options.textMode,
@@ -73,8 +74,14 @@ export async function convertDatabaseToPdf(
       const tRender = performance.now()
       const bytes = await acexPdfExportDatabase(database, {
         ...resolved,
-        // No live view headless: frame model space by drawable extents.
-        modelSpaceFit: 'extents',
+        // Headless has no live view: coerce Display → smart unless an
+        // explicit fitBox frames model space.
+        modelSpaceFit: options.fitBox
+          ? 'smart'
+          : resolved.modelSpaceFit === 'display'
+            ? 'smart'
+            : resolved.modelSpaceFit,
+        fitBox: options.fitBox,
         title: options.title,
         fontMapping: options.fontMapping,
         textFontResolver:

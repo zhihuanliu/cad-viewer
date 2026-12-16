@@ -13,7 +13,7 @@ import { AcTrView2d } from '../view/index.js'
 import { AcApDocument } from './AcApDocument.js'
 import {
   type AcDbEntityModifiedEventArgs,
-  canApplyVisibilityOnlySceneUpdate
+  partitionEntityModifiedForSceneUpdate
 } from './AcApEntityUpdate.js'
 
 function asEntityList(entity: AcDbEntity | AcDbEntity[]): AcDbEntity[] {
@@ -98,23 +98,39 @@ export class AcApContext {
       this.view.addEntity(pending.length === 1 ? pending[0] : pending)
     })
 
-    // Update entity
+    // Update entity (may be one entity or a batch from commit / undo / redo).
+    // Partition visibility-only vs full rebuild so a mixed batch (e.g. one id
+    // still converting) does not wipe already-hidden siblings via updateEntity.
     bind(doc.database.events.entityModified, args => {
       if (!this._active) return
       const eventArgs = args as AcDbEntityModifiedEventArgs
-      const currentView = this.view
-      if (
-        currentView instanceof AcTrView2d &&
-        canApplyVisibilityOnlySceneUpdate(
-          eventArgs,
-          objectId => currentView.hasEntity(objectId),
-          objectId => currentView.getEntityVisible(objectId)
-        ) &&
-        currentView.updateEntityVisibility(eventArgs.entity)
-      ) {
+      const entities = asEntityList(eventArgs.entity)
+      if (entities.length === 0) {
         return
       }
-      this.view.updateEntity(eventArgs.entity)
+      const currentView = this.view
+      if (currentView instanceof AcTrView2d) {
+        const { visibilityOnly, fullUpdate } =
+          partitionEntityModifiedForSceneUpdate(
+            eventArgs,
+            objectId => currentView.hasEntity(objectId),
+            objectId => currentView.getEntityVisible(objectId)
+          )
+        const needsFullUpdate = [...fullUpdate]
+        for (const entity of visibilityOnly) {
+          if (!currentView.updateEntityVisibility(entity)) {
+            needsFullUpdate.push(entity)
+          }
+        }
+        if (needsFullUpdate.length === 0) {
+          return
+        }
+        this.view.updateEntity(
+          needsFullUpdate.length === 1 ? needsFullUpdate[0] : needsFullUpdate
+        )
+        return
+      }
+      this.view.updateEntity(entities.length === 1 ? entities[0] : entities)
     })
 
     // Erase entity
@@ -225,9 +241,16 @@ export class AcApContext {
 
   /**
    * Resumes forwarding database events after {@link suspend}.
+   *
+   * Replays the layer table into the view so layers appended while suspended
+   * (open-time `layerAppended` ignored by the inactive guard) are not missing
+   * when entity convert resumes.
    */
   resume() {
     this._active = true
+    for (const layer of this._doc.database.tables.layerTable.newIterator()) {
+      this._view.addLayer(layer)
+    }
   }
 
   /**
@@ -252,9 +275,9 @@ export class AcApContext {
    */
   private isLayoutSpaceOwner(ownerId: AcDbObjectId): boolean {
     const owner = this._doc.database.getObjectById(ownerId)
-    return (
-      owner instanceof AcDbBlockTableRecord &&
-      (owner.isModelSapce || owner.isPaperSapce)
-    )
+    if (!(owner instanceof AcDbBlockTableRecord)) return false
+    if (owner.isModelSapce || owner.isPaperSapce) return true
+    // Block Editor (and similar) temporarily make a user BTR the current space.
+    return this._doc.database.currentSpaceId === ownerId
   }
 }

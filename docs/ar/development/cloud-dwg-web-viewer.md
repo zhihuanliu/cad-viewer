@@ -6,7 +6,7 @@ title: "إنشاء عارض ويب سحابي لملفات DWG"
 
 تقدّم هذه المقالة كيفية استخدام قدرة تصدير **حزمة ACEX متعددة الملفات** في `@mlightcad/cad-html-plugin` لتحويل رسومات DWG/DXF إلى موارد ثابتة قابلة للاستضافة المباشرة على جانب الخادم (أو أثناء عملية البناء). يمكن للمستخدمين بعد ذلك فتح صفحة ويب وعرض الرسم دون الحاجة إلى تحليل الرسم أو تثليث الهندسة في المتصفح.
 
-للتفاصيل حول الصيغة نفسها (حقول manifest، ترميز ACEC/ACEO الثنائي، وغيرها)، راجع [acex-package-format.md](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-html-plugin/docs/acex-package-format.md). تركّز هذه المقالة فقط على **كيفية إنشاء عارض رسومات سحابي باستخدام هذه الصيغة**.
+للتفاصيل حول الصيغة نفسها (حقول manifest، ترميز ACEC/ACEO الثنائي، وغيرها)، راجع [acex-package-format.md](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-html-plugin/docs/acex-package-format.md). تركّز هذه المقالة فقط على **كيفية إنشاء عارض رسومات سحابي باستخدام هذه الصيغة**.
 
 ---
 
@@ -54,7 +54,7 @@ Access stage (every time):   Browser only needs to fetch → gunzip → render d
 
 إذا أردت الحصول على إحساس عملي بهذا النهج **العرض المسبق + الاستضافة الثابتة** لعرض DWG على الويب، يمكنك فتح العرض التوضيحي التالي مباشرةً:
 
-👉 [**جرّب عارض DWG على الويب عبر الإنترنت**](https://mlightcad.com/cad-viewer/self-contained-html/canteen-progressive/viewer.html)
+👉 [**جرّب عارض DWG على الويب عبر الإنترنت**](https://mlightcad.com/mlightcad/self-contained-html/canteen-progressive/viewer.html)
 
 يستخدم هذا العرض التوضيحي نهج العرض المسبق الموصوف في هذه المقالة. تم بالفعل تحليل رسم DWG وتثليث هندسته قبل النشر. عندما يفتح المستخدمون صفحة الويب، لا حاجة إلى تحليل ملف DWG الأصلي مرة أخرى؛ يحمّل العارض بيانات العرض المُولَّدة مسبقًا مباشرةً.
 
@@ -90,13 +90,15 @@ my-drawing/
 
 وقت تشغيل العارض مضمّن بالفعل في `viewer.html`، لذلك لا يحتوي الدليل على **أي اعتماديات JavaScript إضافية**. تشمل الميزات: التحديد / التحريك / التكبير (الحدود، النافذة، العرض الأصلي)، لوحة الطبقات، تبديل التخطيط، القياس، الترميز (ترميز Design Review)، التقاط الكائنات، وواجهات متعددة اللغات مدمجة بالصينية / الإنجليزية / التشيكية / التركية.
 
+لتشغيل هذا العارض من تطبيق ويب أب عبر `postMessage` (الطبقات والأدوات والسمة وما إلى ذلك)، صدّر باستخدام `hostBridge` واتبع [جسر مضيف عارض HTML](./html-viewer-host-bridge).
+
 ---
 
 ## 3. ثلاث طرق لتوليد حزمة متعددة
 
 ### الطريقة 1: التصدير اليدوي من تطبيق cad-viewer على الويب (مناسب للتصدير العرضي)
 
-* افتح الرسم في [cad-viewer](https://mlightcad.com/cad-viewer/)، وشغّل الأمر `chtml` لفتح حوار التصدير، واختر **"حزمة متعددة الملفات (ZIP)"** كصيغة التصدير؛
+* افتح الرسم في [cad-viewer](https://mlightcad.com/mlightcad/cad-editor/)، وشغّل الأمر `chtml` لفتح حوار التصدير، واختر **"حزمة متعددة الملفات (ZIP)"** كصيغة التصدير؛
 * أو شغّل `-chtml` من سطر الأوامر وأجب عن المطالبات، واختر **Multi** للصيغة:
 
 ```text
@@ -118,19 +120,22 @@ npm install -D @mlightcad/cad-simple-viewer-cli
 npx playwright install chromium
 ```
 
-يتطلب التصدير سكربت `.scr` يجيب عن مطالبات `-chtml` سطرًا بسطر (`Single/Multi`، `Yes/No`، `Black/White/Space`، `Extents/Current`، `Measure/View`). تتضمن حزمة CLI ملف `examples/export-html-multi.scr` جاهزًا للاستخدام (بعد تثبيت npm، يوجد في `node_modules/@mlightcad/cad-simple-viewer-cli/examples/`؛ وفي المستودع يوجد في [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr)):
+يتطلب التصدير سكربت `.scr` يجيب عن مطالبات `-chtml` سطرًا بسطر (`Single/Multi`، `Yes/No`، `Black/White/Space`، `Extents/Current`، `Measure/View`). تتضمن حزمة CLI ملف `examples/export-html-multi.scr` جاهزًا للاستخدام (بعد تثبيت npm، يوجد في `node_modules/@mlightcad/cad-simple-viewer-cli/examples/`؛ وفي المستودع يوجد في [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr)):
 
 ```text
 ; Export a multi-file ACEX package (zip)
-; Prompt order: export format / hidden layers / layouts / background /
-; initial view / viewer mode / chunk size MiB / compress chunks
+; Prompt order: export format / hidden layers / layouts / empty layouts /
+; background / initial view / viewer mode / 3D navigation /
+; chunk size MiB / compress chunks
 -chtml
 Multi
 Yes
 Yes
+No
 Black
 Extents
 Measure
+No
 2
 Yes
 quit
@@ -180,7 +185,7 @@ await new AcApHtmlConvertor({ viewerRuntimeUrl: './viewer-runtime.iife.js' })
   })
 ```
 
-واجهات برمجية أدنى (جمّع الحزمة بنفسك وحدد ما إذا كنت ستكتبها على القرص أو ترفعها). **تسري أسماء `acexHtml*` / `AcExHtml*` هذه بدءًا من 1.8.0**؛ وفي 1.7.x كانت المكافئات `buildAcExPackage` و`zipAcExPackageFiles` و`unzipAcExPackageFiles` وما شابه (انظر [دليل الترقية](./upgrade-guide.md)):
+واجهات برمجية أدنى (جمّع الحزمة بنفسك وحدد ما إذا كنت ستكتبها على القرص أو ترفعها). **تسري أسماء `acexHtml*` / `AcExHtml*` هذه بدءًا من 1.8.0**؛ وفي 1.7.x كانت المكافئات `buildAcExPackage` و`zipAcExPackageFiles` و`unzipAcExPackageFiles` وما شابه (انظر [دليل الترقية](./upgrade-notes.md)):
 
 ```typescript
 import {
@@ -280,6 +285,7 @@ npx serve .
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `exportFormat: 'multi'` | النهج الموصوف في هذه المقالة. `'single'` ملف HTML واحد مكتفٍ ذاتيًا                                                                                                              |
 | `viewerMode`            | `'measure'` (الافتراضي): يشمل القياس والترميز والتقاط الكائنات، مع بيانات `*.osnap.gz`؛ `'view'`: للعرض فقط (تحريك/تكبير/طبقات)، مما ينتج حزمة أصغر وعرضًا أوليًا أسرع |
+| `enable3DNavigation`    | `false` (default): 2D-only offline viewer; `true` adds model-space orbit / ViewCube (still opens in 2D)                                                                                              |
 | `exportLayouts`         | `true` (الافتراضي) يصدّر تخطيطات مساحة الورق؛ `false` يصدّر مساحة النموذج فقط، ولا يعرض شريط الأدوات تبديل التخطيط                                                                    |
 | `exportInvisibleLayers` | `true` (الافتراضي) يصدّر أيضًا الطبقات المطفأة/المجمّدة؛ `false` يصدّر الطبقات المرئية فقط، مما ينتج حزمة أصغر                                                                                 |
 | `initialView`           | `'fit'` (الافتراضي، ملاءمة الرسم للعرض الكامل عند الفتح) أو `'current'` (الحفاظ على موضع العرض وقت التصدير)                                                                           |

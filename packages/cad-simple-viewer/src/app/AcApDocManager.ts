@@ -6,6 +6,7 @@ import {
   AcDbOpenDatabaseOptions,
   AcDbSystemVariables,
   AcDbSysVarManager,
+  AcGeBox2d,
   log
 } from '@mlightcad/data-model'
 import { FontManager } from '@mlightcad/mtext-renderer'
@@ -15,9 +16,21 @@ import {
   acapGetDrawStyleSessionAccessory,
   acapInstallDrawStyleSessionAccessory
 } from '../command/AcApDrawStyleSession.js'
+import { AcApOptionsCmd } from '../command/AcApOptionsCmd.js'
 import { AcApShadeModeCmd } from '../command/AcApShadeModeCmd.js'
 import { AcApUcsiconCmd } from '../command/AcApUcsiconCmd.js'
 import { AcApVsCurrentCmd } from '../command/AcApVsCurrentCmd.js'
+import { AcApBCloseCmd } from '../command/block/AcApBCloseCmd.js'
+import { acapBlockEditSession } from '../command/block/AcApBlockEditSession.js'
+import { AcApBSaveAsCmd } from '../command/block/AcApBSaveAsCmd.js'
+import { AcApBSaveCmd } from '../command/block/AcApBSaveCmd.js'
+import { AcApClipCmd } from '../command/block/AcApClipCmd.js'
+import { AcApDashBEditCmd } from '../command/block/AcApDashBEditCmd.js'
+import { AcApDashBlockCmd } from '../command/block/AcApDashBlockCmd.js'
+import { AcApRefCloseCmd } from '../command/block/AcApRefCloseCmd.js'
+import { AcApRefEditCmd } from '../command/block/AcApRefEditCmd.js'
+import { acapRefEditSession } from '../command/block/AcApRefEditSession.js'
+import { AcApRefSetCmd } from '../command/block/AcApRefSetCmd.js'
 import {
   AcApAboutCmd,
   AcApArcCmd,
@@ -126,6 +139,7 @@ import {
   AcApUnisolateObjectsCmd,
   AcApViewRestoreCmd,
   AcApXAttachCmd,
+  AcApXClipCmd,
   AcApXLineCmd,
   AcApZoomCmd,
   resetMarkupSession,
@@ -181,6 +195,7 @@ import {
 } from './AcApOpenFileDialog.js'
 import { AcApOpenFileProfiler } from './AcApOpenFileProfiler.js'
 import { AcApOpenFileProgressController } from './AcApOpenFileProgressController.js'
+import { acapInstallRolloverTipsSync } from './AcApRolloverTips.js'
 import {
   checkWebworkerReadiness,
   DEFAULT_WEBWORKER_FILE_URLS,
@@ -217,6 +232,7 @@ const DEFAULT_NEW_DRAWING_TEMPLATE = 'templates/acadiso.dxf'
  */
 const DEFAULT_COMMAND_ALIASES: Record<string, string[]> = {
   ARC: ['A'],
+  '-BLOCK': ['-B'],
   CIRCLE: ['C'],
   ELLIPSE: ['EL'],
   ERASE: ['E'],
@@ -245,7 +261,11 @@ const DEFAULT_COMMAND_ALIASES: Record<string, string[]> = {
   IMAGEATTACH: ['IAT'],
   '-INSERT': ['I', '-I'],
   XATTACH: ['XA'],
+  IMAGECLIP: ['ICL'],
+  XCLIP: ['XC'],
   XREF: ['XR'],
+  BEDIT: ['BE'],
+  '-BEDIT': ['-BE'],
   LAYER: ['LA'],
   '-LAYER': ['-LA'],
   LINE: ['L'],
@@ -266,6 +286,7 @@ const DEFAULT_COMMAND_ALIASES: Record<string, string[]> = {
   SCALE: ['SC'],
   STRETCH: ['S'],
   // OPEN has no acad.pgp alias (Ctrl+O); OP is OPTIONS in AutoCAD.
+  OPTIONS: ['OP'],
   PAN: ['P'],
   POINT: ['PO'],
   POLYGON: ['POL'],
@@ -293,6 +314,55 @@ export interface AcDbDocumentEventArgs {
   doc: AcApDocument
   /** The access mode used for the document open lifecycle */
   mode: AcEdOpenMode
+  /** Monotonically increasing identifier for this document-manager open. */
+  operationId?: number
+}
+
+/**
+ * A database read that will proceed to layout setup. Recovered partial content
+ * does not imply a successful open.
+ */
+export interface AcApDocumentReadEventArgs extends AcDbDocumentEventArgs {
+  /** Identifier shared with this open's `documentToBeOpened` event. */
+  operationId: number
+  /** Whether layout setup will use content recovered from a failed read. */
+  recoveredPartialContent: boolean
+}
+
+/** Initial layout rendered after the open-time geometry queue drained. */
+export interface AcApInitialSceneReadyEventArgs extends AcApDocumentReadEventArgs {
+  /** At least one entity conversion or deferred geometry job failed. */
+  partialGeometry: boolean
+}
+
+/** A document open failed before an initial scene could be rendered. */
+export interface AcApOpenFailedEventArgs extends AcDbDocumentEventArgs {
+  /** Identifier shared with this open's `documentToBeOpened` event. */
+  operationId: number
+  /** The phase that failed. */
+  phase: 'read' | 'setup' | 'render' | 'timeout'
+  /** Exception, when the failed operation provided one. */
+  error?: unknown
+}
+
+/** An open whose initial scene will not be reported. */
+export interface AcApOpenCancelledEventArgs extends AcDbDocumentEventArgs {
+  /** Identifier shared with this open's `documentToBeOpened` event. */
+  operationId: number
+  /** Why the initial scene was no longer being observed. */
+  reason: 'superseded' | 'closed' | 'disposed' | 'view-changed'
+}
+
+interface PendingOpenScene {
+  doc: AcApDocument
+  database: AcDbDatabase
+  view: AcTrView2d
+  mode: AcEdOpenMode
+  operationId: number
+  geometryFailures: number
+  abort: AbortController
+  settled: Promise<void>
+  settle: () => void
 }
 
 /**
@@ -381,6 +451,12 @@ export interface AcApDocManagerOptions {
    * Defaults to the canvas container when omitted.
    */
   busyIndicatorHost?: HTMLElement
+
+  /**
+   * Whether the open-file progress overlay displays the mlightcad logo.
+   * Does not affect the general busy indicator. Defaults to true.
+   */
+  openFileProgressShowBrand?: boolean
 
   /**
    * Configuration for automatic plugin loading.
@@ -482,6 +558,15 @@ export interface AcApDocManagerOptions {
   disableExport?: boolean
 
   /**
+   * Whether idle pointer movement detects and highlights CAD entities and
+   * emits hover details. Selection and command previews remain available.
+   * Defaults to `true`; change it later via {@link AcApDocManager.entityHoverEnabled}.
+   * Orthogonal to `isShowEntityInfo` (card visibility only) and narrower
+   * than view `entitySelectionEnabled` (selection and hover together).
+   */
+  entityHoverEnabled?: boolean
+
+  /**
    * Default options for files opened through the built-in OPEN command dialog.
    *
    * Can be updated later via {@link AcApDocManager.setOpenDocumentDefaults}.
@@ -559,6 +644,9 @@ export class AcApDocManager {
   private _splitView?: AcTrView2d
   /** Session whose canvas currently owns the open-file overlay. */
   private _openingSession?: AcApDocSession
+  private _openQueue: Promise<void> = Promise.resolve()
+  private _pendingOpenScene?: PendingOpenScene
+  private _destroying = false
   /** Monotonic id suffix for {@link AcApDocSession.id}. */
   private _nextSessionId = 1
   /** Font loader for managing CAD text fonts */
@@ -602,6 +690,16 @@ export class AcApDocManager {
   private _disableExport: boolean
   /** Singleton instance */
   private static _instance?: AcApDocManager
+  /**
+   * Monotonic create counter. Late {@link destroy} of an older manager must not
+   * tear down process-wide helpers after a newer manager already did (or still
+   * owns) them.
+   */
+  private static _lifecycleGeneration = 0
+  /** {@link _lifecycleGeneration} captured when this manager was constructed. */
+  private readonly _lifecycleGeneration: number
+  /** In-flight {@link destroy} so re-entrant calls share one cleanup. */
+  private _destroyPromise?: Promise<void>
   /** Worker URLs configured at initialization */
   private _webworkerFileUrls?: AcApWebworkerFiles
   /** Cached worker readiness; null until checked, then true or false */
@@ -624,6 +722,14 @@ export class AcApDocManager {
     documentToBeOpened: new AcCmEventManager<AcDbDocumentEventArgs>(),
     /** Fired when a new document is created */
     documentCreated: new AcCmEventManager<AcDbDocumentEventArgs>(),
+    /** Fired after a successful or recovered read, before post-read layout setup. */
+    documentRead: new AcCmEventManager<AcApDocumentReadEventArgs>(),
+    /** Fired after initial-layout geometry has drained and a scene render ran. */
+    initialSceneReady: new AcCmEventManager<AcApInitialSceneReadyEventArgs>(),
+    /** Fired when an open or its initial render fails. */
+    openFailed: new AcCmEventManager<AcApOpenFailedEventArgs>(),
+    /** Fired when an unfinished open is superseded, closed, or disposed. */
+    openCancelled: new AcCmEventManager<AcApOpenCancelledEventArgs>(),
     /** Fired when a document becomes active */
     documentActivated: new AcCmEventManager<AcDbDocumentEventArgs>(),
     /** Fired before a document is activated */
@@ -646,6 +752,7 @@ export class AcApDocManager {
    * @private
    */
   private constructor(options: AcApDocManagerOptions = {}) {
+    this._lifecycleGeneration = ++AcApDocManager._lifecycleGeneration
     this._baseUrl = options.baseUrl ?? DEFAULT_BASE_URL
     acapSetDocsBaseUrl(options.docsBaseUrl ?? ACAP_DEFAULT_DOCS_BASE_URL)
     this._commandAliasOverrides = this.normalizeCommandAliasConfig(
@@ -696,6 +803,7 @@ export class AcApDocManager {
       container: options.container,
       calculateSizeCallback: callback
     })
+    view.entityHoverEnabled = options.entityHoverEnabled ?? true
     this._mainView = view
     const context = new AcApContext(view, doc)
     this._activeSession = new AcApDocSession(
@@ -728,8 +836,17 @@ export class AcApDocManager {
     // Keep read-only RIBBONSTATE aligned with isShowRibbon (RIBBON /
     // RIBBONCLOSE, status-bar toggle, simple-UI session override).
     acapInstallRibbonStateSync()
+    // Keep ROLLOVERTIPS aligned with isShowEntityInfo (Options, status bar,
+    // SETVAR / command-line sysvar).
+    acapInstallRolloverTipsSync(
+      () => this._activeSession?.doc.database ?? this.curDocument?.database
+    )
     // Annotative display depends on CANNOSCALE / ANNOALLVISIBLE; redraw when
     // either changes (status bar, command line, or script).
+    // CTAB activates a Model/layout tab in the database but does not fire
+    // layoutSwitched (layoutManager deliberately bypasses CTAB for
+    // transaction strictMode). Bridge SETVAR CTAB → layoutManager so the
+    // view, layout tabs, and simple-UI toolbar stay in sync.
     AcDbSysVarManager.instance().events.sysVarChanged.addEventListener(args => {
       const name = args.name.toUpperCase()
       if (
@@ -737,6 +854,16 @@ export class AcApDocManager {
         name === AcDbSystemVariables.ANNOALLVISIBLE
       ) {
         this.regen()
+      }
+      if (name === AcDbSystemVariables.CTAB && args.database) {
+        const db = args.database
+        const layout = db.objects.layout.getBtrIdAt(db.currentSpaceId)
+        if (layout?.blockTableRecordId) {
+          acdbHostApplicationServices().layoutManager.setCurrentLayoutBtrId(
+            layout.blockTableRecordId,
+            db
+          )
+        }
       }
     })
     this._pluginManager = new AcApPluginManager(
@@ -748,13 +875,26 @@ export class AcApDocManager {
     this._dataSourceManager.register(new AcApUrlDataSource())
     const busyHost = options.busyIndicatorHost ?? view.container
     this._busyIndicatorHost = busyHost
-    this._openFileProgress = new AcApOpenFileProgressController(busyHost)
+    this._openFileProgress = new AcApOpenFileProgressController(
+      busyHost,
+      options.openFileProgressShowBrand
+    )
     this._openFileProgress.setSceneBusyGate(() => {
       const view = this.openProgressView
       // Progressive open hides at CONVERSION END (see-through path) and does
       // not use this gate. Default open keeps "Rendering drawing ..." until
-      // entity convert and deferred glyph jobs both finish.
-      return view.isProcessingEntities
+      // entity convert and deferred glyph jobs both finish; background text
+      // loading releases the overlay once linework is converted.
+      return view.backgroundTextLoading
+        ? view.isConvertingEntities
+        : view.isProcessingEntities
+    })
+    this._openFileProgress.setTextBusyGate(() => {
+      const view = this.openProgressView
+      // Only `textLoading: 'background'` reports post-overlay text status.
+      // Progressive open already hides at CONVERSION END while linework may
+      // still convert — do not mislabel that as "Loading text".
+      return view.backgroundTextLoading && view.isProcessingEntities
     })
     this._openFileProgress.setOnHidden(() => this.onOpenProgressHidden())
     this._busyIndicator = new AcApBusyIndicator(busyHost)
@@ -767,9 +907,6 @@ export class AcApDocManager {
         this.withBusyIndicator(work, message)
     })
 
-    this.events.documentToBeOpened.addEventListener(() => {
-      this._openFileProgress.reset()
-    })
     this.bindOpenProgress(doc)
     this.events.documentCreated.dispatch({
       doc,
@@ -818,7 +955,9 @@ export class AcApDocManager {
    * Creates the singleton instance with an optional canvas element.
    *
    * This method should be called before accessing the `instance` property
-   * if you want to provide a specific canvas element.
+   * if you want to provide a specific canvas element. Safe to call while a
+   * previous instance's {@link destroy} is still awaiting — destroy clears
+   * the singleton synchronously before its first `await`.
    *
    * @param options -Options for creating AcApDocManager instance
    * @returns The singleton instance
@@ -862,37 +1001,72 @@ export class AcApDocManager {
   }
 
   /**
-   * Destroy the view and unload all plugins
+   * Destroy the view and unload all plugins.
+   *
+   * Clears the singleton **before** any `await` so {@link createInstance} never
+   * returns a half-destroyed manager while plugin unload is still in flight
+   * (unmount → remount in the same tick). Process-wide helpers are torn down
+   * only when no successor instance has been created yet.
    */
   async destroy() {
-    // Abort progressive convert before plugins/documents go away so in-flight
-    // entity commits do not read a torn-down singleton.
-    this._mainView.abortConversion()
-    this._splitView?.abortConversion()
+    if (this._destroying) {
+      return this._destroyPromise ?? Promise.resolve()
+    }
+    this._destroying = true
 
-    // Chrome is no longer an AcApPlugin; tear it down before plugins/docs.
-    const chrome = await this._simpleUiReady.catch(() => undefined)
-    chrome?.dispose(this._commandManager)
-    this._simpleUiChrome = undefined
-    this._simpleUiReady = Promise.resolve(undefined)
+    // Detach immediately — do not wait for plugin unload / session teardown.
+    if (AcApDocManager._instance === this) {
+      AcApDocManager._instance = undefined
+    }
 
-    await this._pluginManager.unloadAllPlugins()
-    for (const session of [...this._sessions]) {
-      session.context.dispose()
-      session.doc.destroy()
-      if (session.viewState) {
-        this.curView.disposeSessionState(session.viewState)
+    const cleanup = (async () => {
+      this.cancelOpenScene('disposed')
+      // Abort progressive convert before plugins/documents go away so in-flight
+      // entity commits do not read a torn-down singleton.
+      this._mainView.abortConversion()
+      this._splitView?.abortConversion()
+
+      // Chrome is no longer an AcApPlugin; tear it down before plugins/docs.
+      const chrome = await this._simpleUiReady.catch(() => undefined)
+      chrome?.dispose(this._commandManager)
+      this._simpleUiChrome = undefined
+      this._simpleUiReady = Promise.resolve(undefined)
+
+      await this._pluginManager.unloadAllPlugins()
+      for (const session of [...this._sessions]) {
+        session.context.dispose()
+        session.doc.destroy()
+        if (session.viewState) {
+          this.curView.disposeSessionState(session.viewState)
+        }
+      }
+      this._sessions = []
+      this._splitView?.dispose()
+      this._splitView = undefined
+      this._mainView.dispose()
+
+      // Shared process-wide helpers belong to the newest live DocManager.
+      // Skip if a successor exists, or if a newer manager already finished
+      // teardown after this one was replaced.
+      if (
+        AcApDocManager._instance == null &&
+        AcApDocManager._lifecycleGeneration === this._lifecycleGeneration
+      ) {
+        acapUninstallOpenFileDialog()
+        acapDisposeNotificationService()
+        AcTrMTextRenderer.resetInstance()
+        resetWebworkerReadinessCache()
+      }
+    })()
+
+    this._destroyPromise = cleanup
+    try {
+      await cleanup
+    } finally {
+      if (this._destroyPromise === cleanup) {
+        this._destroyPromise = undefined
       }
     }
-    this._sessions = []
-    this._splitView?.dispose()
-    this._splitView = undefined
-    this._mainView.dispose()
-    acapUninstallOpenFileDialog()
-    acapDisposeNotificationService()
-    AcTrMTextRenderer.resetInstance()
-    resetWebworkerReadinessCache()
-    AcApDocManager._instance = undefined
   }
 
   /**
@@ -1043,6 +1217,14 @@ export class AcApDocManager {
     }
 
     await this._commandManager.cancelActive()
+    // REFEDIT / BEDIT are process-wide; abort before switching drawings so a
+    // stale working set cannot leak into another document.
+    if (acapRefEditSession.isActive) {
+      acapRefEditSession.abort(this._activeSession.context)
+    }
+    if (acapBlockEditSession.isActive) {
+      acapBlockEditSession.abort(this._activeSession.context)
+    }
     this.events.documentToBeActivated.dispatch({
       doc,
       mode: doc.openMode
@@ -1070,7 +1252,7 @@ export class AcApDocManager {
     // so layout tabs snapshot the correct active layout.
     this.setActiveLayout()
     this.curView.syncDisplaySysVars(doc.database)
-    this.events.documentActivated.dispatch({
+    this.notifyDocumentActivated({
       doc,
       mode: doc.openMode
     })
@@ -1095,6 +1277,23 @@ export class AcApDocManager {
   }
 
   /**
+   * Whether idle pointer hover detection is enabled in all viewer panes.
+   * Disabling it clears active hover highlights and details without changing
+   * selection. Newly created split views inherit this value.
+   *
+   * Mirrors {@link AcEdBaseView.entityHoverEnabled} on every pane. View-level
+   * {@link AcEdBaseView.entitySelectionEnabled} still gates both selection and
+   * hover when turned off.
+   */
+  get entityHoverEnabled(): boolean {
+    return this._mainView.entityHoverEnabled
+  }
+  set entityHoverEnabled(value: boolean) {
+    this._mainView.entityHoverEnabled = value
+    if (this._splitView) this._splitView.entityHoverEnabled = value
+  }
+
+  /**
    * Creates a second WebGL view in `container` for side-by-side comparison.
    *
    * Each document is converted into one view and stays there. Use
@@ -1112,6 +1311,7 @@ export class AcApDocManager {
           height: Math.max(1, container.clientHeight)
         })
       })
+      this._splitView.entityHoverEnabled = this._mainView.entityHoverEnabled
       // Each viewer owns its chrome. Install the same draw-style session
       // accessory (and its floating shortcut toolbar) the main view gets, so
       // side-by-side panes show and hide their shortcut toolbar together via
@@ -1171,6 +1371,21 @@ export class AcApDocManager {
     }
 
     await this._commandManager.cancelActive()
+    if (acapRefEditSession.isActive) {
+      const refDb = acapRefEditSession.session?.database
+      if (!refDb || refDb === target.database) {
+        acapRefEditSession.abort(session.context)
+      }
+    }
+    if (acapBlockEditSession.isActive) {
+      const beditDb = acapBlockEditSession.session?.database
+      if (!beditDb || beditDb === target.database) {
+        acapBlockEditSession.abort(session.context)
+      }
+    }
+    if (this._pendingOpenScene?.doc === target) {
+      this.cancelOpenScene('closed')
+    }
     this.events.documentToBeDestroyed.dispatch({
       doc: target,
       mode: target.openMode
@@ -1189,7 +1404,7 @@ export class AcApDocManager {
         doc: this.curDocument,
         mode: this.curDocument.openMode
       })
-      this.events.documentActivated.dispatch({
+      this.notifyDocumentActivated({
         doc: this.curDocument,
         mode: this.curDocument.openMode
       })
@@ -1515,6 +1730,9 @@ export class AcApDocManager {
    * This method loads a document from the specified URL. When the current
    * drawing is a reusable Untitled, it is replaced; otherwise a new document
    * session is created and activated.
+   * Overlapping document opens are queued until the preceding initial scene
+   * becomes ready, fails, or is cancelled. The returned read result may
+   * resolve before the corresponding initial-scene event.
    *
    * @param url - The URL of the CAD file to open
    * @param options - Optional database opening options. If not provided, default options with font loader will be used
@@ -1529,22 +1747,47 @@ export class AcApDocManager {
    * ```
    */
   async openUrl(url: string, options?: AcApOpenDatabaseOptions) {
+    return this.enqueueOpen(() => this.openUrlNow(url, options))
+  }
+
+  private async openUrlNow(url: string, options?: AcApOpenDatabaseOptions) {
     options = this.setOptions(options)
     const created = await this.ensureOpenSession()
     this.beginOpenProgress()
-    this.onBeforeOpenDocument(options, !created)
+    const openingDoc = this.context.doc
     try {
-      await this._openFileProgress.beginOpen(this.context.doc.database)
-      const isSuccess = await this.context.doc.openUri(url, options)
-      this.onAfterOpenDocument(isSuccess, options)
-      if (!isSuccess && created) {
-        await this.closeFailedOpenSession()
+      const operationId = this.onBeforeOpenDocument(options, !created)
+      const pending = this._pendingOpenScene
+      const doc = pending?.doc ?? this.context.doc
+      await this._openFileProgress.beginOpen(doc.database)
+      if (pending && this.isOpenCancelled(pending)) {
+        this.releaseOpenTextHold()
+        return false
+      }
+      const isSuccess = await doc.openUri(url, options)
+      if (pending && this.isOpenCancelled(pending)) {
+        this.releaseOpenTextHold()
+        return false
+      }
+      // OPENPROF: record the true end of `db.read` before framing / idle waits.
+      this._openFileProfiler.noteReadEnd(
+        (pending?.view ?? this.context.view) as unknown as AcTrView2d
+      )
+      const recovered = this.onAfterOpenDocument(
+        isSuccess,
+        options,
+        operationId
+      )
+      if (!isSuccess && created && !recovered) {
+        await this.closeFailedOpenSession(openingDoc)
       }
       return isSuccess
     } catch (error) {
+      this.failOpenScene('setup', error)
       this._openFileProfiler.cancel()
+      this.releaseOpenTextHold()
       if (created) {
-        await this.closeFailedOpenSession()
+        await this.closeFailedOpenSession(openingDoc)
       }
       throw error
     }
@@ -1556,6 +1799,9 @@ export class AcApDocManager {
    * This method loads a document from the provided file content (binary data).
    * When the current drawing is a reusable Untitled, it is replaced; otherwise
    * a new document session is created and activated.
+   * Overlapping document opens are queued until the preceding initial scene
+   * becomes ready, fails, or is cancelled. The returned read result may
+   * resolve before the corresponding initial-scene event.
    *
    * @param fileName - The name of the file being opened (used for format detection)
    * @param content - The file content
@@ -1575,26 +1821,54 @@ export class AcApDocManager {
     options: AcApOpenDatabaseOptions,
     view?: AcTrView2d
   ) {
+    return this.enqueueOpen(() =>
+      this.openDocumentNow(fileName, content, options, view)
+    )
+  }
+
+  private async openDocumentNow(
+    fileName: string,
+    content: ArrayBuffer,
+    options: AcApOpenDatabaseOptions,
+    view?: AcTrView2d
+  ) {
     options = this.setOptions(options)
     const created = await this.ensureOpenSession(view)
     this.beginOpenProgress()
-    this.onBeforeOpenDocument(options, !created)
+    const openingDoc = this.context.doc
     try {
-      await this._openFileProgress.beginOpen(this.context.doc.database)
-      const isSuccess = await this.context.doc.openDocument(
-        fileName,
-        content,
-        options
+      const operationId = this.onBeforeOpenDocument(options, !created)
+      const pending = this._pendingOpenScene
+      const doc = pending?.doc ?? this.context.doc
+      await this._openFileProgress.beginOpen(doc.database)
+      if (pending && this.isOpenCancelled(pending)) {
+        this.releaseOpenTextHold()
+        return false
+      }
+      const isSuccess = await doc.openDocument(fileName, content, options)
+      if (pending && this.isOpenCancelled(pending)) {
+        this.releaseOpenTextHold()
+        return false
+      }
+      // OPENPROF: record the true end of `db.read` before framing / idle waits.
+      this._openFileProfiler.noteReadEnd(
+        (pending?.view ?? this.context.view) as unknown as AcTrView2d
       )
-      this.onAfterOpenDocument(isSuccess, options)
-      if (!isSuccess && created) {
-        await this.closeFailedOpenSession()
+      const recovered = this.onAfterOpenDocument(
+        isSuccess,
+        options,
+        operationId
+      )
+      if (!isSuccess && created && !recovered) {
+        await this.closeFailedOpenSession(openingDoc)
       }
       return isSuccess
     } catch (error) {
+      this.failOpenScene('setup', error)
       this._openFileProfiler.cancel()
+      this.releaseOpenTextHold()
       if (created) {
-        await this.closeFailedOpenSession()
+        await this.closeFailedOpenSession(openingDoc)
       }
       throw error
     }
@@ -1839,6 +2113,9 @@ export class AcApDocManager {
    *
    * Loads `acadiso.dxf` into a new document session (or reuses the current
    * unused Untitled). The new drawing is presented as unsaved.
+   * Overlapping document opens are queued until the preceding initial scene
+   * becomes ready, fails, or is cancelled. The returned read result may
+   * resolve before the corresponding initial-scene event.
    *
    * @param options - Optional database opening options merged with write mode
    * @returns Promise that resolves to true if the document was successfully created
@@ -1849,30 +2126,87 @@ export class AcApDocManager {
    * ```
    */
   async newDocument(options?: AcApOpenDatabaseOptions) {
+    return this.enqueueOpen(() => this.newDocumentNow(options))
+  }
+
+  private async newDocumentNow(options?: AcApOpenDatabaseOptions) {
     const baseUrl = this.baseUrl.endsWith('/')
       ? this.baseUrl
       : `${this.baseUrl}/`
     const templateUrl = `${baseUrl}${DEFAULT_NEW_DRAWING_TEMPLATE}`
+    // Blank template has no text — keep blocking so editor defaults that set
+    // `textLoading: 'background'` do not arm hold/status for NEW.
     const openOptions = this.setOptions({
       ...options,
-      mode: AcEdOpenMode.Write
+      mode: AcEdOpenMode.Write,
+      textLoading: 'blocking'
     })
     const created = await this.ensureOpenSession()
     this.beginOpenProgress()
+    const openingDoc = this.context.doc
     // The blank template has no text. Eagerly loading the full font preset
     // (including the multi-MB CJK `simsun.woff`) made an empty drawing pay
     // seconds of parse CPU and tens of MB of heap for glyphs it never draws.
-    this.onBeforeOpenDocument(openOptions, !created, false)
-    await this._openFileProgress.beginOpen(this.context.doc.database)
-    const isSuccess = await this.context.doc.openUri(templateUrl, openOptions)
-    if (isSuccess) {
-      this.context.doc.resetNewDocumentIdentity()
+    try {
+      const operationId = this.onBeforeOpenDocument(
+        openOptions,
+        !created,
+        false
+      )
+      const pending = this._pendingOpenScene
+      const doc = pending?.doc ?? this.context.doc
+      await this._openFileProgress.beginOpen(doc.database)
+      if (pending && this.isOpenCancelled(pending)) {
+        this.releaseOpenTextHold()
+        return false
+      }
+      const isSuccess = await doc.openUri(templateUrl, openOptions)
+      if (pending && this.isOpenCancelled(pending)) {
+        this.releaseOpenTextHold()
+        return false
+      }
+      if (isSuccess) {
+        doc.resetNewDocumentIdentity()
+      }
+      const recovered = this.onAfterOpenDocument(
+        isSuccess,
+        openOptions,
+        operationId
+      )
+      if (!isSuccess && created && !recovered) {
+        await this.closeFailedOpenSession(openingDoc)
+      }
+      return isSuccess
+    } catch (error) {
+      this.failOpenScene('setup', error)
+      this._openFileProfiler.cancel()
+      this.releaseOpenTextHold()
+      if (created) {
+        await this.closeFailedOpenSession(openingDoc)
+      }
+      throw error
     }
-    this.onAfterOpenDocument(isSuccess, openOptions)
-    if (!isSuccess && created) {
-      await this.closeFailedOpenSession()
-    }
-    return isSuccess
+  }
+
+  private enqueueOpen<T>(open: () => Promise<T>): Promise<T> {
+    const result = this._openQueue.then(() => {
+      if (this._destroying) {
+        throw new Error('Cannot open a document after the viewer is destroyed')
+      }
+      return open()
+    })
+    // Wait for the open that just finished to settle its initial-scene promise
+    // (ready / failed / cancelled). Capture `pending` when `open()` resolves so
+    // a later open cannot steal the wait target; if nothing is pending the
+    // queue continues immediately.
+    this._openQueue = result.then(
+      async () => {
+        const pending = this._pendingOpenScene
+        if (pending) await pending.settled
+      },
+      () => undefined
+    )
+    return result
   }
 
   /**
@@ -2142,6 +2476,7 @@ export class AcApDocManager {
     addSystemCommand('join', 'join', new AcApJoinCmd())
     addSystemCommand('group', 'group', new AcApGroupCmd())
     addSystemCommand('-bsearch', '-bsearch', new AcApDashBSearchCmd())
+    addSystemCommand('-block', '-block', new AcApDashBlockCmd())
     addSystemCommand('-group', '-group', new AcApDashGroupCmd())
     addSystemCommand('groupedit', 'groupedit', new AcApGroupEditCmd())
     addSystemCommand('ungroup', 'ungroup', new AcApUngroupCmd())
@@ -2163,6 +2498,39 @@ export class AcApDocManager {
     addSystemCommand('imageattach', 'imageattach', new AcApImageAttachCmd())
     addSystemCommand('-insert', '-insert', new AcApInsertCmd())
     addSystemCommand('xattach', 'xattach', new AcApXAttachCmd())
+    addSystemCommand('clip', 'clip', new AcApClipCmd('clip'))
+    addSystemCommand('imageclip', 'imageclip', new AcApClipCmd('imageclip'))
+    addSystemCommand('xclip', 'xclip', new AcApXClipCmd())
+    addSystemCommand('refedit', 'refedit', new AcApRefEditCmd())
+    addSystemCommand('-refedit', '-refedit', new AcApRefEditCmd())
+    addSystemCommand('refclose', 'refclose', new AcApRefCloseCmd())
+    addSystemCommand(
+      'refclosesave',
+      'refclosesave',
+      new AcApRefCloseCmd('Save')
+    )
+    addSystemCommand(
+      'refclosediscard',
+      'refclosediscard',
+      new AcApRefCloseCmd('Discard')
+    )
+    addSystemCommand('refset', 'refset', new AcApRefSetCmd())
+    addSystemCommand('refsetadd', 'refsetadd', new AcApRefSetCmd('Add'))
+    addSystemCommand(
+      'refsetremove',
+      'refsetremove',
+      new AcApRefSetCmd('Remove')
+    )
+    addSystemCommand('-bedit', '-bedit', new AcApDashBEditCmd())
+    addSystemCommand('bsave', 'bsave', new AcApBSaveCmd())
+    addSystemCommand('bsaveas', 'bsaveas', new AcApBSaveAsCmd())
+    addSystemCommand('bclose', 'bclose', new AcApBCloseCmd())
+    addSystemCommand('bclosesave', 'bclosesave', new AcApBCloseCmd('Save'))
+    addSystemCommand(
+      'bclosediscard',
+      'bclosediscard',
+      new AcApBCloseCmd('Discard')
+    )
     addSystemCommand('-layer', '-layer', new AcApLayerCmd())
     addSystemCommand('laycur', 'laycur', new AcApLayerCurCmd())
     addSystemCommand('laydel', 'laydel', new AcApLayerDelCmd())
@@ -2211,6 +2579,9 @@ export class AcApDocManager {
     addSystemCommand('mirror', 'mirror', new AcApMirrorCmd())
     addSystemCommand('move', 'move', new AcApMoveCmd())
     addSystemCommand('offset', 'offset', new AcApOffsetCmd())
+    // Leaf import (not command barrel): avoids a CJS cycle that left
+    // AcApOptionsCmd undefined, and stays browser-safe (no require()).
+    addSystemCommand('options', 'options', new AcApOptionsCmd())
     addSystemCommand('rotate', 'rotate', new AcApRotateCmd())
     addSystemCommand('scale', 'scale', new AcApScaleCmd())
     // Leaf import (not command barrel): avoids a CJS cycle that left
@@ -2595,11 +2966,35 @@ export class AcApDocManager {
     options?: AcApOpenDatabaseOptions,
     replaceCurrent = true,
     preloadPresetFonts = true
-  ) {
-    this.events.documentToBeOpened.dispatch({
-      doc: this.context.doc,
-      mode: this.getDocumentEventMode(options)
+  ): number {
+    this.cancelOpenScene('superseded')
+    const operationId = this._openFileProgress.reset(this.context.doc.database)
+    const doc = this.context.doc
+    const view = this.openProgressView
+    let settle!: () => void
+    const settled = new Promise<void>(resolve => {
+      settle = resolve
     })
+    this._pendingOpenScene = {
+      doc,
+      database: doc.database,
+      view,
+      mode: this.getDocumentEventMode(options),
+      operationId,
+      geometryFailures: view.entityGeometryFailureCount,
+      abort: new AbortController(),
+      settled,
+      settle
+    }
+    try {
+      this.events.documentToBeOpened.dispatch({
+        doc: this.context.doc,
+        mode: this.getDocumentEventMode(options),
+        operationId
+      })
+    } catch (error) {
+      log.error('[AcApDocManager] Open-start listener failed:', error)
+    }
     if (replaceCurrent) {
       // Drop xref sessions first so their overlay ids are removed via unload.
       AcApXrefManager.instance.clearAll()
@@ -2624,6 +3019,15 @@ export class AcApDocManager {
     this._openFileProgress.setSeeThroughOverlay(
       options?.progressiveRendering ?? false
     )
+    // Progressive open already hides at CONVERSION END; do not also arm
+    // background-text status / hold (would mis-report linework as text).
+    const backgroundText =
+      options?.textLoading === 'background' && !options?.progressiveRendering
+    this.openProgressView.backgroundTextLoading = backgroundText
+    // Background text: keep text layout off the main thread until db.read
+    // has streamed every entity, so the first frame is not pushed out by text
+    // work once fonts arrive mid-read. Released in onAfterOpenDocument.
+    this.openProgressView.holdDeferredGeometry = backgroundText
     // Headless HTML export: convert off layers once, skip pick indexes, and
     // optionally skip cooperative yields that only matter for an interactive UI.
     this.openProgressView.convertInvisibleLayers =
@@ -2641,6 +3045,22 @@ export class AcApDocManager {
     }
     // OPENPROF: start stage timings before db.read / entity flush.
     this._openFileProfiler.begin(this.context.doc.database)
+    return operationId
+  }
+
+  /**
+   * Lets deferred text jobs held during `db.read` run
+   * ({@link AcTrView2d.holdDeferredGeometry}). Safe to call more than once.
+   *
+   * Prefer the explicit open canvas (or {@link _pendingOpenScene}) over
+   * {@link openProgressView}: in `textLoading: 'background'` the overlay can
+   * hide and clear {@link _openingSession} while `db.read` is still holding
+   * text, and a later `activateDocument` would make `openProgressView` point
+   * at a different canvas.
+   */
+  private releaseOpenTextHold(view?: AcTrView2d) {
+    const target = view ?? this._pendingOpenScene?.view ?? this.openProgressView
+    target.holdDeferredGeometry = false
   }
 
   /**
@@ -2662,8 +3082,15 @@ export class AcApDocManager {
    */
   protected onAfterOpenDocument(
     isSuccess: boolean,
-    options?: AcApOpenDatabaseOptions
+    options?: AcApOpenDatabaseOptions,
+    /**
+     * Open id captured from {@link onBeforeOpenDocument}. Must be passed by
+     * callers so overlapping opens keep correlating to their start event even
+     * after a later `reset()` advances the progress controller's current id.
+     */
+    operationId: number = this._openFileProgress.operationId
   ) {
+    this.releaseOpenTextHold()
     const recoveredPartialContent =
       !isSuccess && this.hasRecoverablePartialContent()
     if (isSuccess || recoveredPartialContent) {
@@ -2672,6 +3099,19 @@ export class AcApDocManager {
       session.doc.destroy()
       const doc = session.doc
       const db = doc.database
+      try {
+        this.events.documentRead.dispatch({
+          doc,
+          mode: this.getDocumentEventMode(options),
+          operationId,
+          recoveredPartialContent
+        })
+      } catch (error) {
+        // Protects post-read layout setup only. AcCmEventManager stops at the
+        // first throwing listener, so sibling documentRead listeners may still
+        // be skipped.
+        log.error('[AcApDocManager] Document read listener failed:', error)
+      }
       // Heal layout→BTR links before `$TILEMODE` sync / tab snapshot so paper
       // layouts with an empty blockTableRecordId (R14 LibreDWG) are visible and
       // selectable. setActiveLayout heals again (idempotent) before activate.
@@ -2693,9 +3133,10 @@ export class AcApDocManager {
         view.ensureLayoutEntitiesLoaded(modelSpaceIdForLoad)
       }
       view.syncDisplaySysVars(db)
-      this.events.documentActivated.dispatch({
+      this.notifyDocumentActivated({
         doc,
-        mode: this.getDocumentEventMode(options)
+        mode: this.getDocumentEventMode(options),
+        operationId
       })
 
       // View framing at document open time (see `openViewMode`). The same
@@ -2718,15 +3159,25 @@ export class AcApDocManager {
         acdbHostApplicationServices().layoutManager.getActiveLayout(db)
       const layoutLimits = activeLayout?.limits
       const openViewMode = this.resolveOpenViewMode(options)
-      view.setOpenViewMode(openViewMode)
+      const autoSavedViewFallback =
+        options?.openViewMode == null && openViewMode === AcApOpenViewMode.Saved
+      view.setOpenViewMode(openViewMode, autoSavedViewFallback)
 
       const progressiveRendering = options?.progressiveRendering ?? false
       let framedSynchronously = false
+      let savedModelViewBox: AcGeBox2d | undefined
+      let initialFraming = Promise.resolve()
+      const pending = this._pendingOpenScene
       const startExtentsFit = () => {
-        if (progressiveRendering) {
+        // Background text loading hands the canvas to the user before the
+        // final (text-aware) fit; track the fit so a pan/zoom by the user
+        // cancels it instead of being overridden when text lands.
+        if (progressiveRendering || options?.textLoading === 'background') {
           view.beginProgressiveOpenFit()
         }
-        view.zoomToFitDrawing()
+        initialFraming = new Promise<void>(resolve => {
+          view.zoomToFitDrawing(0, undefined, resolve, pending?.abort.signal)
+        })
         view.requestOpenLineworkFrame()
       }
 
@@ -2761,6 +3212,7 @@ export class AcApDocManager {
         if (activeModelViewBox) {
           view.zoomTo(activeModelViewBox)
           framedSynchronously = true
+          savedModelViewBox = activeModelViewBox
         } else {
           startExtentsFit()
         }
@@ -2781,11 +3233,19 @@ export class AcApDocManager {
       if (framedSynchronously) {
         AcApZoomCmd.rememberOriginalView(view, db.currentSpaceId)
       }
+      if (autoSavedViewFallback && savedModelViewBox) {
+        const savedBox = savedModelViewBox
+        initialFraming = new Promise<void>(resolve => {
+          view.validateAutoSavedModelView(savedBox, resolve)
+        })
+      }
       // R14 / remapped-handle opens can leave the active sheet with `isLoaded`
       // set but zero scene entities. After the open drain, force a BTR reload
       // and re-fit when the canvas would otherwise stay blank.
-      void view.waitUntilIdle(120_000).then(async idle => {
-        if (!idle) return
+      const layoutId = db.currentSpaceId
+      const layoutRepair = view.waitUntilIdle(120_000).then(async idle => {
+        if (!idle) return false
+        if (pending && !this.isOpenSceneCurrent(pending, layoutId)) return false
         const activeId = db.currentSpaceId
         const modelId = db.tables.blockTable.modelSpace.objectId
         const activeLayout = view.cadScene?.layouts.get(activeId)
@@ -2795,19 +3255,21 @@ export class AcApDocManager {
           for (const _ of dbBlock.newIterator()) dbEntityCount++
         }
         const sceneEmpty = !activeLayout || activeLayout.entityCount === 0
-        if (!(dbEntityCount > 0 && sceneEmpty)) return
+        if (!(dbEntityCount > 0 && sceneEmpty)) return true
 
         view.ensureLayoutEntitiesLoaded(activeId, { forceIfEmpty: true })
         if (modelId !== activeId) {
           view.ensureLayoutEntitiesLoaded(modelId, { forceIfEmpty: true })
         }
         const reloaded = await view.waitUntilIdle(60_000)
-        if (!reloaded) return
+        if (!reloaded) return false
+        if (pending && !this.isOpenSceneCurrent(pending, layoutId)) return false
         const box = view.getDrawingExtents()
         if (box) {
           view.zoomTo(box)
           AcApZoomCmd.rememberOriginalView(view, activeId)
         }
+        return true
       })
       // Headless multi-layout export: convert paper tabs the open stream did
       // not already claim. `ensureEntitiesConvertedForExport` waits for the
@@ -2830,10 +3292,224 @@ export class AcApDocManager {
       }
       // OPENPROF: db.read is done; wait for batchConvert to drain, then print.
       this._openFileProfiler.markReadCompleteAndScheduleReport(view)
+      if (pending && pending.doc === doc) {
+        void this.observeInitialScene(
+          pending,
+          layoutId,
+          recoveredPartialContent,
+          layoutRepair,
+          initialFraming
+        )
+      } else if (pending) {
+        // Keep the open queue moving when the pending scene no longer matches
+        // the document that just finished reading.
+        this.cancelOpenScene('view-changed')
+        void layoutRepair.catch(error => {
+          log.error('[AcApDocManager] Initial layout repair failed:', error)
+        })
+      } else {
+        void layoutRepair.catch(error => {
+          log.error('[AcApDocManager] Initial layout repair failed:', error)
+        })
+      }
     } else {
       this._openFileProfiler.cancel()
       this.openProgressView.endProgressiveOpenFit()
       this.regen()
+      this.failOpenScene('read')
+    }
+    return recoveredPartialContent
+  }
+
+  private notifyDocumentActivated(args: AcDbDocumentEventArgs): void {
+    try {
+      this.events.documentActivated.dispatch(args)
+    } catch (error) {
+      log.error('[AcApDocManager] Document activation listener failed:', error)
+    }
+  }
+
+  /**
+   * True while the pending open's document/view still own the databases that
+   * were being observed. Uses the view's bound database (not only
+   * {@link _activeSession}) so split-canvas opens are not cancelled just
+   * because another session remains the UI-active tab.
+   */
+  private isPendingOpenBound(pending: PendingOpenScene): boolean {
+    if (!this._sessions.some(session => session.doc === pending.doc)) {
+      return false
+    }
+    try {
+      return pending.view.renderer.context.database === pending.database
+    } catch {
+      return false
+    }
+  }
+
+  private isOpenCancelled(pending: PendingOpenScene): boolean {
+    if (pending.abort.signal.aborted) return true
+    if (!this.isPendingOpenBound(pending)) {
+      if (this._pendingOpenScene === pending) {
+        this.cancelOpenScene('view-changed')
+      }
+      return true
+    }
+    return false
+  }
+
+  private isOpenSceneCurrent(pending: PendingOpenScene, layoutId: string) {
+    return (
+      this._pendingOpenScene === pending &&
+      this.isPendingOpenBound(pending) &&
+      pending.view.activeLayoutBtrId === layoutId
+    )
+  }
+
+  private cancelOpenScene(reason: AcApOpenCancelledEventArgs['reason']): void {
+    const pending = this._pendingOpenScene
+    if (!pending) return
+    // Release on the pending canvas before dropping `_pendingOpenScene`, so
+    // `releaseOpenTextHold` cannot fall back to the wrong active view.
+    this.releaseOpenTextHold(pending.view)
+    this._pendingOpenScene = undefined
+    pending.abort.abort()
+    pending.settle()
+    try {
+      this.events.openCancelled.dispatch({
+        doc: pending.doc,
+        mode: pending.mode,
+        operationId: pending.operationId,
+        reason
+      })
+    } catch (error) {
+      log.error('[AcApDocManager] Open cancellation listener failed:', error)
+    }
+  }
+
+  private failOpenScene(
+    phase: AcApOpenFailedEventArgs['phase'],
+    error?: unknown
+  ): void {
+    const pending = this._pendingOpenScene
+    if (!pending) return
+    this.releaseOpenTextHold(pending.view)
+    this._pendingOpenScene = undefined
+    pending.abort.abort()
+    pending.settle()
+    try {
+      this.events.openFailed.dispatch({
+        doc: pending.doc,
+        mode: pending.mode,
+        operationId: pending.operationId,
+        phase,
+        error
+      })
+    } catch (listenerError) {
+      log.error('[AcApDocManager] Open failure listener failed:', listenerError)
+    }
+  }
+
+  private async observeInitialScene(
+    pending: PendingOpenScene,
+    layoutId: string,
+    recoveredPartialContent: boolean,
+    layoutRepair: Promise<boolean>,
+    initialFraming: Promise<void>
+  ): Promise<void> {
+    const watch = setInterval(() => {
+      if (
+        this._pendingOpenScene === pending &&
+        !this.isOpenSceneCurrent(pending, layoutId)
+      ) {
+        this.cancelOpenScene('view-changed')
+      }
+    }, 16)
+    try {
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      let onAbort: (() => void) | undefined
+      const repaired = await Promise.race([
+        Promise.all([layoutRepair, initialFraming]).then(([idle]) => idle),
+        new Promise<false>(resolve => {
+          onAbort = () => resolve(false)
+          pending.abort.signal.addEventListener('abort', onAbort, {
+            once: true
+          })
+          timeout = setTimeout(() => resolve(false), 120_000)
+        })
+      ]).finally(() => {
+        if (timeout) clearTimeout(timeout)
+        if (onAbort) pending.abort.signal.removeEventListener('abort', onAbort)
+      })
+      if (pending.abort.signal.aborted) return
+      if (!this.isOpenSceneCurrent(pending, layoutId)) {
+        this.cancelOpenScene('view-changed')
+        return
+      }
+      if (!repaired) {
+        this.failOpenScene('timeout')
+        return
+      }
+      const view = pending.view
+      const renderCount = view.sceneRenderCount
+      const renderFailures = view.sceneRenderFailureCount
+      const deadline = Date.now() + 120_000
+      // Hidden / unlaid-out hosts often keep width/height at 0. Fail quickly so
+      // the open queue is not blocked for the full readiness timeout.
+      const unusableCanvasDeadline = Date.now() + 5_000
+      let sawUsableCanvas = view.width > 0 && view.height > 0
+      view.isDirty = true
+      for (;;) {
+        if (pending.abort.signal.aborted) return
+        if (!this.isOpenSceneCurrent(pending, layoutId)) {
+          this.cancelOpenScene('view-changed')
+          return
+        }
+        if (view.sceneRenderFailureCount !== renderFailures) {
+          this.failOpenScene('render')
+          return
+        }
+        const usableCanvas = view.width > 0 && view.height > 0
+        if (usableCanvas) {
+          sawUsableCanvas = true
+        } else if (!sawUsableCanvas && Date.now() >= unusableCanvasDeadline) {
+          this.failOpenScene('timeout')
+          return
+        }
+        if (
+          view.sceneRenderCount > renderCount &&
+          !view.isProcessingEntities &&
+          !view.isDirty &&
+          usableCanvas
+        ) {
+          this._pendingOpenScene = undefined
+          pending.settle()
+          try {
+            this.events.initialSceneReady.dispatch({
+              doc: pending.doc,
+              mode: pending.mode,
+              operationId: pending.operationId,
+              recoveredPartialContent,
+              partialGeometry:
+                view.entityGeometryFailureCount > pending.geometryFailures
+            })
+          } catch (error) {
+            log.error('[AcApDocManager] Scene-ready listener failed:', error)
+          }
+          return
+        }
+        if (Date.now() >= deadline) {
+          this.failOpenScene('timeout')
+          return
+        }
+        await new Promise<void>(resolve => setTimeout(resolve, 16))
+      }
+    } catch (error) {
+      log.error('[AcApDocManager] Initial scene preparation failed:', error)
+      if (this._pendingOpenScene === pending) {
+        this.failOpenScene('setup', error)
+      }
+    } finally {
+      clearInterval(watch)
     }
   }
 
@@ -2889,10 +3565,10 @@ export class AcApDocManager {
   /**
    * Drops deprecated {@link AcApOpenDatabaseOptions.waitForTextGeometry}.
    *
-   * Both stages of progressive rendering — mid-open paints, and whether the
-   * open overlay waits for deferred text — are controlled by
-   * `progressiveRendering`. The old flag is stripped so it cannot be forwarded
-   * into `db.read`.
+   * Mid-open paints stay under `progressiveRendering`. Whether the open
+   * overlay waits for deferred text is now {@link AcApOpenDatabaseOptions.textLoading}
+   * (and progressive open already hides at CONVERSION END). The old flag is
+   * stripped so it cannot be forwarded into `db.read`.
    */
   private stripDeprecatedWaitForTextGeometry(options: AcApOpenDatabaseOptions) {
     if (options.waitForTextGeometry == null) {
@@ -2901,7 +3577,7 @@ export class AcApDocManager {
     delete options.waitForTextGeometry
     console.warn(
       '[AcApDocManager] Ignoring deprecated open option waitForTextGeometry; ' +
-        'both stages of progressive rendering are controlled by progressiveRendering.'
+        'use textLoading (and progressiveRendering for mid-open paints) instead.'
     )
   }
 
@@ -3263,11 +3939,11 @@ export class AcApDocManager {
   /**
    * Drops a session created for an open that failed before activation completed.
    */
-  private async closeFailedOpenSession() {
+  private async closeFailedOpenSession(doc: AcApDocument) {
     if (this._sessions.length <= 1) {
       return
     }
-    await this.closeDocument(this.curDocument)
+    await this.closeDocument(doc)
   }
 
   /**

@@ -1,6 +1,6 @@
 # CAD Simple Viewer Example
 
-A vanilla TypeScript demo that shows how to embed [`@mlightcad/cad-simple-viewer`](https://github.com/mlightcad/cad-viewer/tree/main/packages/cad-simple-viewer) in a web page: open DXF/DWG files, drive viewer commands from a small toolbar, and lazy-load HTML/PDF export plugins.
+A vanilla TypeScript demo that shows how to embed [`@mlightcad/cad-simple-viewer`](https://github.com/mlightcad/mlightcad/tree/main/packages/cad-simple-viewer) in a web page: open DXF/DWG files, drive viewer commands from a small toolbar, and lazy-load HTML/PDF export plugins.
 
 ## Features
 
@@ -78,6 +78,13 @@ Use the toolbar **Open** menu or the center **Open File** menu: **Sign in to One
 4. Restart the Vite dev server so env vars reload.
 
 Use **Sign in to Google Drive**, then **Open from Google Drive** (two separate clicks).
+
+### Mouse bindings
+
+Run the `OPTIONS` command and switch to the **Mouse bindings** tab to customize
+mouse gestures. To supply host defaults with `VITE_MOUSE_BINDINGS`, see the
+[editor demo's mouse-binding configuration](../cad-editor-demo/README.md#mouse-bindings).
+Saved preferences override host defaults; the mouse wheel remains zoom.
 
 ### Production
 

@@ -702,6 +702,56 @@ export default {
     zAxis: 'Z Ekseni',
     relativeTo: 'Göreli'
   },
+  blockDlg: {
+    title: 'Blok Tanımı',
+    name: 'Ad',
+    basePoint: 'Taban nokta',
+    objects: 'Nesneler',
+    behavior: 'Davranış',
+    settings: 'Ayarlar',
+    description: 'Açıklama',
+    specifyOnScreen: 'Ekranda belirt',
+    pickPoint: 'Nokta seç',
+    selectObjects: 'Nesneleri seç',
+    retain: 'Koru',
+    convert: 'Bloğa dönüştür',
+    delete: 'Sil',
+    annotative: 'Açıklamalı',
+    scaleUniformly: 'Düzgün ölçekle',
+    allowExploding: 'Patlatmaya izin ver',
+    blockUnit: 'Blok birimi',
+    noObjectsSelected: 'Hiçbir nesne seçilmedi',
+    objectsSelected: '{count} nesne seçildi',
+    promptBasePoint: 'Ekleme taban noktasını belirtin:',
+    promptSelectObjects: 'Nesneleri seçin:',
+    redefineConfirm: '"{name}" bloğu zaten var. Yeniden tanımlansın mı?',
+    yes: 'Evet',
+    no: 'Hayır',
+    error: {
+      nameEmpty: 'Bir blok adı girin.',
+      nameInvalid: '"{name}" geçerli bir blok adı değil.',
+      nameXref: '"{name}" dış referansı yeniden tanımlanamaz.',
+      noObjects: 'Blok tanımı için nesneleri seçin.',
+      circularRef: 'Bir blok kendine başvuru içeremez ("{name}").'
+    }
+  },
+  editBlockDlg: {
+    title: 'Blok Tanımını Düzenle',
+    blockToCreateOrEdit: 'Oluşturulacak veya düzenlenecek blok',
+    noPreview: 'Önizleme yok',
+    noDescription: 'Açıklama yok',
+    error: {
+      active: 'Blok Düzenleyici zaten açık.',
+      missing: '"{name}" bloğu bulunamadı.',
+      xref: '"{name}" dış referansı düzenlenemez.',
+      reserved: 'Ayrılmış veya anonim "{name}" bloğu düzenlenemez.',
+      invalid: 'Geçersiz blok adı "{name}".',
+      empty: 'Bir blok adı girin.',
+      locked: 'Blok Düzenleyici kilitli (BLOCKEDITLOCK).',
+      refedit:
+        'BEDIT kullanmadan önce yerinde başvuru düzenleme oturumunu kapatın.'
+    }
+  },
   classicGroupDlg: {
     title: 'Nesne Gruplama',
     groupName: 'Grup Adı',

@@ -24,6 +24,7 @@ export default {
     RadialDimension: 'Yarıçap Ölçülendirmesi',
     RasterImage: 'Raster Görüntü',
     Ray: 'Işın',
+    Region: 'Bölge',
     RotatedDimension: 'Döndürülmüş Ölçülendirme',
     Shape: 'Şekil',
     Spline: 'Spline',
@@ -47,6 +48,7 @@ export default {
     PolygonMesh: 'Çokgen Mesh',
     ProxyEntity: 'Proxy Varlık',
     Solid: 'Katı',
+    Surface: 'Yüzey',
     UnknownEntity: 'Bilinmeyen Varlık',
     Viewport: 'Görünüm Penceresi',
     Wipeout: 'Silme'
@@ -486,6 +488,7 @@ export default {
     doglegVectorZ: 'Dirsek Vektörü Z',
     ecsRotation: 'ECS Dönüşü',
     endWidth: 'Bitiş Genişliği',
+    extentsHeight: 'Kapsam Yüksekliği',
     extentsWidth: 'Kapsam Genişliği',
     faces: 'Yüzler',
     fieldLength: 'Alan Uzunluğu',

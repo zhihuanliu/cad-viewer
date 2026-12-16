@@ -33,7 +33,10 @@ import * as THREE from 'three'
 import type { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 
 import type { AcExHtmlExporterOptions } from './exportOptions.js'
-import { preloadDrawingFonts, setupExportTextRendering } from './nodeFontLoader.js'
+import {
+  preloadDrawingFonts,
+  setupExportTextRendering
+} from './nodeFontLoader.js'
 import { withWorkingDatabase } from './withWorkingDatabase.js'
 
 /** @internal Exported for unit tests. */
@@ -101,9 +104,34 @@ export async function convertDatabaseToSnapshot(
   const drawNoPlotLayers = options.drawNoPlotLayers === true
   return withWorkingDatabase(database, () =>
     withDrawNoPlotLayers(database, drawNoPlotLayers, () =>
-      convertOpenDatabaseToSnapshot(database, options)
+      withExportBatchGrowth(() =>
+        convertOpenDatabaseToSnapshot(database, options)
+      )
     )
   )
+}
+
+/**
+ * Batch buffer growth factor while converting. The viewer default (1.25x)
+ * keeps spare capacity low, but large text/hatch batches then re-copy about
+ * five times their final size while they grow. Export batches are dropped
+ * right after the snapshot, so trade that transient spare capacity for far
+ * less copying.
+ */
+const EXPORT_BATCH_GROWTH_FACTOR = 2
+
+/**
+ * Runs `fn` with {@link EXPORT_BATCH_GROWTH_FACTOR}, then restores the
+ * previous process-wide batch growth factor.
+ */
+async function withExportBatchGrowth<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = AcTrBatchedGroup.bufferGrowthFactor
+  AcTrBatchedGroup.bufferGrowthFactor = EXPORT_BATCH_GROWTH_FACTOR
+  try {
+    return await fn()
+  } finally {
+    AcTrBatchedGroup.bufferGrowthFactor = previous
+  }
 }
 
 async function convertOpenDatabaseToSnapshot(
@@ -119,11 +147,12 @@ async function convertOpenDatabaseToSnapshot(
   const tFonts = performance.now()
   // TEXT/MTEXT (and glyph linetypes) require an initialized main-thread
   // AcTrMTextRenderer plus a Node-capable FontLoader before worldDraw/asyncDraw.
-  await setupExportTextRendering({
+  const fonts = await setupExportTextRendering({
     fontsDir: options.fontsDir,
-    fontsUrl: options.fontsUrl
+    fontsUrl: options.fontsUrl,
+    fontsMode: options.fontsMode
   })
-  await preloadDrawingFonts(database)
+  await preloadDrawingFonts(database, fonts)
   const fontsMs = performance.now() - tFonts
 
   const renderer = AcTrRenderer.createForExport({ width, height })
@@ -235,6 +264,9 @@ async function convertOpenDatabaseToSnapshot(
   const tAsyncDraw = performance.now()
   await settlePendingDraws(pendingDraws, ASYNC_DRAW_CONCURRENCY)
   const asyncDrawMs = performance.now() - tAsyncDraw
+  // Faces requested while drawing (inline MText font changes, …) are not in
+  // the preload list; strict offline mode must not export without them.
+  fonts.assertFontsAvailable()
 
   // setupExportTextRendering disables mesh-glyph InstancedMesh; if that ever
   // changes, flush pending placements into layer groups before snapshot.
@@ -281,7 +313,9 @@ async function convertOpenDatabaseToSnapshot(
     exportLayouts,
     exportEmptyLayouts,
     initialView: options.initialView,
+    fitBox: options.fitBox,
     viewerMode: options.viewerMode ?? 'measure',
+    enable3DNavigation: options.enable3DNavigation === true,
     canvasAspectRatio: width / height
   })
   acexHtmlApplyBackground(snapshot, background, backgroundMode)
@@ -444,6 +478,13 @@ export function commitDrawnEntity(item: PendingDraw): void {
     // each one scales about the same insertion point.
     if (drawn.userData.annotationScale) {
       fragment.userData.annotationScale = drawn.userData.annotationScale
+    }
+    // Preserve XCLIP so BatchedGroup.addEntity can apply clippingPlanes /
+    // CPU truncation — without this, top-level spatial filters vanish when
+    // the INSERT is split into per-layer fragments (same as AcTrView2d
+    // handleGroup; nested clips on descendants still survive).
+    if (drawn.userData.spatialClip) {
+      fragment.userData.spatialClip = drawn.userData.spatialClip
     }
     for (let i = 0; i < objects.length; i++) {
       fragment.add(objects[i])

@@ -701,6 +701,55 @@ export default {
     zAxis: 'Z축',
     relativeTo: '기준'
   },
+  blockDlg: {
+    title: '블록 정의',
+    name: '이름',
+    basePoint: '기준점',
+    objects: '객체',
+    behavior: '동작',
+    settings: '설정',
+    description: '설명',
+    specifyOnScreen: '화면에서 지정',
+    pickPoint: '점 선택',
+    selectObjects: '객체 선택',
+    retain: '유지',
+    convert: '블록으로 변환',
+    delete: '삭제',
+    annotative: '주석',
+    scaleUniformly: '균일하게 축척',
+    allowExploding: '분해 허용',
+    blockUnit: '블록 단위',
+    noObjectsSelected: '선택한 객체가 없습니다',
+    objectsSelected: '객체 {count}개 선택됨',
+    promptBasePoint: '삽입 기준점 지정:',
+    promptSelectObjects: '객체 선택:',
+    redefineConfirm: '블록 "{name}"이(가) 이미 있습니다. 재정의하시겠습니까?',
+    yes: '예',
+    no: '아니오',
+    error: {
+      nameEmpty: '블록 이름을 입력하십시오.',
+      nameInvalid: '"{name}"은(는) 올바른 블록 이름이 아닙니다.',
+      nameXref: '외부 참조 "{name}"을(를) 재정의할 수 없습니다.',
+      noObjects: '블록 정의에 포함할 객체를 선택하십시오.',
+      circularRef: '블록은 자신에 대한 참조를 포함할 수 없습니다("{name}").'
+    }
+  },
+  editBlockDlg: {
+    title: '블록 정의 편집',
+    blockToCreateOrEdit: '작성 또는 편집할 블록',
+    noPreview: '미리 보기 없음',
+    noDescription: '설명 없음',
+    error: {
+      active: '블록 편집기가 이미 열려 있습니다.',
+      missing: '블록 "{name}"을(를) 찾을 수 없습니다.',
+      xref: '외부 참조 "{name}"을(를) 편집할 수 없습니다.',
+      reserved: '예약 또는 익명 블록 "{name}"을(를) 편집할 수 없습니다.',
+      invalid: '올바르지 않은 블록 이름 "{name}"입니다.',
+      empty: '블록 이름을 입력하십시오.',
+      locked: '블록 편집기가 잠겨 있습니다 (BLOCKEDITLOCK).',
+      refedit: 'BEDIT을 사용하기 전에 제자리 참조 편집 세션을 닫으십시오.'
+    }
+  },
   classicGroupDlg: {
     title: '객체 그룹',
     groupName: '그룹 이름',

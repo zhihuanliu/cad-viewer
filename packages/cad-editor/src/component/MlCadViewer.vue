@@ -84,13 +84,14 @@
  * import { MlCadViewer } from '@mlightcad/cad-editor'
  * ```
  *
- * @see {@link https://github.com/mlightcad/cad-viewer | Project Repository}
- * @see {@link https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-editor/src/component/MlCadViewer.vue | Source Code}
+ * @see {@link https://github.com/mlightcad/mlightcad | Project Repository}
+ * @see {@link https://github.com/mlightcad/mlightcad/blob/main/packages/cad-editor/src/component/MlCadViewer.vue | Source Code}
  */
 import {
   AcApDocManager,
   AcApOpenDatabaseOptions,
   AcApOpenViewMode,
+  AcApTextLoadingMode,
   AcEdMTextEditor,
   AcEdOpenMode,
   eventBus,
@@ -216,6 +217,15 @@ interface Props {
    */
   progressiveRendering?: boolean
   /**
+   * Whether the open overlay waits for text.
+   *
+   * `'background'` (default) hides the overlay once linework is drawn so the
+   * drawing can be panned and zoomed while text, which may still be waiting
+   * for font downloads, streams in (the status bar shows "Loading text").
+   * `'blocking'` keeps the overlay up until text is drawn too.
+   */
+  textLoading?: AcApTextLoadingMode
+  /**
    * @deprecated Ignored. Both stages of progressive rendering are controlled
    * by {@link progressiveRendering}. Kept so existing templates still compile.
    */
@@ -254,6 +264,7 @@ const props = withDefaults(defineProps<Props>(), {
   theme: 'dark',
   mode: AcEdOpenMode.Write,
   progressiveRendering: false,
+  textLoading: 'background',
   openViewMode: undefined,
   circleSides: ACDB_DRAW_CIRCLE_SIDES_DRAFT,
   paperSpaceBackground: ACGI_PAPER_SPACE_BACKGROUND
@@ -264,6 +275,7 @@ const buildOpenOptions = (): AcApOpenDatabaseOptions => ({
   mode: props.mode,
   drawNoPlotLayers: props.drawNoPlotLayers,
   progressiveRendering: props.progressiveRendering,
+  textLoading: props.textLoading,
   circleSides: props.circleSides,
   sysVars: {
     paperbkcolor: layoutBackgroundColorFromRgb(props.paperSpaceBackground)
@@ -478,6 +490,7 @@ watch(
     props.mode,
     props.drawNoPlotLayers,
     props.progressiveRendering,
+    props.textLoading,
     props.openViewMode,
     props.circleSides,
     props.paperSpaceBackground

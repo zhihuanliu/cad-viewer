@@ -24,6 +24,7 @@ export default {
     RadialDimension: '반지름 치수',
     RasterImage: '래스터 이미지',
     Ray: '광선',
+    Region: '영역',
     RotatedDimension: '회전된 치수',
     Shape: '모양',
     Spline: '스플라인',
@@ -47,6 +48,7 @@ export default {
     PolygonMesh: '폴리곤 메쉬',
     ProxyEntity: '프록시 객체',
     Solid: '솔리드',
+    Surface: '표면',
     UnknownEntity: '알 수 없는 객체',
     Viewport: '뷰포트',
     Wipeout: '와이프아웃'
@@ -486,6 +488,7 @@ export default {
     doglegVectorZ: '도그레그 벡터 Z',
     ecsRotation: 'ECS 회전',
     endWidth: '끝 폭',
+    extentsHeight: '범위 높이',
     extentsWidth: '범위 폭',
     faces: '면',
     fieldLength: '필드 길이',

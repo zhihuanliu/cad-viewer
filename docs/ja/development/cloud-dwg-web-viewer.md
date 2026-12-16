@@ -6,7 +6,7 @@ title: "クラウド DWG Web ビューアの構築"
 
 この記事では、`@mlightcad/cad-html-plugin` の**マルチファイル ACEX パッケージ**のエクスポート機能を使用して、DWG/DXF 図面をサーバー側（またはビルドプロセス中）に直接ホスティング可能な静的リソースに変換する方法を紹介します。ユーザーは Web ページを開くだけで図面を表示でき、ブラウザーで図面を解析したりジオメトリをテッセレーションしたりする必要はありません。
 
-形式自体の詳細（マニフェストのフィールド、ACEC/ACEO のバイナリエンコーディングなど）については、[acex-package-format.md](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-html-plugin/docs/acex-package-format.md)を参照してください。この記事は、**この形式を使用してクラウドベースの図面ビューアを構築する方法**のみに焦点を当てています。
+形式自体の詳細（マニフェストのフィールド、ACEC/ACEO のバイナリエンコーディングなど）については、[acex-package-format.md](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-html-plugin/docs/acex-package-format.md)を参照してください。この記事は、**この形式を使用してクラウドベースの図面ビューアを構築する方法**のみに焦点を当てています。
 
 ---
 
@@ -54,7 +54,7 @@ Access stage (every time):   Browser only needs to fetch → gunzip → render d
 
 この**プリレンダリング + 静的ホスティング**のアプローチによる DWG Web 閲覧を実際に体験したい場合は、以下のオンラインデモを直接開くことができます。
 
-👉 [**DWG Web ビューアをオンラインで試す**](https://mlightcad.com/cad-viewer/self-contained-html/canteen-progressive/viewer.html)
+👉 [**DWG Web ビューアをオンラインで試す**](https://mlightcad.com/mlightcad/self-contained-html/canteen-progressive/viewer.html)
 
 このデモは、この記事で説明するプリレンダリングのアプローチを使用しています。DWG 図面は公開前にすでに解析され、ジオメトリがテッセレーションされています。ユーザーが Web ページを開くとき、元の DWG ファイルを再度解析する必要はなく、ビューアは事前に生成された表示データを直接読み込みます。
 
@@ -90,13 +90,15 @@ my-drawing/
 
 ビューアランタイムはすでに `viewer.html` にインライン化されているため、ディレクトリには**追加の JavaScript 依存関係は含まれません**。機能には、選択 / パン / ズーム（範囲、ウィンドウ、元のビュー）、レイヤパネル、レイアウト切り替え、計測、マークアップ（Design Review マークアップ）、オブジェクトスナップ、および中国語 / 英語 / チェコ語 / トルコ語の組み込み多言語インターフェースが含まれます。
 
+親 Web アプリから `postMessage` でこのビューアを操作する（画層、ツール、テーマなど）場合は、`hostBridge` 付きでエクスポートし、[HTML ビューア ホストブリッジ](./html-viewer-host-bridge) に従ってください。
+
 ---
 
 ## 3. マルチパッケージを生成する 3 つの方法
 
 ### 方法 1：cad-viewer Web アプリから手動でエクスポートする（たまのエクスポートに適している）
 
-* [cad-viewer](https://mlightcad.com/cad-viewer/) で図面を開き、`chtml` コマンドを実行してエクスポートダイアログを開き、エクスポート形式として**「マルチファイルパッケージ（ZIP）」**を選択します。
+* [cad-viewer](https://mlightcad.com/mlightcad/cad-editor/) で図面を開き、`chtml` コマンドを実行してエクスポートダイアログを開き、エクスポート形式として**「マルチファイルパッケージ（ZIP）」**を選択します。
 * またはコマンドラインで `-chtml` を実行してプロンプトに答え、形式として **Multi** を選択します。
 
 ```text
@@ -118,19 +120,22 @@ npm install -D @mlightcad/cad-simple-viewer-cli
 npx playwright install chromium
 ```
 
-エクスポートには、`-chtml` のプロンプト（`Single/Multi`、`Yes/No`、`Black/White/Space`、`Extents/Current`、`Measure/View`）に 1 行ずつ答える `.scr` スクリプトが必要です。CLI パッケージにはすぐに使える `examples/export-html-multi.scr` が含まれています（npm インストール後は `node_modules/@mlightcad/cad-simple-viewer-cli/examples/` に、リポジトリ内では [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr) にあります）。
+エクスポートには、`-chtml` のプロンプト（`Single/Multi`、`Yes/No`、`Black/White/Space`、`Extents/Current`、`Measure/View`）に 1 行ずつ答える `.scr` スクリプトが必要です。CLI パッケージにはすぐに使える `examples/export-html-multi.scr` が含まれています（npm インストール後は `node_modules/@mlightcad/cad-simple-viewer-cli/examples/` に、リポジトリ内では [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr) にあります）。
 
 ```text
 ; Export a multi-file ACEX package (zip)
-; Prompt order: export format / hidden layers / layouts / background /
-; initial view / viewer mode / chunk size MiB / compress chunks
+; Prompt order: export format / hidden layers / layouts / empty layouts /
+; background / initial view / viewer mode / 3D navigation /
+; chunk size MiB / compress chunks
 -chtml
 Multi
 Yes
 Yes
+No
 Black
 Extents
 Measure
+No
 2
 Yes
 quit
@@ -180,7 +185,7 @@ await new AcApHtmlConvertor({ viewerRuntimeUrl: './viewer-runtime.iife.js' })
   })
 ```
 
-低レベルの API（パッケージを自分で組み立て、ディスクに書き込むかアップロードするかを決定）。**これらの `acexHtml*` / `AcExHtml*` 名は 1.8.0 以降で適用されます**。1.7.x では `buildAcExPackage`、`zipAcExPackageFiles`、`unzipAcExPackageFiles` などが対応します（[アップグレードガイド](./upgrade-guide.md) を参照）：
+低レベルの API（パッケージを自分で組み立て、ディスクに書き込むかアップロードするかを決定）。**これらの `acexHtml*` / `AcExHtml*` 名は 1.8.0 以降で適用されます**。1.7.x では `buildAcExPackage`、`zipAcExPackageFiles`、`unzipAcExPackageFiles` などが対応します（[アップグレードガイド](./upgrade-notes.md) を参照）：
 
 ```typescript
 import {
@@ -280,6 +285,7 @@ npx serve .
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `exportFormat: 'multi'` | この記事で説明するアプローチ。`'single'` は自己完結型の単一ファイル HTML                                                                                                              |
 | `viewerMode`            | `'measure'`（既定）：計測、マークアップ、オブジェクトスナップを含み、`*.osnap.gz` データを生成。`'view'`：閲覧のみ（パン/ズーム/レイヤ）で、パッケージが小さくなり初回レンダリングが高速化 |
+| `enable3DNavigation`    | `false` (default): 2D-only offline viewer; `true` adds model-space orbit / ViewCube (still opens in 2D)                                                                                              |
 | `exportLayouts`         | `true`（既定）はペーパー空間のレイアウトをエクスポート。`false` はモデル空間のみをエクスポートし、ツールバーにレイアウト切り替えが表示されない                                                                    |
 | `exportInvisibleLayers` | `true`（既定）はオフ/フリーズされたレイヤもエクスポート。`false` は表示レイヤのみをエクスポートし、パッケージが小さくなる                                                                                 |
 | `initialView`           | `'fit'`（既定、開いたときに図面を全体表示に合わせる）または `'current'`（エクスポート時のビュー位置を保持）                                                                           |

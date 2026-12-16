@@ -10,24 +10,25 @@
 MLightCAD je `první webová platforma pro prohlížení, porovnávání a úpravy DXF/DWG na světě, která běží zcela v prohlížeči a nevyžaduje žádné backendové služby`.
 Tím, že parsování DWG/DXF, zpracování geometrie a vykreslování probíhá přímo v prohlížeči, MLightCAD umožňuje skutečné bezserverové prohlížení a úpravy CAD — ideální pro cloudové aplikace, offline použití a pracovní postupy citlivé na soukromí.
 
-MLightCAD není jen CAD prohlížeč, ale **CAD infrastruktura běžící nativně v prohlížeči**. Na jednom jádru nabízí tři produkty připravené k použití:
+MLightCAD není jen CAD prohlížeč, ale **CAD infrastruktura běžící nativně v prohlížeči**. Na jednom jádru nabízí čtyři produkty připravené k použití:
 
 | Podprojekt | Zaměření | Balíček |
 | --- | --- | --- |
 | **CAD Viewer** | Prohlížení a revize: otevření DWG/DXF, posun, zoom, měření a poznámky; lze použít i jako SDK ve vlastním produktu | [`@mlightcad/cad-simple-viewer`](https://www.npmjs.com/package/@mlightcad/cad-simple-viewer) |
-| **CAD Diff Viewer** | Porovnání revizí výkresů: vedle sebe nebo překrytím — šedá beze změny, červená odstraněno, zelená přidáno; revizní obláčky z množin změn | [`@mlightcad/cad-diff-viewer`](https://github.com/mlightcad/cad-viewer/tree/main/packages/cad-diff-viewer) |
+| **CAD Diff Viewer** | Porovnání revizí výkresů: vedle sebe nebo překrytím — šedá beze změny, červená odstraněno, zelená přidáno; revizní obláčky z množin změn | [`@mlightcad/cad-diff-viewer`](https://www.npmjs.com/package/@mlightcad/cad-diff-viewer) |
 | **CAD Editor** | Úpravy a kreslení: nabídky, ribbon, příkazový řádek a stavový řádek ve stylu AutoCADu; otevřete výkres a upravujte geometrii přímo | [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) |
+| **CAD Flow** | AI pracovní postup pro výkresy: připojte DWG/DXF nebo obrázek výkresu a v konverzaci s agentem extrahujte popisová pole, kusovníky a kóty, obnovte upravitelný DXF z obrázku nebo exportujte do PDF / HTML / PNG | [`cad-flow`](https://github.com/mlightcad/mlightcad/tree/main/packages/cad-flow) |
 
-Všechny tři sdílejí stejný model entit, vykreslovací engine a sběrnici pluginů. UI, export a funkce AI se načítají podle potřeby, místo aby se implementovaly znovu — prohlížení, porovnávání a úpravy jsou různé formy jednoho CAD jádra, nikoli nesouvisející nástroje.
+Všechny čtyři sdílejí stejný model entit, vykreslovací engine a sběrnici pluginů. UI, export a funkce AI se načítají podle potřeby, místo aby se implementovaly znovu — prohlížení, porovnávání, úpravy a porozumění výkresům s AI jsou různé formy jednoho CAD jádra, nikoli nesouvisející nástroje.
 
 Navíc MLightCAD nabízí něco, co u jiného CAD softwaru jen zřídka najdete — **export jedním kliknutím do jediného samostatného souboru HTML**. Stažený soubor `.html` obsahuje snímek výkresu a lehké běhové prostředí prohlížeče, takže příjemci mohou v jakémkoli moderním prohlížeči otevírat, posouvat, přibližovat, přepínat vrstvy a měřit vzdálenosti **bez CAD aplikace, bez serveru a bez instalace**. Většina desktopových i webových CAD nástrojů umožňuje prohlížení pouze ve vlastním produktu; MLightCAD promění živý výkres v přenosný offline artefakt, který můžete poslat e-mailem, archivovat nebo umístit na statický souborový hosting — ideální pro sdílení s klienty, archivy pro compliance a izolovaná prostředí bez připojení k síti. Offline prohlížeč také spotřebovává výrazně méně paměti než tradiční desktopové nástroje při otevírání stejného výkresu (viz [porovnání paměti](#spotřeba-paměti-samostatného-html) níže).
 
 MLightCAD navíc podporuje **předrenderování na straně serveru**. Výkres se jednou zpracuje na serveru a klient pouze zobrazí předrenderovaný výsledek, aniž by znovu parsoval DWG/DXF nebo znovu sestavoval geometrii. Výrazně to snižuje spotřebu paměti na klientu a opakované otevření stejného výkresu je mnohem rychlejší — ideální pro prohlížení výkresů na mobilních zařízeních.
 
 - [**🌐 Domovská stránka**](https://mlightcad.com/)
-- **🌐 Živé demo**: [Netlify](https://mlightcad.netlify.app/) · [GitHub Pages](https://mlightcad.github.io/cad-viewer/)
-- **🌐 Dokumentace API**: [Read the Docs](https://cad-viewer.readthedocs.io/en/latest/) (verzovaná) · [MCP server](https://gitmcp.io/mlightcad/cad-viewer)
-- [**🌐 Wiki**](https://github.com/mlightcad/cad-viewer/wiki)
+- **🌐 Živé demo**: [Netlify](https://mlightcad.netlify.app/) · [GitHub Pages](https://mlightcad.github.io/mlightcad/)
+- **🌐 Dokumentace API**: [Read the Docs](https://cad-viewer.readthedocs.io/en/latest/) (verzovaná) · [MCP server](https://gitmcp.io/mlightcad/mlightcad)
+- [**🌐 Wiki**](https://github.com/mlightcad/mlightcad/wiki)
 - X (Twitter): [@mlightcad](https://x.com/mlightcad)
 - YouTube: [@mlightcad](https://www.youtube.com/@mlightcad)
 - Medium: [@mlightcad](https://medium.com/@mlightcad)
@@ -59,8 +60,8 @@ Oficiální desktopová aplikace:
 Oficiální ukázkové aplikace, které ukazují, jak integrovat MLightCAD do vlastního produktu:
 
 - [cad-simple-viewer-demo](https://github.com/mlightcad/cad-simple-viewer-example) — Minimální vanilla TypeScript host pro [`@mlightcad/cad-simple-viewer`](https://www.npmjs.com/package/@mlightcad/cad-simple-viewer): otevření lokálních nebo CDN DXF/DWG, ovládání příkazů malým toolbarem a líné načítání pluginů pro export HTML/PDF/SVG bez plného Vue UI.
-- [cad-editor-demo](https://github.com/mlightcad/cad-viewer-example) — Plnohodnotná Vue 3 aplikace na [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) s nabídkami, ribbonem, dialogy, příkazovým řádkem a stavovým řádkem ([živé demo](https://mlightcad.github.io/cad-viewer-example/)).
-- [cad-viewer-nextjs-demo](https://github.com/mlightcad/cad-viewer-nextjs-demo) — Next.js demo „CAD disk“: obnovitelné chunkované nahrávání DWG/DXF, seznam souborů v SQLite s náhledy a otevření výkresů buď **živým parsováním v prohlížeči** (`cad-simple-viewer`), nebo **serverovým ACEX prerenderem** (rychlejší otevření, méně paměti).
+- [cad-editor-demo](https://github.com/mlightcad/mlightcad-example) — Plnohodnotná Vue 3 aplikace na [`@mlightcad/cad-editor`](https://www.npmjs.com/package/@mlightcad/cad-editor) s nabídkami, ribbonem, dialogy, příkazovým řádkem a stavovým řádkem ([živé demo](https://mlightcad.github.io/cad-viewer-example/)).
+- [cad-viewer-nextjs-demo](https://github.com/mlightcad/mlightcad-nextjs-demo) — Next.js demo „CAD disk“: obnovitelné chunkované nahrávání DWG/DXF, seznam souborů v SQLite s náhledy a otevření výkresů buď **živým parsováním v prohlížeči** (`cad-simple-viewer`), nebo **serverovým ACEX prerenderem** (rychlejší otevření, méně paměti).
 
 ![MLightCAD Quick Demo](./assets/cad-viewer.gif)
 
@@ -71,14 +72,14 @@ Oficiální ukázkové aplikace, které ukazují, jak integrovat MLightCAD do vl
 - **Vyšší bezpečnost dat** — soubory nikdy neopustí vaše zařízení, zajištění úplného soukromí
 - **Snadná integrace** — není potřeba nastavení serveru ani backendové infrastruktury
 - Modulární architektura pro bezproblémovou integraci třetích stran
-- **Systém pluginů** — Rozšiřitelná architektura pluginů s oficiálními pluginy pro UI, AI asistenta a export do HTML/PDF/SVG; viz [průvodce systémem pluginů](https://mlightcad.com/cad-viewer/docs/cs/development/plugin-system.html)
+- **Systém pluginů** — Rozšiřitelná architektura pluginů s oficiálními pluginy pro UI, AI asistenta a export do HTML/PDF/SVG; viz [průvodce systémem pluginů](https://mlightcad.com/mlightcad/docs/cs/development/plugin-system.html)
 - **Mobilní rozložení a dotykové ovládání** — responzivní UI pro telefon/tablet a dotyková gesta (štípnutí pro zoom, posun jedním prstem, klepnutí pro výběr) vestavěná v `@mlightcad/cad-simple-viewer`, bez nutnosti samostatné mobilní aplikace
 - **Export do offline HTML** — export aktuálního výkresu jako jediného samostatného souboru `.html` s vloženým prohlížečem (posun/přiblížení, přizpůsobení zobrazení, vrstvy, měření vzdálenosti, UI EN/ZH). Otevírá se offline v jakémkoli prohlížeči; není vyžadována instance MLightCAD ani backend.
 - Offline i online editační pracovní postupy
 - 3D vykreslovací engine THREE.js s pokročilými optimalizačními technikami
 - Navrženo pro rozšiřitelnost a integraci s platformami jako CMS, Notion a WeChat
 
-- **Jasná vrstvená architektura** — model → vykreslování → pohled → UI / pluginy, kde nižší balíčky nikdy nezávisí na vyšších, plus samostatně nasaditelné headless exportéry a CLI; viz [přehled architektury](https://mlightcad.com/cad-viewer/docs/cs/development/architecture-overview.html)
+- **Jasná vrstvená architektura** — model → vykreslování → pohled → UI / pluginy, kde nižší balíčky nikdy nezávisí na vyšších, plus samostatně nasaditelné headless exportéry a CLI; viz [přehled architektury](https://mlightcad.com/mlightcad/docs/cs/development/architecture-overview.html)
 
 ## Možnosti AI
 
@@ -134,8 +135,8 @@ Podrobný návod a živé demo: [Embed DWG/DXF on Your Website Without Uploading
 ### Instalace
 
 ```bash
-git clone https://github.com/mlightcad/cad-viewer.git
-cd cad-viewer
+git clone https://github.com/mlightcad/mlightcad.git
+cd mlightcad
 pnpm install
 ```
 
@@ -170,7 +171,7 @@ pnpm preview:simple
 
 ## Jak používat
 
-Jste v MLightCAD noví? **[Uživatelská příručka](https://mlightcad.com/cad-viewer/docs/)** nabízí podrobné návody k rozhraní prohlížeče, ovládání na počítači i dotykových zařízeních a k nástrojům pro poznámky a měření.
+Jste v MLightCAD noví? **[Uživatelská příručka](https://mlightcad.com/mlightcad/docs/)** nabízí podrobné návody k rozhraní prohlížeče, ovládání na počítači i dotykových zařízeních a k nástrojům pro poznámky a měření.
 
 ### Ovládání v desktopovém prohlížeči
 - **Výběr**: levé tlačítko myši na entitách
@@ -230,7 +231,7 @@ Cílem MLightCAD je plnohodnotný, modulární a na frameworku nezávislý 2D CA
 
 Plán vývoje je veden ve Wiki. Zahrnuje platformní práci, která ještě probíhá (LOD vykreslování, pojmenované pohledy, vlastní entity atd.), i směry AI, na které se zaměřujeme (porozumění výkresům, automatizované revize, rozpoznávání naskenovaných výkresů, ověřitelné úpravy přirozeným jazykem atd.):
 
-→ **[Plán vývoje (Wiki)](https://github.com/mlightcad/cad-viewer/wiki/Roadmap)**
+→ **[Plán vývoje (Wiki)](https://github.com/mlightcad/mlightcad/wiki/Roadmap)**
 
 ## Přispívání
 

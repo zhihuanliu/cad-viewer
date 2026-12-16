@@ -420,6 +420,7 @@ export class AcTrMTextRenderer {
       layerName: string
       ownerId?: string
       visible?: boolean
+      sourceId?: string
     }
   ): number {
     if (!this.getMeshGlyphInstancing() || !meta.objectId) {
@@ -502,6 +503,17 @@ export class AcTrMTextRenderer {
   }
 
   /**
+   * Drops the InstancedMesh slots one drawable (`sourceId`) contributed to
+   * `objectId`, keeping sibling TEXT/MTEXT of the same INSERT or TABLE.
+   */
+  removeMeshGlyphSourceInstances(objectId: string, sourceId: string): boolean {
+    if (!this._meshGlyphInstancing || !objectId) {
+      return false
+    }
+    return this._meshGlyphBatch.removeBySourceId(objectId, sourceId)
+  }
+
+  /**
    * Selection/hover tint for scene-level mesh-glyph instances.
    * No-op when instancing is off or the entity has no glyph slots.
    */
@@ -514,6 +526,20 @@ export class AcTrMTextRenderer {
       return false
     }
     return this._meshGlyphBatch.setHighlightByObjectId(objectId, kind, enabled)
+  }
+
+  /**
+   * True when mesh-glyph instancing is active and this entity has glyph
+   * placements in the world batch (live slots or pending enqueue).
+   *
+   * {@link AcTrBatchedGroup} uses this so MTEXT canvas masks are not tinted
+   * when the only highlightable geometry lives outside entity batch slots.
+   */
+  hasMeshGlyphSlots(objectId: string): boolean {
+    if (!this.getMeshGlyphInstancing() || !objectId) {
+      return false
+    }
+    return this._meshGlyphBatch.hasObjectId(objectId)
   }
 
   /**

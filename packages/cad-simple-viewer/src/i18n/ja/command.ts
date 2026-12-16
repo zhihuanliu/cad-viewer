@@ -10,6 +10,9 @@ export default {
     about: {
       description: 'mlightcad に関する情報を表示します'
     },
+    options: {
+      description: 'プログラムの設定をカスタマイズします'
+    },
     acadver: {
       description:
         '図面データベースのバージョン識別子を保存します (読み込み専用)'
@@ -158,6 +161,9 @@ export default {
     comparetolerance: {
       description: '2 つの図面を比較するときの小数点以下の許容差を設定します'
     },
+    ctab: {
+      description: '現在のモデル タブまたはレイアウト タブの名前を格納します'
+    },
     copy: {
       description: '選択したオブジェクトを新しい位置に複写します',
       prompt: 'オブジェクトを選択'
@@ -170,6 +176,9 @@ export default {
     copyclip: {
       description: '選択したオブジェクトをクリップボードにコピー',
       prompt: 'オブジェクトを選択'
+    },
+    cursorsize: {
+      description: '画面サイズに対する十字カーソルのサイズ（パーセント）を設定します'
     },
     cutclip: {
       description:
@@ -280,6 +289,15 @@ export default {
       description:
         'グループ選択がオンでグループ メンバが選択されているときのグリップ表示をコントロールします'
     },
+    block: {
+      description: '選択したオブジェクトからブロック定義を作成します',
+      prompt: 'オブジェクトを選択'
+    },
+    '-block': {
+      description:
+        '選択したオブジェクトからブロック定義を作成します（コマンドライン）',
+      prompt: 'オブジェクトを選択'
+    },
     '-bsearch': {
       description:
         '同一のジオメトリを検索してブロックに変換します（コマンドライン）',
@@ -321,6 +339,71 @@ export default {
     xattach: {
       description:
         'DWG または DXF 図面を外部参照として現在の図面にアタッチします'
+    },
+    clip: {
+      description:
+        '選択したイメージ、ブロック、または外部参照を指定した境界でクリップします',
+      prompt: 'オブジェクトを選択'
+    },
+    imageclip: {
+      description: '選択したイメージの表示を指定した境界でクリップします',
+      prompt: 'オブジェクトを選択'
+    },
+    xclip: {
+      description:
+        '選択した外部参照またはブロック参照の表示を指定した境界でクリップします',
+      prompt: 'オブジェクトを選択'
+    },
+    refedit: {
+      description: '現在の図面内でブロック定義を直接編集します',
+      prompt: '参照を選択'
+    },
+    '-refedit': {
+      description:
+        '現在の図面内でブロック定義を直接編集します（コマンド ライン）',
+      prompt: '参照を選択'
+    },
+    refclose: {
+      description: 'その場参照編集中に行った変更を保存するか破棄します'
+    },
+    refclosesave: {
+      description: 'その場参照編集中に行った変更を保存して戻します'
+    },
+    refclosediscard: {
+      description: 'その場参照編集中に行った変更を破棄します'
+    },
+    refset: {
+      description:
+        'その場参照編集の作業セットにオブジェクトを追加または削除します'
+    },
+    refsetadd: {
+      description: 'その場参照編集の作業セットにオブジェクトを追加します'
+    },
+    refsetremove: {
+      description: 'その場参照編集の作業セットからオブジェクトを削除します'
+    },
+    bedit: {
+      description: 'ブロック定義をブロック エディタで開きます'
+    },
+    '-bedit': {
+      description:
+        'ブロック定義をブロック エディタで開きます（コマンド ライン）'
+    },
+    bsave: {
+      description: 'ブロック エディタで現在のブロック定義を保存します'
+    },
+    bsaveas: {
+      description:
+        '現在のブロック定義のコピーを新しい名前で保存します'
+    },
+    bclose: {
+      description: 'ブロック エディタを閉じます'
+    },
+    bclosesave: {
+      description: '変更を保存してブロック エディタを閉じます'
+    },
+    bclosediscard: {
+      description: '変更を破棄してブロック エディタを閉じます'
     },
     gripcolor: {
       description:
@@ -391,6 +474,15 @@ export default {
     hpislanddetection: {
       description:
         '新しく作成するハッチング境界内の島の処理方法をコントロールします'
+    },
+    hpislanddetectionmode: {
+      description: '新しいハッチング内の島を検出するかどうかをコントロールします'
+    },
+    hporigin: {
+      description: '既定のハッチング パターン原点を設定します'
+    },
+    hporiginmode: {
+      description: '既定のハッチング原点の決定方法をコントロールします'
     },
     hplayer: {
       description: '新しく作成するハッチングと塗り潰しの既定の画層を設定します'
@@ -538,6 +630,9 @@ export default {
     },
     modelbkcolor: {
       description: 'モデル空間の作図領域の背景色を設定します'
+    },
+    northdirection: {
+      description: 'WCS の Y 軸とグリッド北方向の間の角度を指定します'
     },
     leader: {
       description: '注釈とフィーチャを結ぶ引出線を作成します'
@@ -712,6 +807,10 @@ export default {
       description:
         'リボン パレットが開いているか閉じているかを示します（読み取り専用）'
     },
+    rollovertips: {
+      description:
+        'カーソルをオブジェクトの上に置いたときにロールオーバー ツールチップを表示するかどうかをコントロールします'
+    },
     markuptext: {
       description: '文字マークアップ ラベルを配置します'
     },
@@ -766,6 +865,12 @@ export default {
     },
     select: {
       description: 'オブジェクトを選択します'
+    },
+    selectioneffect: {
+      description: 'オブジェクトを選択したときに使用する表示効果をコントロールします'
+    },
+    selectioneffectcolor: {
+      description: '光る選択ハイライトの色を設定します'
     },
     shortcutmenu: {
       description:

@@ -699,6 +699,55 @@ export default {
     zAxis: 'Z 轴',
     relativeTo: '相对于'
   },
+  blockDlg: {
+    title: '块定义',
+    name: '名称',
+    basePoint: '基点',
+    objects: '对象',
+    behavior: '行为',
+    settings: '设置',
+    description: '说明',
+    specifyOnScreen: '在屏幕上指定',
+    pickPoint: '拾取点',
+    selectObjects: '选择对象',
+    retain: '保留',
+    convert: '转换为块',
+    delete: '删除',
+    annotative: '注释性',
+    scaleUniformly: '按统一比例缩放',
+    allowExploding: '允许分解',
+    blockUnit: '块单位',
+    noObjectsSelected: '未选择对象',
+    objectsSelected: '已选择 {count} 个对象',
+    promptBasePoint: '指定插入基点:',
+    promptSelectObjects: '选择对象:',
+    redefineConfirm: '块“{name}”已存在。是否重定义？',
+    yes: '是',
+    no: '否',
+    error: {
+      nameEmpty: '请输入块名。',
+      nameInvalid: '“{name}”不是有效的块名。',
+      nameXref: '无法重定义外部参照“{name}”。',
+      noObjects: '请选择要包含在块定义中的对象。',
+      circularRef: '块不能包含对自身的参照（“{name}”）。'
+    }
+  },
+  editBlockDlg: {
+    title: '编辑块定义',
+    blockToCreateOrEdit: '要创建或编辑的块',
+    noPreview: '无预览',
+    noDescription: '无说明',
+    error: {
+      active: '块编辑器已打开。',
+      missing: '未找到块“{name}”。',
+      xref: '无法编辑外部参照“{name}”。',
+      reserved: '无法编辑保留或匿名块“{name}”。',
+      invalid: '无效的块名“{name}”。',
+      empty: '请输入块名。',
+      locked: '块编辑器已锁定 (BLOCKEDITLOCK)。',
+      refedit: '使用 BEDIT 之前请先关闭在位参照编辑会话。'
+    }
+  },
   classicGroupDlg: {
     title: '对象编组',
     groupName: '编组名',

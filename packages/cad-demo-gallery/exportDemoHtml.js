@@ -5,6 +5,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync } from 'fflate'
 
+import { exportFileToHtml } from '@mlightcad/cad-html-exporter'
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '../..')
 const cliPath = path.resolve(
@@ -21,12 +23,45 @@ const multiScriptPath = path.resolve(
 )
 const outputDir = path.resolve(__dirname, './public/self-contained-html')
 const singleHtmlPath = path.join(outputDir, 'canteen.html')
+const bridgeHtmlPath = path.join(outputDir, 'canteen-bridge.html')
 const multiZipPath = path.join(outputDir, 'canteen.zip')
 const multiExtractDir = path.join(outputDir, 'canteen-progressive')
 const multiViewerPath = path.join(multiExtractDir, 'viewer.html')
-const dwgUrl =
+// Prefer GitHub raw for CI reliability — jsDelivr occasionally returns 403
+// for this binary (same fallback idea as nodeFontLoader fonts.json).
+const dwgUrls = [
+  'https://raw.githubusercontent.com/mlightcad/cad-data/main/data/canteen.dwg',
   'https://cdn.jsdelivr.net/gh/mlightcad/cad-data@main/data/canteen.dwg'
+]
 const dwgPath = path.join(outputDir, 'canteen.dwg')
+const hostBridgeParentOrigin = process.env.HOST_BRIDGE_PARENT_ORIGIN?.trim()
+
+/**
+ * Prefer a local cad-data font library so mesh text is baked even when the
+ * CDN is unreachable. Without this, failed font loads omit TEXT/MTEXT from
+ * the snapshot and the HTML still "succeeds" with blank labels.
+ */
+function resolveFontsDir() {
+  const fromEnv = process.env.CAD_FONTS_DIR?.trim()
+  if (fromEnv) {
+    const resolved = path.resolve(fromEnv)
+    if (fs.existsSync(resolved)) return resolved
+    console.warn(`CAD_FONTS_DIR not found: ${resolved}`)
+  }
+  const sibling = path.resolve(rootDir, '../cad-data')
+  if (fs.existsSync(path.join(sibling, 'fonts'))) return sibling
+  return undefined
+}
+
+const fontsDir = resolveFontsDir()
+if (fontsDir) {
+  console.log(`Using local fonts: ${fontsDir}`)
+} else {
+  console.warn(
+    'No local fontsDir (set CAD_FONTS_DIR or clone mlightcad/cad-data next to this repo). ' +
+      'Mesh text may be missing if CDN font downloads fail.'
+  )
+}
 
 if (!fs.existsSync(cliPath)) {
   console.error(
@@ -46,44 +81,66 @@ await fs.promises.mkdir(outputDir, { recursive: true })
 
 // Remove prior demo artifacts so the CLI does not write canteen-2.html / .zip
 // when the expected names already exist.
-for (const stale of [singleHtmlPath, multiZipPath, multiExtractDir]) {
+for (const stale of [
+  singleHtmlPath,
+  bridgeHtmlPath,
+  multiZipPath,
+  multiExtractDir
+]) {
   await fs.promises.rm(stale, { recursive: true, force: true })
 }
 
-if (!fs.existsSync(dwgPath)) {
-  console.log(`Downloading sample drawing from ${dwgUrl}`)
-  const response = await fetch(dwgUrl)
-  if (!response.ok) {
-    throw new Error(
-      `Failed to download canteen.dwg (${response.status} ${response.statusText})`
-    )
+async function downloadSampleDwg(destPath) {
+  const errors = []
+  for (const url of dwgUrls) {
+    console.log(`Downloading sample drawing from ${url}`)
+    try {
+      const response = await fetch(url)
+      if (!response.ok) {
+        errors.push(`${url} → ${response.status} ${response.statusText}`)
+        continue
+      }
+      const bytes = Buffer.from(await response.arrayBuffer())
+      if (bytes.length === 0) {
+        errors.push(`${url} → empty body`)
+        continue
+      }
+      await fs.promises.writeFile(destPath, bytes)
+      return
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      errors.push(`${url} → ${message}`)
+    }
   }
-  const bytes = Buffer.from(await response.arrayBuffer())
-  await fs.promises.writeFile(dwgPath, bytes)
+  throw new Error(`Failed to download canteen.dwg:\n  ${errors.join('\n  ')}`)
+}
+
+if (!fs.existsSync(dwgPath)) {
+  await downloadSampleDwg(dwgPath)
 }
 
 function runExport(scriptPath, label) {
   console.log(`${label}…`)
-  const { status, error } = spawnSync(
-    process.execPath,
-    [
-      cliPath,
-      '-i',
-      dwgPath,
-      '-s',
-      scriptPath,
-      '-o',
-      outputDir,
-      '--mode',
-      'read',
-      '--locale',
-      'en'
-    ],
-    {
-      stdio: 'inherit',
-      env: process.env
-    }
-  )
+  const args = [
+    cliPath,
+    '-i',
+    dwgPath,
+    '-s',
+    scriptPath,
+    '-o',
+    outputDir,
+    '--mode',
+    'read',
+    '--locale',
+    'en'
+  ]
+  if (fontsDir) {
+    args.push('--fonts-dir', fontsDir)
+  }
+  const { status, error } = spawnSync(process.execPath, args, {
+    stdio: 'inherit',
+    env: process.env
+  })
 
   if (error) {
     console.error(error)
@@ -156,3 +213,30 @@ if (!fs.existsSync(multiViewerPath)) {
   process.exit(1)
 }
 console.log(`Wrote ${multiViewerPath}`)
+
+if (!hostBridgeParentOrigin) {
+  console.error(
+    'HOST_BRIDGE_PARENT_ORIGIN is required for the host-bridge demo HTML.\n' +
+      '  CI / GitHub Pages: HOST_BRIDGE_PARENT_ORIGIN=https://mlightcad.com\n' +
+      '                    (github.io redirects there; browser origin is mlightcad.com)\n' +
+      '  Local serve:       HOST_BRIDGE_PARENT_ORIGIN=http://localhost:3000'
+  )
+  process.exit(1)
+}
+
+console.log(
+  `Exporting host-bridge HTML demo (parentOrigin=${hostBridgeParentOrigin})…`
+)
+await exportFileToHtml(dwgPath, bridgeHtmlPath, {
+  exportFormat: 'single',
+  viewerMode: 'measure',
+  title: 'Canteen (host bridge)',
+  hostBridge: { parentOrigin: hostBridgeParentOrigin },
+  ...(fontsDir ? { fontsDir } : {})
+})
+
+if (!fs.existsSync(bridgeHtmlPath)) {
+  console.error(`Expected output missing: ${bridgeHtmlPath}`)
+  process.exit(1)
+}
+console.log(`Wrote ${bridgeHtmlPath}`)

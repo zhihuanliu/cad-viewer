@@ -1,5 +1,81 @@
 # @mlightcad/cad-simple-viewer
 
+## 1.8.8
+
+### Patch Changes
+
+- feat: adds HTML host orbit camera positioning with world-to-clip reporting, and fixes the inline MTEXT/TEXT editor so layout matches the drawing (line spacing, widthFactor, annotative alignment, no spurious wrap). Sibling TABLE/INSERT text stays visible when one glyph rebuilds, and MCP keeps the opened drawing across headed/headless visible switches
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.8
+
+## 1.8.7
+
+### Patch Changes
+
+- feat: extends the HTML host bridge with 2D camera controls (set-camera, pan, fit-bounds), opt-in camera reporting with world-to-CSS transforms, and zoom-at for anchoring zoom on a CSS pixel. Also improves the MCP server setup guide and tool auto-triggering
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.7
+
+## 1.8.6
+
+### Patch Changes
+
+- fix: preserves INSERT XCLIP on headless HTML multi-layer fragments and hardens nested clip draws under block-line coalesce, and fixes PDF Zoom Smart so a denser far stray island no longer wins over the spatially larger site when count and weight disagree. Also frames Smart/Extents from painted draw-op bounds and bumps data-model / libredwg-converter to 1.16.21 / 3.16.21
+- Updated dependencies [5c5cafe]
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.6
+
+## 1.8.5
+
+### Patch Changes
+
+- 4693cf2: Speed up opening large drawings: text no longer waits for the whole preset font group (only for the fonts its styles use, plus fallback fonts when it has characters they do not cover). New open option `textLoading: 'blocking' | 'background'`; with `'background'` the open overlay hides once linework is drawn and text streams in afterwards, reported on the new `open-text-loading` event. In that mode text layout also waits until the drawing has been read, so it no longer delays the first frame. Blocks containing text now draw their linework right away instead of waiting for their text's fonts. `MlCadViewer` defaults to `'background'` and shows "Loading text" in the status bar. The CLI gains `--cpu-profile`, `--user-data-dir`, `--fonts-dir`, `--network` and `--open-profile` for open-time benchmarking.
+- 7bbef76: Add AutoCAD-compatible CLIP / IMAGECLIP: crop images with On/Off/Delete/New boundary (rectangular, polygonal, select polyline, invert), and route CLIP on block/xref inserts to the existing XCLIP flow.
+- 309586f: Expose HTML host navigation, chrome, background and zoom controls, and provide live-viewer ViewCube and shortcut action controls.
+- 36b4140: Fix shredded TrueType mesh-glyph text on large-coordinate drawings by bucketing InstancedMeshes into spatial cells, isolating shared unit-glyph geometry/materials per mesh, pruning orphan meshes on TEXT/MTEXT rebuild, and rescheduling the mesh-glyph flush when convert work is still draining.
+- 272fb0d: Fix PDF framing for XCLIP’d multi-sheet drawings: shrink INSERT page fit to the keep-interior clip window, keep Zoom Smart on clipped roots (not leaf clusters), and use PDF drawable Smart/Extents instead of the canvas fitBox so neighboring sheets stay on the page. Async IMAGE boxes rebase through the entity CTM so they do not inflate model-space framing.
+- feat: adds AutoCAD-compatible XCLIP, CLIP, and IMAGECLIP for block and image cropping, streams text after the open overlay with optional background loading, and exposes HTML host viewer and cursor controls. ViewCube hover matches AutoCAD’s face partitions, mesh-glyph batching stays stable on large drawings, and PDF Smart framing keeps XCLIP sheets and dominant clusters on page
+- a84dcd4: Import Three.js `Stats` with its exact `.js` file name so strict bundlers (for example the Angular esbuild builder) can resolve it without an alias, and lint against extensionless `three/examples` imports.
+- 90200c8: ViewCube hover highlighting now matches AutoCAD. Each face is split into the AutoCAD 3×3 partition: the face hotspot is the center rectangle inset by 20% of the face edge on every side, edge hotspots are narrow bands 20% deep that straddle the shared edge on both adjacent faces, and corner hotspots are 20% × 20% squares tucked into each face corner. Hovering a face, edge, or corner tints only its own region in translucent blue-gray instead of the whole face or a large triangle. Hit testing uses the same partition (corner > edge > face priority), so the face center is selectable again and edges/corners respond anywhere along their region.
+- 9d0bf5e: Add AutoCAD-compatible XCLIP for block references / xrefs: new boundary (rectangular, polygonal, select polyline, invert), ON/OFF/Delete/Polyline/Clipdepth prompts, WebGL spatial clipping (material planes + CPU truncation for fills/lines), and matching PDF path clipping. Bumps `@mlightcad/data-model` / `@mlightcad/libredwg-converter` to 1.16.18 / 3.16.18 for `AcDbSpatialFilter` support.
+- Updated dependencies [13187e9]
+- Updated dependencies [ea9cbf9]
+- Updated dependencies [36b4140]
+- Updated dependencies [272fb0d]
+- Updated dependencies
+- Updated dependencies [9d0bf5e]
+  - @mlightcad/three-renderer@1.8.5
+
+## 1.8.4
+
+### Patch Changes
+
+- 244afdb: Add `documentRead` with recovered-content status and per-open `operationId` correlation for live viewer opens.
+- a75e953: Add initialSceneReady / openFailed / openCancelled events, queue overlapping opens, and fail fast on zero-sized canvases.
+- feat: adds live viewer open lifecycle events with operationId correlation (documentRead, initialSceneReady, openFailed, openCancelled), queues overlapping opens, and fails fast on zero-sized canvases. Keeps MTEXT background masks readable under selection highlight, bumps data-model/libredwg/mtext stacks, and redesigns the editor demo landing with an options shell
+- Updated dependencies [b2f171c]
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.4
+
+## 1.8.3
+
+### Patch Changes
+
+- 4e2c380: Allow hosts to limit the simple viewer's built-in language picker without removing translations or restricting programmatic locale changes.
+- 24f7d02: Add configurable mouse bindings (`AcApSettings.mouseBindings`) for 2D selection/pan/confirm and 3D selection/pan/orbit/confirm, expose them in the Options dialog's Mouse bindings tab, and route selection, navigation, grips, and prompt confirmation through the configured buttons.
+- efa3d42: Add opt-in model-space 3D orbit and ViewCube navigation to exported HTML (`enable3DNavigation`, default off), with separate HTML mouse-binding settings and updated `-chtml` / CLI example scripts.
+- 1385327: Allow hosts to hide mlightcad branding on the open-file progress overlay via `openFileProgressShowBrand`.
+- 9736c9a: Add an Options dialog (`OPTIONS` / `OP`) for display and selection preferences, wire `SELECTIONEFFECTCOLOR` into selection highlight paint, and align `PICKBOX` / `CURSORSIZE` with AutoCAD semantics (including syncing cursor size from the document on open).
+- feat: adds an Options dialog for display, selection, and mouse bindings, plus HTML host bridge lifecycle signals and opt-in 3D navigation in exports. Open-file progress can hide branding, locale picker choices are host-configurable, and Layout PDF plot/margins are fixed. Speeds up HTML export asyncDraw and PDF group removals, restores frustum culling in the offline HTML viewer, and hardens mesh-glyph picking and runtime plugin import packaging
+- 44bc8ca: Preserve runtime plugin import directives in published bundles so consumer
+  bundlers leave plugin URLs for the browser to load.
+- b8c640e: Fall back to converted drawing extents when Write-mode Auto restores a model `*ACTIVE` view that lies entirely outside the drawing; explicit `Saved` still keeps off-screen views.
+- Updated dependencies [d03900c]
+- Updated dependencies [d48d6ce]
+- Updated dependencies [9736c9a]
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.3
+
 ## 1.8.2
 
 ### Patch Changes

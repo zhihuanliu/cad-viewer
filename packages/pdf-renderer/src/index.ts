@@ -32,6 +32,7 @@ export {
   COMPLEX_LTYPE_ABSOLUTE_ROTATION,
   COMPLEX_LTYPE_SHAPE,
   COMPLEX_LTYPE_TEXT,
+  AC_PDF_LINETYPE_DOT_LENGTH,
   isComplexLineType,
   isComplexShapeElement,
   isComplexTextElement,
@@ -55,5 +56,7 @@ export {
   mmPerDrawingUnit,
   mmToPdfPoints,
   PDF_MAX_PAGE_SIZE,
+  PDF_OVERFLOW_PAPER_LONG_MM,
+  PDF_OVERFLOW_PAPER_SHORT_MM,
   PDF_POINTS_PER_MM
 } from './AcPdfUnits.js'

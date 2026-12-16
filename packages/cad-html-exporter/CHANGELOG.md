@@ -1,5 +1,95 @@
 # @mlightcad/cad-html-exporter
 
+## 1.8.8
+
+### Patch Changes
+
+- feat: adds HTML host orbit camera positioning with world-to-clip reporting, and fixes the inline MTEXT/TEXT editor so layout matches the drawing (line spacing, widthFactor, annotative alignment, no spurious wrap). Sibling TABLE/INSERT text stays visible when one glyph rebuilds, and MCP keeps the opened drawing across headed/headless visible switches
+- Updated dependencies
+  - @mlightcad/cad-html-core@1.8.8
+  - @mlightcad/three-renderer@1.8.8
+
+## 1.8.7
+
+### Patch Changes
+
+- feat: extends the HTML host bridge with 2D camera controls (set-camera, pan, fit-bounds), opt-in camera reporting with world-to-CSS transforms, and zoom-at for anchoring zoom on a CSS pixel. Also improves the MCP server setup guide and tool auto-triggering
+- Updated dependencies
+  - @mlightcad/cad-html-core@1.8.7
+  - @mlightcad/three-renderer@1.8.7
+
+## 1.8.6
+
+### Patch Changes
+
+- 5c5cafe: Preserve INSERT XCLIP (`userData.spatialClip`) when the headless HTML exporter splits multi-layer block references into per-layer fragments, matching the live viewer so offline HTML applies spatial filters. Also harden nested XCLIP display-boundary draws under block-line coalesce: standalone primitive hooks for real line entities, and `addChild` skips coalesced stand-ins so older data-model builds do not crash.
+- fix: preserves INSERT XCLIP on headless HTML multi-layer fragments and hardens nested clip draws under block-line coalesce, and fixes PDF Zoom Smart so a denser far stray island no longer wins over the spatially larger site when count and weight disagree. Also frames Smart/Extents from painted draw-op bounds and bumps data-model / libredwg-converter to 1.16.21 / 3.16.21
+- Updated dependencies [5c5cafe]
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.6
+  - @mlightcad/cad-html-core@1.8.6
+
+## 1.8.5
+
+### Patch Changes
+
+- c0eea5b: Add an opt-in `fontsMode: 'strict-offline'` to the headless HTML exporter. It requires `fontsDir`, never makes a remote font request, and throws `AcExHtmlFontError` listing the missing or unreadable fonts the drawing needs. The default behaviour is unchanged.
+- feat: adds AutoCAD-compatible XCLIP, CLIP, and IMAGECLIP for block and image cropping, streams text after the open overlay with optional background loading, and exposes HTML host viewer and cursor controls. ViewCube hover matches AutoCAD’s face partitions, mesh-glyph batching stays stable on large drawings, and PDF Smart framing keeps XCLIP sheets and dominant clusters on page
+- Updated dependencies [13187e9]
+- Updated dependencies [309586f]
+- Updated dependencies [95325b2]
+- Updated dependencies [ea9cbf9]
+- Updated dependencies [36b4140]
+- Updated dependencies [272fb0d]
+- Updated dependencies
+- Updated dependencies [9d0bf5e]
+  - @mlightcad/three-renderer@1.8.5
+  - @mlightcad/cad-html-core@1.8.5
+
+## 1.8.4
+
+### Patch Changes
+
+- feat: adds live viewer open lifecycle events with operationId correlation (documentRead, initialSceneReady, openFailed, openCancelled), queues overlapping opens, and fails fast on zero-sized canvases. Keeps MTEXT background masks readable under selection highlight, bumps data-model/libredwg/mtext stacks, and redesigns the editor demo landing with an options shell
+- Updated dependencies [b2f171c]
+- Updated dependencies
+  - @mlightcad/three-renderer@1.8.4
+  - @mlightcad/cad-html-core@1.8.4
+
+## 1.8.3
+
+### Patch Changes
+
+- efa3d42: Add opt-in model-space 3D orbit and ViewCube navigation to exported HTML (`enable3DNavigation`, default off), with separate HTML mouse-binding settings and updated `-chtml` / CLI example scripts.
+- d03900c: Speed up HTML export's text-heavy phase (`asyncDraw`).
+
+  Batching no longer clones each leaf geometry before baking its transform: the
+  positions are transformed while they are copied, into a scratch buffer
+  (`AcTrBufferGeometryUtil.transformForAppend`), and for corrupt input still
+  drop non-finite primitives. Buffer regrowth copies only the packed extent,
+  and headless export opts into a 2x growth factor
+  (`AcTrBatchedGroup.bufferGrowthFactor`) instead of the memory-minded 1.25x.
+
+  On the MText side, repeated labels (block text under every INSERT, dimension
+  values, grid bubbles) now reuse one cached layout: `MText` caches the
+  anchored, placement-independent layout tree and only re-applies insertion
+  point and rotation. Cached geometry is copied by default; hosts that only read
+  it can opt into sharing. Output is byte-identical: on a 67k-entity drawing the
+  encoded geometry chunks match exactly with the cache disabled.
+
+  `asyncDraw` on the 问题五-2 test drawing drops from ~18 s to ~11 s, and on
+  问题五-1 from ~10 s to ~5 s.
+
+- feat: adds an Options dialog for display, selection, and mouse bindings, plus HTML host bridge lifecycle signals and opt-in 3D navigation in exports. Open-file progress can hide branding, locale picker choices are host-configurable, and Layout PDF plot/margins are fixed. Speeds up HTML export asyncDraw and PDF group removals, restores frustum culling in the offline HTML viewer, and hardens mesh-glyph picking and runtime plugin import packaging
+- Updated dependencies [efa3d42]
+- Updated dependencies [d03900c]
+- Updated dependencies [3f1c1c0]
+- Updated dependencies [d48d6ce]
+- Updated dependencies [9736c9a]
+- Updated dependencies
+  - @mlightcad/cad-html-core@1.8.3
+  - @mlightcad/three-renderer@1.8.3
+
 ## 1.8.2
 
 ### Patch Changes

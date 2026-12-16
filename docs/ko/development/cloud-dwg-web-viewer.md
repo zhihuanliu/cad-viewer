@@ -6,7 +6,7 @@ title: "클라우드 DWG 웹 뷰어 구축"
 
 이 문서는 `@mlightcad/cad-html-plugin`의 **다중 파일 ACEX 패키지** 내보내기 기능을 사용하여 DWG/DXF 도면을 서버 측(또는 빌드 과정)에서 바로 호스팅 가능한 정적 리소스로 변환하는 방법을 소개합니다. 그러면 사용자는 브라우저에서 도면을 파싱하거나 형상을 테셀레이션할 필요 없이 웹 페이지를 열어 도면을 볼 수 있습니다.
 
-형식 자체(매니페스트 필드, ACEC/ACEO 바이너리 인코딩 등)에 대한 자세한 내용은 [acex-package-format.md](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-html-plugin/docs/acex-package-format.md)를 참조하십시오. 이 문서는 **이 형식을 사용하여 클라우드 기반 도면 뷰어를 구축하는 방법**에만 초점을 맞춥니다.
+형식 자체(매니페스트 필드, ACEC/ACEO 바이너리 인코딩 등)에 대한 자세한 내용은 [acex-package-format.md](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-html-plugin/docs/acex-package-format.md)를 참조하십시오. 이 문서는 **이 형식을 사용하여 클라우드 기반 도면 뷰어를 구축하는 방법**에만 초점을 맞춥니다.
 
 ---
 
@@ -54,7 +54,7 @@ Access stage (every time):   Browser only needs to fetch → gunzip → render d
 
 DWG 웹 뷰잉에 대한 이 **사전 렌더링 + 정적 호스팅** 방식을 직접 체험해 보려면 아래 온라인 데모를 열어 보십시오:
 
-👉 [**DWG 웹 뷰어 온라인 체험**](https://mlightcad.com/cad-viewer/self-contained-html/canteen-progressive/viewer.html)
+👉 [**DWG 웹 뷰어 온라인 체험**](https://mlightcad.com/mlightcad/self-contained-html/canteen-progressive/viewer.html)
 
 이 데모는 이 문서에서 설명하는 사전 렌더링 방식을 사용합니다. DWG 도면은 게시 전에 이미 파싱되었고 형상이 테셀레이션되었습니다. 사용자가 웹 페이지를 열 때 원본 DWG 파일을 다시 파싱할 필요가 없으며, 뷰어가 미리 생성된 표시 데이터를 직접 로드합니다.
 
@@ -90,13 +90,15 @@ my-drawing/
 
 뷰어 런타임은 이미 `viewer.html`에 인라인되어 있으므로 디렉터리에 **추가 JavaScript 의존성이 없습니다**. 기능에는 선택 / 팬 / 줌(범위, 창, 원래 뷰), 레이어 패널, 레이아웃 전환, 측정, 마크업(Design Review 마크업), 객체 스냅, 그리고 중국어 / 영어 / 체코어 / 터키어 내장 다국어 인터페이스가 포함됩니다.
 
+부모 웹 앱에서 `postMessage`로 이 뷰어를 제어하려면(도면층, 도구, 테마 등) `hostBridge`로 내보낸 뒤 [HTML 뷰어 호스트 브리지](./html-viewer-host-bridge)를 따르세요.
+
 ---
 
 ## 3. 다중 패키지를 생성하는 세 가지 방법
 
 ### 방법 1: cad-viewer 웹 앱에서 수동 내보내기(간헐적 내보내기에 적합)
 
-* [cad-viewer](https://mlightcad.com/cad-viewer/)에서 도면을 열고 `chtml` 명령을 실행하여 내보내기 대화상자를 연 뒤, 내보내기 형식으로 **"Multi-file Package (ZIP)"**를 선택합니다;
+* [cad-viewer](https://mlightcad.com/mlightcad/cad-editor/)에서 도면을 열고 `chtml` 명령을 실행하여 내보내기 대화상자를 연 뒤, 내보내기 형식으로 **"Multi-file Package (ZIP)"**를 선택합니다;
 * 또는 명령줄에서 `-chtml`을 실행하고 프롬프트에 답하면서 형식으로 **Multi**를 선택합니다:
 
 ```text
@@ -118,19 +120,22 @@ npm install -D @mlightcad/cad-simple-viewer-cli
 npx playwright install chromium
 ```
 
-내보내기에는 `-chtml` 프롬프트에 한 줄씩 답하는 `.scr` 스크립트가 필요합니다(`Single/Multi`, `Yes/No`, `Black/White/Space`, `Extents/Current`, `Measure/View`). CLI 패키지에는 바로 사용 가능한 `examples/export-html-multi.scr`이 포함되어 있습니다(npm 설치 후에는 `node_modules/@mlightcad/cad-simple-viewer-cli/examples/`에, 저장소에서는 [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/cad-viewer/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr)에 위치):
+내보내기에는 `-chtml` 프롬프트에 한 줄씩 답하는 `.scr` 스크립트가 필요합니다(`Single/Multi`, `Yes/No`, `Black/White/Space`, `Extents/Current`, `Measure/View`). CLI 패키지에는 바로 사용 가능한 `examples/export-html-multi.scr`이 포함되어 있습니다(npm 설치 후에는 `node_modules/@mlightcad/cad-simple-viewer-cli/examples/`에, 저장소에서는 [`packages/cad-simple-viewer-cli/examples/`](https://github.com/mlightcad/mlightcad/blob/main/packages/cad-simple-viewer-cli/examples/export-html-multi.scr)에 위치):
 
 ```text
 ; Export a multi-file ACEX package (zip)
-; Prompt order: export format / hidden layers / layouts / background /
-; initial view / viewer mode / chunk size MiB / compress chunks
+; Prompt order: export format / hidden layers / layouts / empty layouts /
+; background / initial view / viewer mode / 3D navigation /
+; chunk size MiB / compress chunks
 -chtml
 Multi
 Yes
 Yes
+No
 Black
 Extents
 Measure
+No
 2
 Yes
 quit
@@ -180,7 +185,7 @@ await new AcApHtmlConvertor({ viewerRuntimeUrl: './viewer-runtime.iife.js' })
   })
 ```
 
-하위 수준 API(패키지를 직접 조립하고 디스크에 쓸지 업로드할지 결정). **이 `acexHtml*` / `AcExHtml*` 이름은 1.8.0부터 적용됩니다**. 1.7.x에서는 `buildAcExPackage`, `zipAcExPackageFiles`, `unzipAcExPackageFiles` 등이 해당합니다([업그레이드 가이드](./upgrade-guide.md) 참조):
+하위 수준 API(패키지를 직접 조립하고 디스크에 쓸지 업로드할지 결정). **이 `acexHtml*` / `AcExHtml*` 이름은 1.8.0부터 적용됩니다**. 1.7.x에서는 `buildAcExPackage`, `zipAcExPackageFiles`, `unzipAcExPackageFiles` 등이 해당합니다([업그레이드 가이드](./upgrade-notes.md) 참조):
 
 ```typescript
 import {
@@ -280,6 +285,7 @@ npx serve .
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `exportFormat: 'multi'` | 이 문서에서 설명하는 방식입니다. `'single'`은 자체 포함 단일 파일 HTML입니다                                                                                                                       |
 | `viewerMode`            | `'measure'`(기본값): 측정, 마크업, 객체 스냅을 포함하며 `*.osnap.gz` 데이터가 있습니다. `'view'`: 보기 전용(팬/줌/레이어)으로 패키지가 더 작고 초기 렌더링이 더 빠릅니다 |
+| `enable3DNavigation`    | `false` (default): 2D-only offline viewer; `true` adds model-space orbit / ViewCube (still opens in 2D)                                                                                              |
 | `exportLayouts`         | `true`(기본값)이면 도면 공간 레이아웃을 내보냅니다. `false`이면 모델 공간만 내보내며 툴바에 레이아웃 전환이 표시되지 않습니다                                                                      |
 | `exportInvisibleLayers` | `true`(기본값)이면 꺼진/동결된 레이어도 내보냅니다. `false`이면 보이는 레이어만 내보내 패키지가 더 작아집니다                                                                                        |
 | `initialView`           | `'fit'`(기본값, 열 때 도면을 전체 뷰에 맞춤) 또는 `'current'`(내보내기 시점의 뷰 위치 유지)                                                                                                         |
