@@ -41,6 +41,3 @@ Thumbs.db
 
 .nx/cache
 .nx/workspace-data
-
-# Locally supplied offline fonts
-/fonts/
