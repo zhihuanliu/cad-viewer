@@ -24,7 +24,7 @@ const editing = computed(() => s.editing)
 const hasHistory = computed(() => s.operations.length > 0)
 const showActions = computed(() => editing.value || hasHistory.value)
 const confirmDiscard = ref(false)
-const blocked = computed(() => s.busy || !!s.command)
+const blocked = computed(() => editor.blocked || s.busy || !!s.command)
 const extension = '.dxf'
 const copyName = (value: string) =>
   value.trim().replace(/\.dxf$/i, '') + extension
@@ -85,7 +85,7 @@ function save(finish = false) {
 async function panel(name: string) {
   if (document.fullscreenElement) await document.exitFullscreen()
   window.parent.postMessage(
-    { type: 'cad.panel', name, ...(name === 'ai' ? editor.snapshot() : {}) },
+    { type: 'cad.panel', name, ...(name === 'ai' ? await editor.share() : {}) },
     location.origin
   )
 }
@@ -203,7 +203,7 @@ function extra(key: string) {
   if (key === 'discard') confirmDiscard.value = true
   if (key === 'operations') drawer.value = 'operations'
   if (key === 'copy') open(key)
-  if (key === 'ai') void panel('ai')
+  if (key === 'ai') void panel('ai').catch(() => (s.status = t('stale')))
   if (key === 'history') history()
 }
 </script>
@@ -216,8 +216,21 @@ function extra(key: string) {
     :dir="locale === 'ar' ? 'rtl' : 'ltr'"
   >
     <div class="et-doc-row">
+      <template v-if="s.locked || s.sending">
+        <strong>{{ t('working') }}</strong>
+        <el-button v-if="s.own" @click="panel('stop')">{{
+          t('stop')
+        }}</el-button>
+      </template>
+      <el-button
+        v-else-if="!showActions"
+        data-action="share"
+        :disabled="blocked"
+        @click="extra('ai')"
+        >{{ t('modify') }}</el-button
+      >
       <button
-        v-if="!editing"
+        v-if="!editing || s.locked"
         class="et-file-switch"
         :title="s.title"
         @click="panel('files')"
@@ -273,13 +286,15 @@ function extra(key: string) {
         >
         <el-dropdown trigger="click" :disabled="blocked" @command="extra">
           <button class="et-icon" data-action="more" :aria-label="w('more')">
-            ▾
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2 4h8L6 9z" fill="currentColor" />
+            </svg>
           </button>
           <template #dropdown
             ><el-dropdown-menu>
-              <el-dropdown-item command="save" :disabled="!s.dirty"
-                >{{ t('save') }} · Ctrl+S</el-dropdown-item
-              >
+              <el-dropdown-item command="save" :disabled="!s.dirty">{{
+                t('save') + ' · Ctrl+S'
+              }}</el-dropdown-item>
               <el-dropdown-item
                 v-if="editing"
                 data-action="save-finish"
@@ -287,9 +302,9 @@ function extra(key: string) {
                 :disabled="!s.dirty"
                 >{{ t('saveFinish') }}</el-dropdown-item
               >
-              <el-dropdown-item command="copy" data-action="copy"
-                >{{ t('copy') }} · Ctrl+Shift+S</el-dropdown-item
-              >
+              <el-dropdown-item command="copy" data-action="copy">{{
+                t('copy') + ' · Ctrl+Shift+S'
+              }}</el-dropdown-item>
               <el-dropdown-item command="operations">{{
                 t('operations')
               }}</el-dropdown-item
@@ -322,6 +337,7 @@ function extra(key: string) {
         v-else
         type="primary"
         data-action="edit"
+        :disabled="blocked"
         :loading="s.busy"
         @click="editor.run(() => editor.enter())"
         >{{ t('edit') }}</el-button

@@ -20,9 +20,7 @@ import { callRoute, services } from './host-fixture.mjs'
 
 const home = await mkdtemp(join(tmpdir(), 'et-dsh-preview-'))
 process.env.DSH_HOME = home
-const { apply } = process.env.ET_DSH_TEST_FONT
-  ? await import('../dist/browser-test/index.js')
-  : await import('../dist/package/index.js')
+const { apply } = await import('../dist/browser-test/index.js')
 const sessionId = 'preview'
 const drawings = [
   {
@@ -507,8 +505,26 @@ try {
   await setHostLanguage('en')
   await viewer.getByRole('button', { name: 'Edit drawing' }).waitFor()
   await page.locator('iframe').evaluate(frame => (frame.width = '420'))
+  // A second tab has no draft yet. A locked source must already be read-only.
+  const sourceState = '**/drawings/source-state'
+  await page.route(sourceState, route =>
+    route.fulfill({ json: { locked: true } })
+  )
+  await documentBar
+    .locator('[data-action=edit]:disabled')
+    .waitFor({ timeout: 5000 })
+  await page.unroute(sourceState)
   await viewer.locator('.manual-toolbar [data-action=edit]').click()
   await viewer.locator('.manual-toolbar [data-action=save]').waitFor()
+  // Candidate polling can observe turn/end before the Viewer receives the unlock.
+  const lockState = '**/drawings/*/state?*'
+  await page.route(lockState, route =>
+    route.fulfill({ json: { locked: true, version: 1 } })
+  )
+  await documentBar
+    .locator('[data-action=finish]:disabled')
+    .waitFor({ timeout: 5000 })
+  await page.unroute(lockState)
   // 预览：打开底稿工作副本并应用改动。
   await page.evaluate(
     payload => {

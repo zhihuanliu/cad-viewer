@@ -15,6 +15,7 @@ export function snapshotContent(
   const ids = message.objectIds
   const payload: Record<string, unknown> = {
     type: 'cad-context/v1',
+    taskId: message.taskId,
     source: {
       sessionId,
       ...(source.workspace ? {} : { attachmentId: source.attachmentId }),
@@ -25,7 +26,7 @@ export function snapshotContent(
         ? 'dxf'
         : source.name.split('.').at(-1)!.toLowerCase(),
       ...(message.snapshotUrl ? { snapshotUrl: message.snapshotUrl } : {}),
-      ...(source.path ? { path: source.path } : {}),
+      ...(source.path && !message.taskId ? { path: source.path } : {}),
       ...(message.drawingId || source.drawingId
         ? { drawingId: message.drawingId ?? source.drawingId }
         : {}),

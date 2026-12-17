@@ -48,6 +48,7 @@
     "index.ts",
     "client.ts",
     "host/**/*.ts",
+    "worker/**/*.ts",
     "viewer/**/*.ts",
     "viewer/**/*.d.ts",
     "client/**/*.ts",

@@ -212,9 +212,11 @@ export function acapCommitProposal(
   const ids: string[] = []
   runEdit(db, label, () => {
     for (const group of groups) {
-      const result = applyChangeGroup(db, group)
-      if (result.error !== undefined) throw Error(result.error)
-      ids.push(...result.createdIds)
+      for (const op of group.ops) {
+        if (!acapValidOperation(op)) throw Error('Invalid operation')
+        const created = applyOp(db, op)
+        if (created) ids.push(created)
+      }
     }
   })
   return ids

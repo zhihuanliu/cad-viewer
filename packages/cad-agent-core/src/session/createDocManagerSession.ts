@@ -3,12 +3,14 @@ import type {
   CadSessionDocument,
   CadSessionView
 } from '@mlightcad/cad-script-core'
-import { AcApDocManager } from '@mlightcad/cad-simple-viewer'
+import {
+  AcApDocManager,
+  acapRunDatabaseEdit
+} from '@mlightcad/cad-simple-viewer'
 
 import { captureDrawingPreview } from '../preview/captureDrawingPreview.js'
 import { createViewerRedrawRasterHost } from '../preview/redrawRasterHost.js'
 import { acapNewDrawing } from './acapNewDrawing.js'
-import { viewerRunEdit } from './withViewerDefaults.js'
 
 /**
  * Session that reads {@link AcApDocManager.instance} on every call.
@@ -45,7 +47,7 @@ export function createDocManagerSession(): CadSession {
         return undefined
       }
     },
-    runEdit: viewerRunEdit,
+    runEdit: acapRunDatabaseEdit,
     newDrawing: options => acapNewDrawing(options),
     capturePreview: options => captureDrawingPreview(options),
     redrawRaster: createViewerRedrawRasterHost()

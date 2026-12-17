@@ -19,6 +19,7 @@ import type {
 } from './vault.js'
 import {
   acapReviewCandidate,
+  acapSourceDrawingId,
   acapTaskSnapshot,
   addCandidate,
   addTaskRef,
@@ -164,8 +165,11 @@ function isPathSegments(pathname: string, prefix: string) {
 }
 
 /** 注册全部 JSON API 路由,覆盖前缀注册与 Cordis 注销。 */
-export function registerApiRoutes(ctx: DshHostContext) {
-  for (const { kind, path, resource } of apiRoutes(ctx)) {
+export function registerApiRoutes(
+  ctx: DshHostContext,
+  turns?: import('./turns.js').AcApTurns
+) {
+  for (const { kind, path, resource } of apiRoutes(ctx, turns)) {
     const dispatch = async (
       request: Request,
       peer?: Peer
@@ -185,12 +189,47 @@ export function registerApiRoutes(ctx: DshHostContext) {
           (payload?.sessionId as string | undefined) ??
           url.searchParams.get('session') ??
           request.headers.get('x-cad-session')
-        const scope = await authorize(ctx, peer, sessionId, writing)
+        const scope = await authorize(
+          ctx,
+          peer,
+          sessionId,
+          writing && url.pathname !== '/et-dsh/drawings/source-state'
+        )
         return await inWorkspace(scope.workspaceId, async () => {
           await importLegacyWorkspace(scope.workspaceId, id =>
             workspaceOf(ctx, id)
           )
-          return resource(request, peer, payload)
+          const route = async () => resource(request, peer, payload)
+          const [prefix, kind, rawId, op] = url.pathname
+            .split('/')
+            .filter(Boolean)
+            .map(decodeURIComponent)
+          if (prefix !== 'et-dsh' || !turns) return route()
+          if (kind === 'drawings' && op === 'state' && !writing)
+            return json(200, await turns.status(rawId, scope.sessionId))
+          if (!writing || !payload) return route()
+          if (kind === 'drawings' && rawId === 'source-state' && !op) {
+            const source = payload.source as DrawingSource | undefined
+            const id =
+              decodeField(payload.versionDrawingId) ||
+              (await acapSourceDrawingId(source)).drawingId
+            return json(200, turns.lockState(id, scope.sessionId))
+          }
+          const task =
+            kind === 'tasks' && rawId ? await getTask(rawId) : undefined
+          const id =
+            kind === 'drawings'
+              ? rawId
+              : (task?.drawingId ?? decodeField(payload.drawingId))
+          if (!id || (!op && !payload.draftRevision)) return route()
+          return turns.guard(
+            id,
+            scope.sessionId,
+            op ?? kind,
+            payload,
+            route,
+            task
+          )
         })
       } catch (error) {
         return errorResponse(error)
@@ -226,7 +265,10 @@ export function registerApiRoutes(ctx: DshHostContext) {
 }
 
 /** JSON 路由表:drawings 与 tasks 两棵前缀树的同名资源处理。 */
-function apiRoutes(ctx: DshHostContext) {
+function apiRoutes(
+  ctx: DshHostContext,
+  turns?: import('./turns.js').AcApTurns
+) {
   return [
     {
       kind: 'prefix',
@@ -440,6 +482,8 @@ function apiRoutes(ctx: DshHostContext) {
                 ? ''
                 : drawingNameFromBody(body, source)
               const task = await createTask({
+                readOnly: body.readOnly === true,
+                draftRevision: decodeField(body.draftRevision) || undefined,
                 snapshot:
                   body.snapshotId !== undefined ||
                   body.snapshotBytes !== undefined
@@ -515,7 +559,7 @@ function apiRoutes(ctx: DshHostContext) {
             if (!task) return json(404, { error: 'not-found' })
             if (task.sessionId !== sessionId)
               return json(403, { error: 'forbidden' })
-            return json(200, { task })
+            return json(200, { task: turns ? await turns.inspect(task) : task })
           }
           if (
             segments[3] === 'candidates' &&

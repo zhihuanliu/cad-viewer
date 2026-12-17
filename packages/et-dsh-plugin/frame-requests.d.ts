@@ -11,6 +11,7 @@ export interface OpenDrawingRequest {
 
 export interface ContextRequest {
   type: 'cad.context-request'
+  readOnly?: boolean
   requestId: number
   attachmentId: string
   revision: number
@@ -47,6 +48,7 @@ type TaskRequest =
     }
   | {
       type: 'cad.preview-apply'
+      before?: boolean
       candidateId: string
       acceptedGroupIds: string[]
     }
@@ -60,6 +62,7 @@ type TaskRequest =
     }
   | { type: 'cad.replace'; taskId: string; candidateId: string }
   | { type: 'cad.preview-close' }
+  | { type: 'cad.preview-locate' }
 
 export type FrameRequest =
   | OpenDrawingRequest

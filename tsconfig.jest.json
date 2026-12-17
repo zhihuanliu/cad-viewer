@@ -11,6 +11,15 @@
       "@mlightcad/cad-simple-viewer": [
         "packages/cad-simple-viewer/src/index.ts"
       ],
+      "@mlightcad/cad-pdf-core": [
+        "packages/cad-pdf-core/src/index.ts"
+      ],
+      "@mlightcad/three-renderer": [
+        "packages/three-renderer/src/index.ts"
+      ],
+      "@mlightcad/pdf-renderer": [
+        "packages/pdf-renderer/src/index.ts"
+      ],
       "@mlightcad/cad-pdf-plugin": [
         "packages/cad-pdf-plugin/src/index.ts"
       ],

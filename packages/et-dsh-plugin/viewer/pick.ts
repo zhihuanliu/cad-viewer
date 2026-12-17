@@ -1,5 +1,4 @@
 /** 在 CAD 画布内完成“选取 → 悬浮确认/取消 → 加入聊天”的交互闭环。 */
-
 import type { AcApMarkupRecord, AcTrView2d } from '@mlightcad/cad-simple-viewer'
 import {
   AcApDocManager,
@@ -15,6 +14,7 @@ import {
   selectedObjectIds,
   selectedPoint
 } from './context.ts'
+import { acuiManualText } from './locale.ts'
 
 const I18N_ROOT = 'etDsh.pick'
 
@@ -61,6 +61,7 @@ interface PickOptions {
   onPurpose?: (purpose: string, kind: string) => void
   available: () => boolean
   /** 用户确认后发送的上下文类型。 */
+  onTask?: (kind: string) => void
   onConfirm: (kind: 'rectangle' | 'entities' | 'point') => void
 }
 
@@ -80,6 +81,7 @@ export class CadPickConfirmation {
   private trackPointer: (event: PointerEvent) => void
   private root: HTMLDivElement
   private countEl: HTMLSpanElement
+  private taskButton = document.createElement('button')
   private confirmEl: HTMLButtonElement
   private cancelEl: HTMLButtonElement
   private onCommandStart: () => void
@@ -93,7 +95,14 @@ export class CadPickConfirmation {
 
   constructor(
     view: AcTrView2d,
-    { onConfirm, onPurpose, taskActive, available, editing }: PickOptions
+    {
+      onTask,
+      onConfirm,
+      onPurpose,
+      taskActive,
+      available,
+      editing
+    }: PickOptions
   ) {
     this.editing = editing
     this.onContextMenu = event => {
@@ -155,7 +164,17 @@ export class CadPickConfirmation {
     this.cancelEl.type = 'button'
     this.cancelEl.className = 'et-dsh-pick-ghost'
     this.cancelEl.addEventListener('click', () => this.cancel())
+    this.taskButton.type = 'button'
+    this.taskButton.className = 'et-dsh-pick-ghost'
+    this.taskButton.onclick = () => {
+      const { kind } = this.pickState()
+      if (kind) {
+        this.cancel()
+        onTask?.(kind)
+      }
+    }
     this.root.append(
+      this.taskButton,
       this.countEl,
       ...this.purposeEls,
       this.confirmEl,
@@ -235,6 +254,8 @@ export class CadPickConfirmation {
       this.hide()
       return
     }
+    this.taskButton.textContent = acuiManualText('modify')
+    this.taskButton.disabled = reason === 'tooMany'
     this.confirmEl.disabled = reason === 'tooMany'
     this.root.classList.toggle('et-dsh-pick-warn', reason === 'tooMany')
     this.countEl.textContent = this.t(
@@ -386,7 +407,7 @@ export class CadPickConfirmation {
       y = canvas.top - containerRect.top + Math.min(box.min.y, box.max.y)
     }
     this.root.style.left =
-      Math.max(8, Math.min(x - width / 2, containerRect.width - width - 8)) +
+      Math.max(55, Math.min(x - width / 2, containerRect.width - width - 67)) +
       'px'
     this.root.style.top =
       Math.max(

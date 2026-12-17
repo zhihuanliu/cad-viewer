@@ -6,7 +6,7 @@
   "description": "Preview and edit CAD drawings, review agent proposals and manage versions in DSH.",
   "scripts": {
     "build": "pnpm build:host && node viewer/build.mjs",
-    "build:host": "tsc -p tsconfig.build.json && node scripts/build-client.mjs",
+    "build:host": "tsc -p tsconfig.build.json && node scripts/build-client.mjs && node scripts/build-native.mjs",
     "typecheck": "vue-tsc -p tsconfig.json",
     "pack:universal": "pnpm build && node scripts/pack-universal.mjs",
     "test": "pnpm build:host && node --test tests/*.test.mjs",
@@ -47,7 +47,7 @@
     "manifestVersion": 1
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.1 <0.3.0"
+    "dsh": ">=0.2.2-rc.1 <0.3.0 || 0.3.0-rc.2"
   },
   "wanwu": {
     "runtime": "host",

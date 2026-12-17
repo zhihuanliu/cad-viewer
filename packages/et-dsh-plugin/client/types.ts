@@ -43,6 +43,9 @@ export interface AttachmentItem extends Drawing {
 
 /** 查看器 iframe 发回的上下文状态。 */
 export interface CadMessage {
+  reviewReady?: boolean
+  taskId?: string
+  draftRevision?: string
   snapshotId?: string
   snapshotBytes?: string
   snapshotUrl?: string
@@ -115,6 +118,8 @@ export interface InputActions {
 export interface PanelProps {
   sessionId: string
   navigation: PanelNavigation
+  sendingDraft?: string
+  stop?: () => void
   inputActions?: InputActions
   draftFile?: { name: string }
   readWorkspaceFile?: (

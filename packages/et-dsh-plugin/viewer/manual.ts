@@ -11,6 +11,7 @@ import {
 import type { AcDbEntity, AcDbObjectId } from '@mlightcad/data-model'
 import { shallowReactive } from 'vue'
 
+import { createDocManagerSession } from '../../cad-agent-core/src/session/createDocManagerSession.js'
 import { AcApDraftRecovery } from './AcApDraftRecovery.ts'
 import {
   acapCommitProposal,
@@ -24,6 +25,31 @@ import {
 } from './locale.ts'
 import { toBase64 } from './preview.ts'
 
+async function digest(bytes: Uint8Array) {
+  if (!crypto.subtle)
+    return new Promise<string>((resolve, reject) => {
+      const worker = new Worker('./draft-file.js')
+      worker.onmessage = e => {
+        worker.terminate()
+        if (e.data.attachmentId) resolve(e.data.attachmentId.slice(7))
+        else reject(Error(t('failed')))
+      }
+      worker.onerror = () => {
+        worker.terminate()
+        reject(Error(t('failed')))
+      }
+      worker.postMessage(new Blob([new Uint8Array(bytes)]))
+    })
+  const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))
+  return Array.from(new Uint8Array(hash), b =>
+    b.toString(16).padStart(2, '0')
+  ).join('')
+}
+function newRevision() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), n =>
+    n.toString(16).padStart(2, '0')
+  ).join('')
+}
 interface Version {
   sha256?: string
   drawingId: string
@@ -103,6 +129,11 @@ export class ManualEditor {
     }>,
     editing: false,
     reviewing: false,
+    locked: false,
+    offline: false,
+    sending: false,
+    own: false,
+    confirming: false,
     snapshotId: undefined as string | undefined,
     dirty: false,
     command: '',
@@ -117,6 +148,17 @@ export class ManualEditor {
     }>
   })
   private recovery: AcApDraftRecovery
+  private tracked = false
+  private recovering = false
+  private sync = Promise.resolve()
+  private syncing = 0
+  private polling?: Promise<void>
+  private hash?: string
+  private live = createDocManagerSession()
+  get blocked() {
+    const s = this.state
+    return s.locked || s.offline || s.sending || s.confirming
+  }
   private backupId?: string
   private token?: { key: string; id: string }
   private applying = false
@@ -141,7 +183,27 @@ export class ManualEditor {
     this.recovery = new AcApDraftRecovery(sessionId, () => {
       if (this.state.snapshotId) this.state.status = t('backupFailed')
     })
+    const updates =
+      typeof BroadcastChannel === 'function'
+        ? new BroadcastChannel('et-cad-state')
+        : undefined
+    updates?.addEventListener('message', () => void this.poll())
+    window.setInterval(() => void this.poll(), 1000)
+    this.broadcast = () => updates?.postMessage(null)
+    window.addEventListener('pagehide', event => {
+      if (!event.persisted) updates?.close()
+    })
+    window.addEventListener('offline', () => {
+      this.state.offline = true
+      this.backup()
+    })
+    window.addEventListener('online', () => void this.poll())
+    window.addEventListener('pageshow', () => void this.poll())
     document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.state.draft) {
+        this.state.offline = true
+        void this.poll()
+      }
       if (document.hidden) this.backup()
     })
     window.addEventListener('beforeunload', e => {
@@ -151,7 +213,244 @@ export class ManualEditor {
       }
     })
   }
-  private backup() {
+  private broadcast: () => void
+  private poll() {
+    return (this.polling ??= this.readState().finally(() => {
+      this.polling = undefined
+    }))
+  }
+  // The task and lock are polled separately. A pending proposal can arrive first.
+  async refreshLock() {
+    await this.polling
+    await this.poll()
+  }
+  private async readState() {
+    const s = this.state,
+      d = s.draft
+    if (this.syncing || s.confirming) return
+    if (!d) {
+      const doc = this.manager.curDocument
+      const id = this.ids.get(doc)
+      const source = id && this.sources.get(id)
+      if (!id || !source) return
+      try {
+        const data = await (
+          await request('../drawings/source-state', {
+            sessionId: this.sessionId,
+            versionDrawingId: /^version:(d-[a-f0-9]{20}):/.exec(id)?.[1],
+            source: source.path ? { path: source.path } : { attachmentId: id }
+          })
+        ).json()
+        if (s.draft || this.manager.curDocument !== doc) return
+        s.locked = data.locked
+        s.own = !!data.taskId
+        s.offline = false
+      } catch {
+        if (!s.draft && this.manager.curDocument === doc) s.offline = true
+      }
+      return
+    }
+    const rev = s.snapshotId
+    try {
+      const data = await (
+        await request(
+          '../drawings/' +
+            d.drawingId +
+            '/state?session=' +
+            encodeURIComponent(this.sessionId)
+        )
+      ).json()
+      if (d !== s.draft || rev !== s.snapshotId || s.confirming || this.syncing)
+        return
+      if (s.locked !== data.locked) this.broadcast()
+      s.locked = data.locked
+      s.own = Boolean(data.taskId)
+      s.offline =
+        !this.recovering &&
+        data.version === d.version &&
+        (data.revision ?? undefined) !== (this.tracked ? rev : undefined)
+      if (s.offline) s.status = t('stale')
+      if (data.version !== d.version)
+        s.status = t('conflict') + ' (V' + data.version + ')'
+      if (data.locked && s.command && !this.readCommand(s.command))
+        await this.manager.commandManager.cancelActive()
+      if (
+        data.capture &&
+        data.taskId &&
+        rev &&
+        this.hash &&
+        !s.command &&
+        !s.reviewing
+      ) {
+        const task = (
+          await (
+            await request(
+              '../tasks/' +
+                data.taskId +
+                '?session=' +
+                encodeURIComponent(this.sessionId)
+            )
+          ).json()
+        ).task
+        const selection = this.manager.curView.selectionSet
+        const ids = task.refs
+          .filter((r: { purpose: string }) => r.purpose === 'target')
+          .flatMap(
+            (r: { selection: { objectIds?: string[] } }) =>
+              r.selection.objectIds ?? []
+          )
+        const matches = () =>
+          !s.offline &&
+          s.locked &&
+          !s.reviewing &&
+          s.draft === d &&
+          this.live.getDocument() === d.doc &&
+          this.live.getView() === this.manager.curView &&
+          s.snapshotId === rev &&
+          task.snapshotId === rev &&
+          this.hash === task.snapshotHash &&
+          ids.length &&
+          ids.length === selection.ids.length &&
+          ids.every((id: string) => selection.ids.includes(id))
+        if (matches()) {
+          const image = await this.live.capturePreview?.({
+            selection: true,
+            longSide: 768
+          })
+          if (image?.ok && matches())
+            await request('../drawings/' + d.drawingId + '/capture', {
+              sessionId: this.sessionId,
+              capture: data.capture,
+              png: image.dataUrl
+            })
+        }
+      }
+    } catch {
+      if (s.draft === d) {
+        s.offline = true
+        this.backup()
+      }
+    }
+  }
+  private readCommand(name: string) {
+    return [
+      'zoom',
+      'pan',
+      'dist',
+      'distance',
+      'area',
+      'measuregeom',
+      'list',
+      'id',
+      'properties'
+    ].includes(name.toLowerCase())
+  }
+  private update(previous?: string) {
+    const d = this.state.draft
+    if (!this.tracked || !d || this.state.confirming || this.recovering) return
+    const revision = this.state.snapshotId
+    this.syncing++
+    this.sync = this.sync
+      .then(async () => {
+        await request('../drawings/' + d.drawingId + '/revision', {
+          sessionId: this.sessionId,
+          baseVersion: d.version,
+          previousRevision: previous ?? null,
+          draftRevision: revision ?? null
+        })
+        this.broadcast()
+      })
+      .catch(() => {
+        this.state.offline = true
+        this.state.status = t('stale')
+        this.backup()
+      })
+      .finally(() => {
+        this.syncing--
+      })
+  }
+  async readReference(selection: unknown) {
+    const doc = this.manager.curDocument
+    const v = this.state.draft ?? (await this.resolveSource())
+    if (
+      this.manager.curDocument !== doc ||
+      this.state.command ||
+      doc.database.transactionManager.hasTransaction()
+    )
+      throw Error(t('stale'))
+    const snapshotId = newRevision()
+    const data = await (
+      await request('../tasks', {
+        sessionId: this.sessionId,
+        drawingId: v.drawingId,
+        baselineVersion: v.version,
+        readOnly: true,
+        snapshotId,
+        draftRevision: snapshotId,
+        snapshotBytes: toBase64(exportDxfBytes(doc.database)),
+        refs: [{ purpose: 'reference', selection }]
+      })
+    ).json()
+    return data.task.taskId as string
+  }
+  async share() {
+    const s = this.state
+    if (
+      this.blocked ||
+      s.command ||
+      this.manager.commandManager.activeCommand ||
+      s.reviewing ||
+      s.busy
+    )
+      throw Error(t('stale'))
+    const doc = this.manager.curDocument
+    const ids = [...this.manager.curView.selectionSet.ids]
+    if (!s.draft) await this.enter(false)
+    const draft = s.draft!
+    if (
+      draft.doc !== doc ||
+      this.blocked ||
+      doc.database.transactionManager.hasTransaction()
+    )
+      throw Error(t('stale'))
+    if (ids.length && !this.manager.curView.selectionSet.ids.length)
+      this.manager.curView.selectionSet.add(ids)
+    if (!this.tracked || !s.snapshotId || this.hash) {
+      const previous = this.tracked ? s.snapshotId : undefined
+      this.tracked = true
+      s.snapshotId = newRevision()
+      this.update(previous)
+    }
+    await this.sync
+    const rev = s.snapshotId
+    const bytes = exportDxfBytes(doc.database)
+    const hash = await digest(bytes)
+    if (
+      this.blocked ||
+      this.manager.curDocument !== doc ||
+      s.draft !== draft ||
+      rev !== s.snapshotId ||
+      s.command
+    )
+      throw Error(t('stale'))
+    this.hash = hash
+    await this.recovery.write(this.ids.get(doc)!, draft, bytes, {
+      snapshotId: rev,
+      hash,
+      tracked: true
+    })
+    this.backupId = rev
+    return {
+      snapshotBytes: toBase64(bytes),
+      snapshotId: rev,
+      draftRevision: rev,
+      drawingId: draft.drawingId,
+      version: draft.version,
+      units: doc.database.insunits,
+      currentLayer: doc.database.clayer
+    }
+  }
+  private async backup(aiCandidate?: string) {
     const { draft, snapshotId, command } = this.state
     if (!draft || !snapshotId || snapshotId === this.backupId) return
     if (command || draft.doc.database.transactionManager.hasTransaction()) {
@@ -161,7 +460,23 @@ export class ManualEditor {
     const id = this.ids.get(draft.doc)
     if (!id) return
     try {
-      this.recovery.write(id, draft, exportDxfBytes(draft.doc.database))
+      const bytes = exportDxfBytes(draft.doc.database)
+      await digest(bytes)
+        .then(hash => {
+          if (
+            this.state.snapshotId === snapshotId &&
+            this.state.draft === draft
+          )
+            return this.recovery.write(id, draft, bytes, {
+              snapshotId,
+              hash,
+              tracked: this.tracked,
+              aiCandidate
+            })
+        })
+        .catch(() => {
+          this.state.status = t('backupFailed')
+        })
       this.backupId = snapshotId
     } catch {
       this.state.status = t('backupFailed')
@@ -169,6 +484,7 @@ export class ManualEditor {
   }
 
   async offerRecovery(id: string) {
+    await this.refreshLock()
     const point = await this.recovery.find(id).catch(() => undefined)
     if (
       !point ||
@@ -182,19 +498,43 @@ export class ManualEditor {
     this.state.confirmRecovery = undefined
     if (accept === undefined) return
     if (!accept) {
+      if (point.tracked && point.snapshotId)
+        await request('../drawings/' + point.drawingId + '/revision', {
+          sessionId: this.sessionId,
+          baseVersion: point.version,
+          previousRevision: point.snapshotId,
+          draftRevision: null
+        })
       await this.recovery.clear(point)
       return
     }
-    await this.enter(false)
-    const draft = this.state.draft!
-    if (draft.drawingId !== point.drawingId || draft.version !== point.version)
+    if (point.hash && (await digest(point.bytes)) !== point.hash)
       throw Error(t('stale'))
-    await this.replaceDocument(
-      new Uint8Array(point.bytes).buffer,
-      'draft.dxf',
-      t('recover'),
-      false
-    )
+    this.recovering = true
+    try {
+      await this.enter(false)
+      const draft = this.state.draft!
+      if (
+        draft.drawingId !== point.drawingId ||
+        draft.version !== point.version
+      )
+        throw Error(t('stale'))
+      await this.replaceDocument(
+        new Uint8Array(point.bytes).buffer,
+        'draft.dxf',
+        t('recover'),
+        false
+      )
+      if (point.snapshotId && point.hash) {
+        this.tracked = !!point.tracked
+        this.state.snapshotId = point.snapshotId
+        this.hash = point.hash
+        this.backupId = point.snapshotId
+      }
+    } finally {
+      this.recovering = false
+      await this.refreshLock()
+    }
   }
   remember(id: string, name: string, path?: string) {
     this.sources.set(id, { name, path })
@@ -272,7 +612,7 @@ export class ManualEditor {
   }
   async restore(version: number) {
     const item = this.state.history.find(row => row.version === version)
-    if (!item || this.state.command || this.state.reviewing)
+    if (this.blocked || !item || this.state.command || this.state.reviewing)
       throw Error(t('failed'))
     if (!this.state.draft) await this.enter(false)
     const d = this.state.draft!
@@ -319,6 +659,7 @@ export class ManualEditor {
     this.backup()
   }
   async enter(editing = true) {
+    if (this.blocked && !this.recovering) throw Error(t('stale'))
     if (this.state.draft) {
       this.setEditing(editing)
       return
@@ -372,7 +713,8 @@ export class ManualEditor {
     this.state.position = 0
     this.token = undefined
     this.bind(draft)
-    this.setEditing(editing)
+    await this.refreshLock()
+    this.setEditing(editing && !this.blocked)
   }
   private bind(draft: Draft) {
     const { doc } = draft
@@ -380,10 +722,19 @@ export class ManualEditor {
     const db = doc.database
     doc.editPolicy = {
       get allowDirectEditing() {
-        return state.editing && !state.reviewing && !state.busy
+        return (
+          state.editing &&
+          !state.reviewing &&
+          !state.busy &&
+          !state.locked &&
+          !state.sending &&
+          !state.offline &&
+          !state.confirming
+        )
       },
       allowCommand: name => {
         if (state.busy || state.reviewing) return false
+        if (this.blocked) return this.readCommand(name)
         const target = this.boundary(name)
         if (!target) return canEditDrawing(name)
         // Activation cancels the current command. Wait until the command dispatcher returns.
@@ -391,6 +742,7 @@ export class ManualEditor {
           if (
             this.boundary(name) === target &&
             state.draft === draft &&
+            !this.blocked &&
             !state.reviewing &&
             !state.command
           )
@@ -500,6 +852,7 @@ export class ManualEditor {
     const draft = this.state.draft!
     const before = draft.doc
     if (
+      this.blocked ||
       !this.state.editing ||
       this.manager.curDocument !== before ||
       this.state.command ||
@@ -541,7 +894,7 @@ export class ManualEditor {
     this.useDocument(after)
     this.record(ai ? 'ai' : 'restore', label, { before, after })
     this.setEditing(ai)
-    if (!ai) this.backup()
+    if (!ai && !this.recovering) await this.backup()
   }
   boundary(direction: string) {
     const s = this.state
@@ -584,19 +937,24 @@ export class ManualEditor {
       ]
       s.position++
     }
+    const previous = s.snapshotId
+    this.hash = undefined
     s.dirty = s.position !== 0
     s.snapshotId = s.dirty
       ? Array.from(crypto.getRandomValues(new Uint8Array(16)), n =>
           n.toString(16).padStart(2, '0')
         ).join('')
       : undefined
+    this.update(previous)
     this.token = undefined
+    if (this.recovering) return
     if (s.dirty) this.recovery.schedule(() => this.backup())
     else if (s.draft) void this.recovery.clear(s.draft)
   }
   async jump(target: number) {
     const s = this.state
     if (
+      this.blocked ||
       s.busy ||
       s.command ||
       s.reviewing ||
@@ -613,6 +971,51 @@ export class ManualEditor {
       else await this.manager.executeCommandString(direction)
       if (before === s.position) break
     }
+  }
+  async confirm(
+    groups: ChangeGroup[],
+    summary: string,
+    claim: {
+      token: string
+      hash: string
+      expires: number
+      diff: {
+        before?: { id: string; type: string; layer: string; bounds?: number[] }
+      }[]
+    },
+    candidateId: string
+  ) {
+    const s = this.state,
+      d = s.draft!
+    if (
+      s.offline ||
+      s.locked ||
+      s.sending ||
+      this.hash !== claim.hash ||
+      Date.now() >= claim.expires ||
+      this.live.getDocument() !== d.doc ||
+      this.manager.commandManager.activeCommand
+    )
+      throw Error(t('stale'))
+    for (const { before } of claim.diff) {
+      if (!before) continue
+      const e = d.doc.database.tables.blockTable.getEntityById(before.id)
+      const box = e?.geometricExtents
+      if (
+        !e ||
+        e.type !== before.type ||
+        e.layer !== before.layer ||
+        (before.bounds &&
+          (!box ||
+            [box.min.x, box.min.y, box.max.x, box.max.y].some(
+              (v, i) => Math.abs(v - before.bounds![i]) > 1e-5
+            )))
+      )
+        throw Error(t('stale'))
+    }
+    this.setEditing(true)
+    this.commit(groups, summary)
+    await this.backup(candidateId)
   }
   commit(groups: ChangeGroup[], summary: string) {
     const { draft, busy, command } = this.state
@@ -634,7 +1037,15 @@ export class ManualEditor {
     }
   }
   async leave() {
-    if (this.state.busy) return false
+    if (this.state.busy || this.state.confirming) return false
+    if ((this.blocked || (this.tracked && !!this.hash)) && this.state.draft) {
+      if (this.state.command) await this.manager.commandManager.cancelActive()
+      await this.backup()
+      this.detach?.()
+      this.state.draft.doc.switchEditingMode(AcEdOpenMode.Review)
+      this.reset()
+      return true
+    }
     if (!this.state.draft) return true
     await this.run(async () => {
       if (this.state.command) await this.manager.commandManager.cancelActive()
@@ -666,13 +1077,31 @@ export class ManualEditor {
     for (const old of this.retained) await this.manager.closeDocument(old)
     this.retained.clear()
   }
+  private reset() {
+    this.tracked = false
+    this.hash = undefined
+    Object.assign(this.state, {
+      editing: false,
+      offline: false,
+      sending: false,
+      locked: false,
+      own: false,
+      snapshotId: undefined,
+      draft: undefined,
+      dirty: false,
+      operations: [],
+      position: 0
+    })
+  }
   async discard() {
+    if (this.blocked) return
     if (this.state.draft && this.state.dirty) await this.close()
   }
   private async close() {
     const draft = this.state.draft!
     const { doc } = draft
     const keep = !this.state.dirty
+    const previous = this.state.snapshotId
     if (keep) {
       this.manager.curView.selectionSet.clear()
       doc.switchEditingMode(AcEdOpenMode.Review)
@@ -693,14 +1122,15 @@ export class ManualEditor {
     }
     this.detach?.()
     this.detach = undefined
-    if (!keep) {
+    if (!keep || previous) {
       this.state.snapshotId = undefined
       await this.recovery.clear(draft)
     }
     await this.clearHistory()
+    this.update(previous)
+    await this.sync
     if (!keep) await this.manager.closeDocument(doc)
-    this.state.editing = false
-    this.state.draft = undefined
+    this.reset()
     if (keep)
       this.manager.events.documentActivated.dispatch({
         doc,
@@ -708,15 +1138,9 @@ export class ManualEditor {
       })
     this.render()
   }
-  snapshot() {
-    const { draft, snapshotId } = this.state
-    if (!draft || !snapshotId) return {}
-    return {
-      snapshotId,
-      snapshotBytes: toBase64(exportDxfBytes(draft.doc.database))
-    }
-  }
   async save(copyName?: string, finish = false) {
+    await this.sync
+    if (this.blocked) throw Error(t('stale'))
     if (!copyName && !this.state.dirty) return
     const d = this.state.draft!
     if (
@@ -737,6 +1161,7 @@ export class ManualEditor {
       await request('../drawings/' + d.drawingId + '/manual-save', {
         sessionId: this.sessionId,
         baseVersion: d.version,
+        draftRevision: this.tracked ? this.state.snapshotId : undefined,
         copyName,
         requestId: this.token.id,
         summary: last?.swap && !last.ai && !copyName ? last.label : undefined,
@@ -775,6 +1200,8 @@ export class ManualEditor {
       title: data.name,
       version: data.version
     })
+    this.tracked = false
+    this.hash = undefined
     this.changed(d.doc, data)
     await this.clearHistory()
     if (copyName || finish) this.finish()

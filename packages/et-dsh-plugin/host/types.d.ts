@@ -61,6 +61,7 @@ export interface FilePart {
 
 /** 会话事件里的会话对象。 */
 export interface HostSession {
+  header?: { origin?: string; parentSession?: string }
   id: string
 }
 
@@ -68,7 +69,9 @@ export interface HostSession {
 export interface HostSessionEvent {
   type?: string
   data?: {
-    source?: { kind?: string }
+    turn?: number
+    reason?: { kind: string }
+    source?: { kind?: string; principal?: Peer['principal'] }
     content?: unknown
   }
 }
@@ -89,7 +92,25 @@ export interface DshHostContext {
   webServer: {
     register(route: ServerRouteRegistration): void | (() => void)
   }
+  agents?: {
+    get(id: string):
+      | {
+          session: HostSession
+          cancel(
+            cause: { kind: 'hook'; reason: string },
+            options: { keepInbox: true }
+          ): void
+        }
+      | undefined
+  }
+  tools?: { register(tool: import('./sdk.js').AcApTool): () => void }
+  get?(
+    name: 'approval'
+  ): { request(payload: Record<string, unknown>): Promise<string> } | undefined
   attachments: {
+    saveImages(
+      input: { data: Uint8Array; mediaType: string }[]
+    ): Promise<unknown[]>
     readFileStream(
       ref: FileAttachmentRef
     ): AsyncIterable<Buffer | Uint8Array | string>

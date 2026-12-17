@@ -75,7 +75,7 @@ export function candidateFilePath(
   return join(versionFileDir(drawingId), `candidate-${candidateId}.${format}`)
 }
 
-export function sha256Hex(text: string) {
+export function sha256Hex(text: string | Uint8Array) {
   return createHash('sha256').update(text).digest('hex')
 }
 

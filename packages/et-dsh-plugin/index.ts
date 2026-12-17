@@ -17,6 +17,7 @@ import { authorize, readScopedFile } from './host/access.js'
 import { registerApiRoutes } from './host/api.js'
 import { observeAttachments, readAttachmentIndex } from './host/attachments.js'
 import { registerBundledSkills } from './host/skills.js'
+import { AcApTurns } from './host/turns.js'
 import type {
   DshHostContext,
   FileAttachmentRef,
@@ -24,6 +25,8 @@ import type {
 } from './host/types.js'
 
 export const inject = [
+  'tools',
+  'agents',
   'attachments',
   'webServer',
   'workspaceFiles',
@@ -130,7 +133,7 @@ function registerRoute(ctx: DshHostContext, route: ServerRouteRegistration) {
 export function apply(ctx: DshHostContext) {
   ctx.inject?.(['skills'], child => registerBundledSkills(child))
   observeAttachments(ctx)
-  registerApiRoutes(ctx)
+  registerApiRoutes(ctx, new AcApTurns(ctx))
 
   // DSH 按前缀匹配,插件仍需区分相邻路由段。
   const matchesPrefixSegment = (pathname: string, prefix: string) =>

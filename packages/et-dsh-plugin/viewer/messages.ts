@@ -3,6 +3,10 @@ import type { AcApLocale } from '@mlightcad/cad-simple-viewer'
 export const acuiViewerMessages = {
   zh: {
     manual: {
+      working: 'AI 正在修改当前图纸',
+      stop: '停止',
+      modify: '请 AI 改图',
+      uncertain: '应用结果待复核，请勿重复确认。',
       finish: '完成编辑',
       saveFinish: '保存并完成',
       exit: '切换图纸',
@@ -65,6 +69,11 @@ export const acuiViewerMessages = {
   },
   en: {
     manual: {
+      working: 'AI is editing this drawing',
+      stop: 'Stop',
+      modify: 'Request AI edits',
+      uncertain:
+        'Check whether the changes were applied before confirming again.',
       finish: 'Finish editing',
       saveFinish: 'Save and finish',
       exit: 'Switch drawing',
@@ -130,6 +139,10 @@ export const acuiViewerMessages = {
   },
   ja: {
     manual: {
+      working: 'AI が現在の図面を編集中です',
+      stop: '停止',
+      modify: 'AI に編集を依頼',
+      uncertain: '再度確定する前に適用結果を確認してください。',
       finish: '編集を完了',
       saveFinish: '保存して終了',
       exit: '図面の切り替え',
@@ -193,6 +206,10 @@ export const acuiViewerMessages = {
   },
   ko: {
     manual: {
+      working: 'AI가 현재 도면을 수정하고 있습니다',
+      stop: '중지',
+      modify: 'AI에 수정 요청',
+      uncertain: '다시 확인하기 전에 적용 결과를 검토하세요.',
       finish: '편집 완료',
       saveFinish: '저장 후 완료',
       exit: '도면 전환',
@@ -257,6 +274,10 @@ export const acuiViewerMessages = {
   },
   tr: {
     manual: {
+      working: 'Yapay zekâ bu çizimi düzenliyor',
+      stop: 'Durdur',
+      modify: 'Yapay zekâdan düzenleme iste',
+      uncertain: 'Yeniden onaylamadan önce sonucu kontrol edin.',
       finish: 'Düzenlemeyi bitir',
       saveFinish: 'Kaydet ve bitir',
       exit: 'Çizimi değiştir',
@@ -320,6 +341,10 @@ export const acuiViewerMessages = {
   },
   cs: {
     manual: {
+      working: 'AI upravuje aktuální výkres',
+      stop: 'Zastavit',
+      modify: 'Požádat AI o úpravu',
+      uncertain: 'Před dalším potvrzením zkontrolujte výsledek.',
       finish: 'Dokončit úpravy',
       saveFinish: 'Uložit a dokončit',
       exit: 'Přepnout výkres',
@@ -384,6 +409,10 @@ export const acuiViewerMessages = {
   },
   ar: {
     manual: {
+      working: 'يعدّل الذكاء الاصطناعي الرسم الحالي',
+      stop: 'إيقاف',
+      modify: 'طلب تعديل بالذكاء الاصطناعي',
+      uncertain: 'تحقق من نتيجة التطبيق قبل التأكيد مجددًا.',
       finish: 'إنهاء التحرير',
       saveFinish: 'الحفظ والإنهاء',
       exit: 'تبديل الرسم',

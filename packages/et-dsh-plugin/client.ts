@@ -30,6 +30,7 @@ interface DshModuleLoader {
         locale: { required: true },
         sidebarRightTabs: { required: true },
         sidebarRight: { required: true },
+        sessions: { required: false },
         conversation: { required: false },
         remote: { required: false },
         'remote.workspaceFiles': { required: false }
@@ -51,6 +52,11 @@ interface DshModuleLoader {
             kind: string,
             navigation: { params: Record<string, string> }
           ) => void
+        }
+        sessions?: {
+          binding: (
+            id: string
+          ) => { session: { cancel: () => Promise<unknown> } } | undefined
         }
         conversation?: {
           resolveDraftAttachments?: (ids: string[]) => Array<{
@@ -155,6 +161,15 @@ interface DshModuleLoader {
           const { tab } = props.useTabInfo()
           const params = tab.navigation?.params
           const draftId = params?.draftId
+          const sendingDraft = props.useInput?.(state => {
+            const input = state as { draft?: string; phase?: string }
+            return input &&
+              ['sending', 'submitting', 'adjudicating'].includes(
+                input.phase ?? ''
+              )
+              ? input.draft
+              : undefined
+          })
           const ownsDraft = props.useInput?.(
             state =>
               !!draftId &&
@@ -177,6 +192,9 @@ interface DshModuleLoader {
                   ...tab.navigation,
                   address: tab.navigation?.address ?? tab.contentId
                 },
+                sendingDraft,
+                stop: () =>
+                  ctx.sessions?.binding(props.sessionId)?.session.cancel(),
                 inputActions: props.inputActions,
                 draftFile,
                 readWorkspaceFile,

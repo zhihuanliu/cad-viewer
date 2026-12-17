@@ -1,0 +1,445 @@
+import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import process from 'node:process'
+import { test } from 'node:test'
+import { setImmediate } from 'node:timers'
+
+import { AcDbDatabase, AcDbLine } from '@mlightcad/data-model'
+
+import { AcApWorker } from '../dist/package/host/compute.js'
+import { inWorkspace, registerDrawing } from '../dist/package/host/vault.js'
+import { apply } from '../dist/package/index.js'
+import { acapCommitProposal, exportDxfBytes } from '../viewer/changes.ts'
+import { callRoute, services } from './host-fixture.mjs'
+const db = new AcDbDatabase()
+function line(y) {
+  const e = new AcDbLine({ x: 0, y, z: 0 }, { x: 100, y, z: 0 })
+  db.tables.blockTable.modelSpace.appendEntity(e)
+  return e.objectId
+}
+const id = line(0),
+  other = line(1)
+const bytes = exportDxfBytes(db)
+const refs = [{ purpose: 'target', selection: { objectIds: [id] } }]
+const changes = [
+  {
+    groupId: 'move',
+    intent: 'X +500',
+    ops: [{ op: 'move', objectIds: [id], dx: 500, dy: 0 }]
+  }
+]
+test('real DXF round trip preserves handles and simulations never mutate the baseline', async t => {
+  const worker = new AcApWorker(bytes, refs, [])
+  t.after(() => worker.close())
+  const run = (name, args = {}) =>
+    worker.run(name, args, new AbortController().signal)
+  const before = await run('query', { limit: 1 })
+  assert.equal(before.items[0].id, id)
+  assert.equal((await run('query', { offset: 1 })).items[0].id, other)
+  assert.equal((await run('measure', { objectIds: [id] })).length, 100)
+  const result = await run('validate', { changes, units: db.insunits })
+  assert.equal(result.diff[0].after.start.x, 500)
+  assert.deepEqual(await run('query', { limit: 1 }), before)
+  await assert.rejects(run('validate', { changes, units: 1 }))
+  await assert.rejects(
+    run('validate', {
+      changes: [...changes, { ...changes[0], groupId: 'other' }],
+      units: db.insunits
+    })
+  )
+  await assert.rejects(
+    run('validate', {
+      changes: [{ ...changes[0], ops: [{ op: 'erase', objectIds: [other] }] }],
+      units: db.insunits
+    })
+  )
+})
+
+test('native turn boundaries, workspace exclusion, claim, receipt and unload', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'et-native-'))
+  process.env.DSH_HOME = root
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const routes = [],
+    tools = new Map(),
+    handlers = [],
+    disposers = []
+  let grant = 'allowed-once'
+  const session = { id: 's1', header: {} }
+  const ctx = {
+    ...services(root),
+    get: () => ({ request: async () => grant }),
+    on: (name, fn) => name === 'session/event' && handlers.push(fn),
+    effect: fn => disposers.push(fn()),
+    webServer: {
+      register: r => {
+        routes.push(r)
+        return () => routes.splice(routes.indexOf(r), 1)
+      }
+    },
+    tools: {
+      register: tool => {
+        tools.set(tool.name, tool)
+        return () => tools.delete(tool.name)
+      }
+    }
+  }
+  apply(ctx)
+  t.after(() =>
+    disposers
+      .splice(0)
+      .reverse()
+      .forEach(dispose => dispose())
+  )
+  assert.equal(tools.size, 6)
+  const sessionId = session.id
+  const { drawingId } = await inWorkspace(root, () =>
+    registerDrawing({
+      sessionId,
+      name: 'test.dxf',
+      source: { attachmentId: 'sample' },
+      readBytes: async () => bytes
+    })
+  )
+  const path = '/et-dsh/drawings/' + drawingId
+  const request = async (url, body) =>
+    callRoute(
+      routes.find(r => url.startsWith(r.path)),
+      new Request(
+        'http://localhost' + url + (body ? '' : '?session=s1'),
+        body
+          ? { method: 'POST', body: JSON.stringify({ sessionId, ...body }) }
+          : {}
+      )
+    )
+  const state = async () => (await request(path + '/state')).json()
+  const draftRevision = 'a'.repeat(32)
+  assert.equal(
+    (
+      await request(path + '/revision', {
+        previousRevision: null,
+        draftRevision,
+        baseVersion: 1
+      })
+    ).status,
+    200
+  )
+  const { task } = await (
+    await request('/et-dsh/tasks', {
+      drawingId,
+      baselineVersion: 1,
+      draftRevision,
+      snapshotId: draftRevision,
+      snapshotBytes: Buffer.from(bytes).toString('base64'),
+      refs
+    })
+  ).json()
+  let taskId = task.taskId
+  const taskUrl = '/et-dsh/tasks/' + taskId
+  const event = (type, data) =>
+    handlers.forEach(fn => fn(session, { type, data }))
+  const start = turn => event('turn/start', { turn })
+  const end = (turn, kind) => event('turn/end', { turn, reason: { kind } })
+  const message = (type, principal) =>
+    event('user/message', {
+      source: { kind: 'user', principal },
+      content: [
+        { type: 'text', text: '> ' + JSON.stringify({ type, taskId }) },
+        { type: 'text', text: 'move' }
+      ]
+    })
+  const run = (
+    name,
+    args = {},
+    subject = session,
+    signal = new AbortController().signal
+  ) =>
+    tools
+      .get('et_cad_' + name)
+      .execute(
+        { taskId, ...args },
+        { agent: { session: subject }, signal, callId: 'test' }
+      )
+  const proposal = { changes, units: 4, summary: 'Move' }
+  start(0)
+  message('cad-task/v1', { kind: 'guest' })
+  await assert.rejects(run('get_context'))
+  assert.equal((await state()).locked, false)
+  end(0, 'completed')
+  start(1)
+  message('cad-context/v1')
+  assert.equal((await run('query')).total, 2)
+  assert.deepEqual(await run('capture'), { available: false })
+  assert.equal((await state()).locked, false)
+  await assert.rejects(run('propose_changes', proposal))
+  end(1, 'completed')
+  start(2)
+  message('cad-task/v1')
+  assert.equal((await run('get_context')).count, 2)
+  assert.equal((await state()).locked, true)
+  assert.equal(
+    (
+      await (
+        await request('/et-dsh/drawings/source-state', {
+          source: { attachmentId: 'sample' }
+        })
+      ).json()
+    ).locked,
+    true
+  )
+  assert.equal(
+    (
+      await (
+        await request('/et-dsh/drawings/source-state', {
+          source: { attachmentId: 'other' }
+        })
+      ).json()
+    ).locked,
+    false
+  )
+  await assert.rejects(run('query', {}, { id: 'different' }))
+  const child = {
+    id: 'foreign',
+    header: { origin: 'subagent', parentSession: sessionId }
+  }
+  const list = ctx.workspaceRegistry.list
+  ctx.workspaceRegistry.list = () => [
+    { id: 'unrelated', sessionIds: [child.id] }
+  ]
+  await assert.rejects(run('query', {}, child))
+  ctx.workspaceRegistry.list = list
+  assert.equal((await run('query', {}, child)).total, 2)
+  await assert.rejects(
+    run('propose_changes', proposal, {
+      id: 'child',
+      header: { origin: 'subagent', parentSession: sessionId }
+    })
+  )
+  assert.equal(
+    (await request(path + '/manual-save', { draftRevision })).status,
+    409
+  )
+  assert.equal((await request(path + '/restore', {})).status, 409)
+  assert.equal((await request(taskUrl + '/adopt', {})).status, 409)
+  assert.equal(
+    (
+      await request(path + '/revision', {
+        baseVersion: 1,
+        previousRevision: draftRevision,
+        draftRevision: null
+      })
+    ).status,
+    409
+  )
+  await assert.rejects(run('query', {}, session, AbortSignal.abort()))
+  assert.equal((await state()).locked, true)
+  grant = 'rejected'
+  await assert.rejects(run('propose_changes', proposal))
+  grant = 'allowed-once'
+  await run('propose_changes', proposal)
+  end(2, 'aborted')
+  start(3)
+  message('cad-task/v1')
+  await run('get_context')
+  const decide = ctx.remoteAccess.decide
+  ctx.remoteAccess.decide = () => ({ kind: 'deny' })
+  await assert.rejects(run('query'))
+  ctx.remoteAccess.decide = decide
+  await t.waitFor(async () => assert.equal((await state()).locked, false))
+  assert.equal((await state()).locked, false)
+  start(4)
+  message('cad-task/v1')
+  const { candidateId } = await run('propose_changes', proposal)
+  end(2, 'completed')
+  assert.equal((await state()).locked, true)
+  end(4, 'completed')
+  const review = () =>
+    request(taskUrl + '/review', { candidateId, acceptedChangeIds: ['move'] })
+  const results = await Promise.all([review(), review()])
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+  const { token } = await results.find(r => r.ok).json()
+  const receipt = { candidateId, token, revision: 'b'.repeat(32) }
+  assert.equal(
+    (await request(taskUrl + '/receipt', { ...receipt, token: 'old' })).status,
+    409
+  )
+  for (let i = 0; i < 2; i++)
+    assert.equal((await request(taskUrl + '/receipt', receipt)).status, 200)
+  assert.equal((await review()).status, 409)
+  assert.equal((await state()).version, 1)
+  const record = (await (await request(taskUrl)).json()).task
+  assert.deepEqual(
+    record.rounds[0].candidates.map(c => c.status),
+    ['discarded', 'applied']
+  )
+  start(5)
+  message('cad-task/v1')
+  await assert.rejects(run('query'))
+  assert.equal((await state()).locked, false)
+  end(5, 'completed')
+  const next = await request('/et-dsh/tasks', {
+    drawingId,
+    baselineVersion: 1,
+    draftRevision: receipt.revision,
+    snapshotId: receipt.revision,
+    snapshotBytes: Buffer.from(bytes).toString('base64'),
+    refs
+  })
+  assert.equal(next.ok, true)
+  taskId = (await next.json()).task.taskId
+  start(6)
+  message('cad-task/v1')
+  assert.equal((await run('query')).total, 2)
+  assert.deepEqual(await run('capture'), { available: false })
+  assert.equal((await state()).locked, true)
+  // During unload a pending capture must reject and the owner must release its worker.
+  const close = t.mock.method(AcApWorker.prototype, 'close')
+  const capture = assert.rejects(run('capture'))
+  await t.waitFor(async () => assert.ok((await state()).capture))
+  const route = routes.find(r => path.startsWith(r.path))
+  disposers
+    .splice(0)
+    .reverse()
+    .forEach(dispose => dispose())
+  await capture
+  assert.equal(close.mock.callCount(), 1)
+  await t.waitFor(async () => {
+    const response = await callRoute(
+      route,
+      new Request('http://localhost' + path + '/state?session=s1')
+    )
+    assert.equal((await response.json()).locked, false)
+  })
+  assert.equal(tools.size, 0)
+  assert.equal(routes.length, 0)
+})
+
+test('failed groups roll back earlier geometry and do not add undo history', () => {
+  const database = new AcDbDatabase()
+  const e = new AcDbLine({ x: 0, y: 0, z: 0 }, { x: 3, y: 0, z: 0 })
+  database.tables.blockTable.modelSpace.appendEntity(e)
+  database.transactionManager.clearUndoStack()
+  const group = id => ({
+    groupId: id,
+    intent: 'translate',
+    ops: [{ op: 'move', objectIds: [id], dx: 32, dy: 0 }]
+  })
+  assert.throws(() =>
+    acapCommitProposal(database, [group(e.objectId), group('FFFF')], 'AI')
+  )
+  assert.equal(
+    database.tables.blockTable.getEntityById(e.objectId).startPoint.x,
+    0
+  )
+  assert.equal(database.transactionManager.canUndo(), false)
+})
+
+test('one hundred changes share a native undo record', () => {
+  const db = new AcDbDatabase()
+  const objects = Array.from({ length: 100 }, (_, y) => {
+    const e = new AcDbLine({ x: 0, y, z: 0 }, { x: 5, y, z: 0 })
+    db.tables.blockTable.modelSpace.appendEntity(e)
+    return e.objectId
+  })
+  db.transactionManager.clearUndoStack()
+  acapCommitProposal(
+    db,
+    objects.map((id, index) => ({
+      groupId: String(index),
+      intent: 'shift',
+      ops: [{ op: 'move', objectIds: [id], dx: 500, dy: 0 }]
+    })),
+    'AI'
+  )
+  const check = x =>
+    objects.forEach(id =>
+      assert.equal(db.tables.blockTable.getEntityById(id).startPoint.x, x)
+    )
+  check(500)
+  assert.ok(db.transactionManager.undo())
+  check(0)
+  assert.equal(db.transactionManager.canUndo(), false)
+  assert.ok(db.transactionManager.redo())
+  check(500)
+})
+
+test('worker rejects protected geometry and limits, cancellation discards only its copy', async t => {
+  const controller = new AbortController()
+  const worker = new AcApWorker(
+    bytes,
+    [{ purpose: 'preserve', selection: { bboxWcs: [-1, -1, 1, 1] } }],
+    []
+  )
+  t.after(() => worker.close())
+  const pending = worker.run('get_context', {}, controller.signal)
+  await new Promise(resolve => setImmediate(resolve))
+  controller.abort()
+  await assert.rejects(pending)
+  const run = (name, args) =>
+    worker.run(name, args, new AbortController().signal)
+  assert.equal((await run('query', {})).total, 2)
+  await assert.rejects(run('validate', { changes, units: 4 }), /protected/)
+  await assert.rejects(run('query', { limit: 201 }), /range/)
+  await assert.rejects(
+    run('measure', {
+      points: [
+        { x: '0', y: 2 },
+        { x: 3, y: 4 }
+      ]
+    }),
+    /point/
+  )
+  assert.equal(
+    (
+      await run('measure', {
+        points: [
+          { x: 0, y: 0 },
+          { x: 3, y: 4 }
+        ]
+      })
+    ).distance,
+    5
+  )
+  await assert.rejects(
+    run('validate', {
+      changes: [
+        {
+          groupId: 'large',
+          intent: 'add',
+          ops: Array(1001).fill({
+            op: 'add',
+            type: 'point',
+            data: { position: { x: 1, y: 2 } }
+          })
+        }
+      ],
+      units: 4
+    }),
+    /limit/
+  )
+  const copy = new AcDbDatabase()
+  const e = new AcDbLine({ x: 0, y: 0, z: 0 }, { x: 2, y: 1, z: 0 })
+  copy.tables.blockTable.modelSpace.appendEntity(e)
+  copy.tables.layerTable.getAt('0').isLocked = true
+  const locked = new AcApWorker(exportDxfBytes(copy), [], [])
+  t.after(() => locked.close())
+  await assert.rejects(
+    locked.run(
+      'validate',
+      {
+        changes: [
+          {
+            groupId: 'lock',
+            intent: 'erase',
+            ops: [{ op: 'erase', objectIds: [e.objectId] }]
+          }
+        ],
+        units: 4
+      },
+      new AbortController().signal
+    ),
+    /Protected layer/
+  )
+})

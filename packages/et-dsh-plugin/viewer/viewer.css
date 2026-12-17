@@ -36,8 +36,9 @@ body,
     12px/1.4 system-ui,
     -apple-system,
     sans-serif;
-  z-index: 10;
-  max-width: min(320px, calc(100% - 16px));
+  z-index: 1100;
+  flex-wrap: wrap;
+  max-width: min(310px, calc(100% - 122px));
 }
 .et-dsh-pick-confirm[hidden] {
   display: none;

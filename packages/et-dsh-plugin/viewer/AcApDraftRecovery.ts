@@ -1,5 +1,9 @@
 /** Local recovery points are scoped to one conversation and one saved baseline. */
 interface RecoveryPoint {
+  snapshotId?: string
+  hash?: string
+  aiCandidate?: string
+  tracked?: boolean
   key: string
   source: string
   drawingId: string
@@ -70,17 +74,22 @@ export class AcApDraftRecovery {
   write(
     id: string,
     base: { drawingId: string; version: number },
-    bytes: Uint8Array
+    bytes: Uint8Array,
+    meta: Pick<
+      RecoveryPoint,
+      'snapshotId' | 'hash' | 'tracked' | 'aiCandidate'
+    > = {}
   ) {
     const { drawingId, version } = base
     const point: RecoveryPoint = {
+      ...meta,
       key: this.key('version:' + drawingId + ':' + version),
       source: this.key(id),
       drawingId,
       version,
       bytes
     }
-    this.enqueue(store => store.put(point))
+    return this.enqueue(store => store.put(point))
   }
 
   clear(base: { drawingId: string; version: number }) {

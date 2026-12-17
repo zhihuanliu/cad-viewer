@@ -1,6 +1,7 @@
 /** Isolated read-only preview. Only confirmed operations reach the live drawing. */
 import type { AcApDocManager, AcApDocument } from '@mlightcad/cad-simple-viewer'
 import { AcEdOpenMode } from '@mlightcad/cad-simple-viewer'
+import { AcGeBox2d, AcGePoint2d } from '@mlightcad/data-model'
 
 import { validateChangeGroups } from '../host/change-schema.ts'
 import type { ChangeGroup } from './changes.ts'
@@ -32,6 +33,65 @@ export class CadPreviewSession {
   private acceptedGroupIds: string[] = []
   private hasPreview = false
   private exportable = false
+  private clearOverlay?: () => void
+  private boxes: {
+    min: { x: number; y: number }
+    max: { x: number; y: number }
+    color: string
+    dashed: boolean
+  }[] = []
+  locate() {
+    if (!this.active || !this.boxes.length) return
+    const x = this.boxes.flatMap(b => [b.min.x, b.max.x])
+    const y = this.boxes.flatMap(b => [b.min.y, b.max.y])
+    const pad =
+      Math.max(
+        1,
+        Math.max(...x) - Math.min(...x),
+        Math.max(...y) - Math.min(...y)
+      ) * 0.12
+    this.manager.curView.zoomTo(
+      new AcGeBox2d(
+        new AcGePoint2d(Math.min(...x) - pad, Math.min(...y) - pad),
+        new AcGePoint2d(Math.max(...x) + pad, Math.max(...y) + pad)
+      ),
+      1.2
+    )
+  }
+  private highlight() {
+    const view = this.manager.curView
+    const canvas = document.createElement('canvas')
+    canvas.style.cssText =
+      'position:absolute;inset:0;pointer-events:none;width:100%;height:100%'
+    view.container.append(canvas)
+    const draw = () => {
+      canvas.width = view.canvas.clientWidth
+      canvas.height = view.canvas.clientHeight
+      const ctx = canvas.getContext('2d')!
+      for (const { min, max, color, dashed } of this.boxes) {
+        const a = view.worldToScreen(min),
+          b = view.worldToScreen(max)
+        ctx.strokeStyle = color
+        ctx.lineWidth = 3
+        ctx.setLineDash(dashed ? [7, 5] : [])
+        ctx.strokeRect(
+          Math.min(a.x, b.x) - 3,
+          Math.min(a.y, b.y) - 3,
+          Math.abs(a.x - b.x) + 6,
+          Math.abs(a.y - b.y) + 6
+        )
+      }
+    }
+    view.events.viewChanged.addEventListener(draw)
+    const observer = new ResizeObserver(draw)
+    observer.observe(view.canvas)
+    this.clearOverlay = () => {
+      observer.disconnect()
+      canvas.remove()
+      view.events.viewChanged.removeEventListener(draw)
+    }
+    draw()
+  }
 
   constructor({ manager, documents, attachmentIds }: PreviewContext) {
     this.manager = manager
@@ -102,7 +162,8 @@ export class CadPreviewSession {
   /** 取舍只能改变当前候选的组选择，不能替换方案内容。 */
   async apply(
     candidateId: string,
-    acceptedGroupIds = this.changes.map(group => group.groupId)
+    acceptedGroupIds = this.changes.map(group => group.groupId),
+    before = false
   ) {
     this.exportable = false
     const ids = new Set(this.changes.map(group => group.groupId))
@@ -125,11 +186,44 @@ export class CadPreviewSession {
 
     this.acceptedGroupIds = acceptedGroupIds
     this.hasPreview = true
+    this.boxes = []
+    const table = this.doc!.database.tables.blockTable
+    const mark = (id: string, color: string, dashed = false) => {
+      const box = table.getEntityById(id)?.geometricExtents
+      if (
+        !box ||
+        ![box.min.x, box.min.y, box.max.x, box.max.y].every(Number.isFinite)
+      )
+        return
+      this.boxes.push({
+        min: { x: box.min.x, y: box.min.y },
+        max: { x: box.max.x, y: box.max.y },
+        color,
+        dashed
+      })
+    }
+    const ops = this.changes
+      .filter(g => acceptedGroupIds.includes(g.groupId))
+      .flatMap(g => g.ops)
+    for (const op of ops)
+      for (const id of op.objectIds ?? [])
+        mark(id, op.op === 'erase' ? '#ef4444' : '#f59e0b', true)
     const result = applyChanges(
       this.doc!.database,
       this.changes,
-      this.acceptedGroupIds
+      before ? [] : this.acceptedGroupIds
     )
+    if (!before) {
+      for (const id of result.createdIds) mark(id, '#10b981')
+      for (const op of ops)
+        if (op.op !== 'erase')
+          for (const id of op.objectIds ?? [])
+            mark(id, op.op === 'setLayer' ? '#c084fc' : '#38bdf8')
+    }
+    if (this.boxes.length) {
+      this.highlight()
+      if (!camera) this.locate()
+    }
     this.exportable =
       result.applied.length > 0 &&
       result.applied.length === acceptedGroupIds.length
@@ -175,6 +269,8 @@ export class CadPreviewSession {
   }
 
   async close() {
+    this.clearOverlay?.()
+    this.clearOverlay = undefined
     if (this.doc) {
       const doc = this.doc
       this.attachmentIds.delete(doc)

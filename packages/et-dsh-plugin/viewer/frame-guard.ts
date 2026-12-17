@@ -6,7 +6,8 @@ export function acapIsFrameRequest(value: unknown): value is FrameRequest {
     typeof value !== 'object' ||
     !('type' in value) ||
     !('requestId' in value) ||
-    typeof value.requestId !== 'number'
+    typeof value.requestId !== 'number' ||
+    !Number.isSafeInteger(value.requestId)
   )
     return false
   const data = value as Record<string, unknown>
@@ -46,6 +47,7 @@ export function acapIsFrameRequest(value: unknown): value is FrameRequest {
       return (
         typeof data.taskId === 'string' && typeof data.candidateId === 'string'
       )
+    case 'cad.preview-locate':
     case 'cad.preview-close':
       return true
     case 'cad.preview-apply':

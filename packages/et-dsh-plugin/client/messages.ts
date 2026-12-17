@@ -1,5 +1,14 @@
 export const acuiMessages: Record<string, Record<string, string>> = {
   zh: {
+    moveDelta: '位移',
+    op_add: '新增',
+    op_erase: '删除',
+    op_rotate: '旋转',
+    op_setLayer: '更改图层',
+    reject: '拒绝方案',
+    before: '修改前',
+    after: '修改后',
+    locateChange: '定位',
     protectedDrawing:
       '此图纸包含需要保留的内容，无法核验整图替换。请提交结构化改动。',
     title: 'CAD 图纸',
@@ -75,6 +84,15 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '关闭预览'
   },
   en: {
+    moveDelta: 'Displacement',
+    op_add: 'Add',
+    op_erase: 'Erase',
+    op_rotate: 'Rotate',
+    op_setLayer: 'Change layer',
+    reject: 'Reject proposal',
+    before: 'Before',
+    after: 'After',
+    locateChange: 'Locate',
     protectedDrawing:
       'The drawing contains protected geometry. Submit structured changes so it can be verified.',
     title: 'CAD drawings',
@@ -154,6 +172,15 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Close preview'
   },
   ja: {
+    moveDelta: '移動量',
+    op_add: '追加',
+    op_erase: '削除',
+    op_rotate: '回転',
+    op_setLayer: '画層を変更',
+    reject: '提案を却下',
+    before: '変更前',
+    after: '変更後',
+    locateChange: '位置を表示',
     protectedDrawing:
       '保護対象があるため図面全体の置換は検証できません。構造化された変更を送信してください。',
     title: 'CAD 図面',
@@ -232,6 +259,15 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'プレビューを閉じる'
   },
   ko: {
+    moveDelta: '변위',
+    op_add: '추가',
+    op_erase: '지우기',
+    op_rotate: '회전',
+    op_setLayer: '도면층 변경',
+    reject: '제안 거절',
+    before: '변경 전',
+    after: '변경 후',
+    locateChange: '위치 보기',
     protectedDrawing:
       '보호 대상이 있어 도면 전체 교체를 검증할 수 없습니다. 구조화된 변경 사항을 제출하세요.',
     title: 'CAD 도면',
@@ -309,6 +345,15 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '미리 보기 닫기'
   },
   tr: {
+    moveDelta: 'Yer değiştirme',
+    op_add: 'Ekle',
+    op_erase: 'Sil',
+    op_rotate: 'Döndür',
+    op_setLayer: 'Katmanı değiştir',
+    reject: 'Öneriyi reddet',
+    before: 'Önce',
+    after: 'Sonra',
+    locateChange: 'Konumunu göster',
     protectedDrawing:
       'Korunan nesneler nedeniyle tüm çizimin değiştirilmesi doğrulanamıyor. Yapılandırılmış değişiklikler gönderin.',
     title: 'CAD çizimleri',
@@ -388,6 +433,15 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Önizlemeyi kapat'
   },
   cs: {
+    moveDelta: 'Posunutí',
+    op_add: 'Přidat',
+    op_erase: 'Vymazat',
+    op_rotate: 'Otočit',
+    op_setLayer: 'Změnit hladinu',
+    reject: 'Odmítnout návrh',
+    before: 'Před změnou',
+    after: 'Po změně',
+    locateChange: 'Zaměřit',
     protectedDrawing:
       'Nahrazení celého výkresu nelze kvůli chráněným objektům ověřit. Odešlete strukturované změny.',
     title: 'Výkresy CAD',
@@ -467,6 +521,15 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Zavřít náhled'
   },
   ar: {
+    moveDelta: 'الإزاحة',
+    op_add: 'إضافة',
+    op_erase: 'حذف',
+    op_rotate: 'تدوير',
+    op_setLayer: 'تغيير الطبقة',
+    reject: 'رفض المقترح',
+    before: 'قبل التعديل',
+    after: 'بعد التعديل',
+    locateChange: 'تحديد الموقع',
     protectedDrawing:
       'يتعذر التحقق من استبدال الرسم بالكامل لوجود عناصر محمية. أرسل تغييرات منظّمة.',
     title: 'رسومات CAD',

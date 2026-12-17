@@ -146,6 +146,12 @@ function publishContext() {
   confirmation?.sync()
   reply({
     type: 'cad.context-state',
+    reviewReady:
+      !!manual &&
+      !manual.blocked &&
+      !manual.state.command &&
+      !manual.state.busy &&
+      !manual.state.reviewing,
     revision: ++revision,
     attachmentId,
     paperSpace,
@@ -194,12 +200,25 @@ function observeContext(manager: AcApDocManager) {
 let confirmation: CadPickConfirmation | undefined
 function createPickConfirmation(manager: AcApDocManager) {
   return new CadPickConfirmation(manager.curView, {
-    onConfirm: kind =>
-      reply({
-        type: 'cad.pick-confirm',
-        kind,
-        ...(taskIsBound() ? {} : manual?.snapshot())
-      }),
+    onConfirm: kind => reply({ type: 'cad.pick-confirm', kind }),
+    onTask: async kind => {
+      const editor = manual
+      if (!editor) return
+      try {
+        const selection = readContext(manager)
+        const data = await editor.share()
+        publishContext()
+        reply({
+          type: 'cad.panel',
+          name: 'ai',
+          kind,
+          ...data,
+          ...selection
+        })
+      } catch {
+        editor.state.status = manualText('stale')
+      }
+    },
     onPurpose: (purpose, kind) =>
       reply({ type: 'cad.pick-purpose', purpose, kind }),
     taskActive: taskIsBound,
@@ -260,7 +279,7 @@ function locateReference(
 }
 
 /** 在收到明确请求后按当前文档重新取值,避免用侧栏缓存的选集写草稿。 */
-function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
+async function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
   const { requestId, kind } = request
   const { attachmentId, bboxWcs, pointWcs, objectIds } = readContext(manager)
   const selection =
@@ -274,10 +293,15 @@ function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
     request.attachmentId === attachmentId &&
     !manager.commandManager.activeCommand &&
     selection
+  const taskId =
+    snapshot && request.readOnly && manual
+      ? await manual.readReference(selection).catch(() => undefined)
+      : undefined
   reply(
-    snapshot
+    snapshot && request.revision === revision && (!request.readOnly || taskId)
       ? {
           type: 'cad.context-snapshot',
+          taskId,
           requestId,
           revision,
           attachmentId,
@@ -410,6 +434,8 @@ function onCreate() {
         manual?.state.reviewing,
         manual?.state.dirty,
         manual?.state.draft,
+        manual?.blocked,
+        manual?.state.command,
         manual?.state.busy
       ],
       publishContext
@@ -423,6 +449,15 @@ function onCreate() {
   async function handle(event: MessageEvent) {
     if (event.origin !== origin || event.source !== window.parent) return
     const message: unknown = event.data
+    if (
+      event.data?.type === 'cad.sending' &&
+      manual &&
+      typeof event.data.sending === 'boolean' &&
+      event.data.snapshotId === manual.state.snapshotId
+    ) {
+      manual.state.sending = event.data.sending
+      return
+    }
     if (
       event.data?.type === 'cad.theme' &&
       ['light', 'dark'].includes(event.data.theme)
@@ -470,7 +505,7 @@ function onCreate() {
       return
     }
     if (message.type === 'cad.context-request') {
-      sendSnapshot(manager, message)
+      await sendSnapshot(manager, message)
       return
     }
     if (message.type === 'cad.task-state') {
@@ -507,66 +542,132 @@ function onCreate() {
       const draft = editor?.state.draft
       if (
         !editor ||
-        !editor.state.editing ||
+        editor.blocked ||
         !draft ||
         editor.state.busy ||
         editor.state.command
       )
         throw Error(manualText('edit'))
       const url = '../tasks/' + encodeURIComponent(message.taskId)
-      const response = await fetch(url + '/review', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId,
-          candidateId: message.candidateId,
-          acceptedChangeIds:
-            message.type === 'cad.replace' ? [] : message.acceptedChangeIds
+      if (
+        message.type === 'cad.preview-export' &&
+        !previewSession?.matchesSelection(
+          message.candidateId,
+          message.acceptedChangeIds
+        )
+      )
+        throw Error(manualText('stale'))
+      editor.state.confirming = true
+      try {
+        const response = await fetch(url + '/review', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            candidateId: message.candidateId,
+            acceptedChangeIds:
+              message.type === 'cad.replace' ? [] : message.acceptedChangeIds
+          })
         })
-      })
-      if (!response.ok) throw Error(manualText('failed'))
-      const result = await response.json()
-      const matches = () =>
-        editor.state.draft === draft &&
-        draft.drawingId === result.drawingId &&
-        draft.version === result.version &&
-        editor.state.snapshotId === result.snapshotId
-      if (!matches()) throw Error(manualText('stale'))
-      if (message.type === 'cad.replace') {
-        const file = await fetch(
-          url +
-            '/candidates/' +
-            encodeURIComponent(message.candidateId) +
-            '/file?session=' +
-            encodeURIComponent(sessionId)
-        )
-        if (!file.ok || result.groups !== null)
-          throw Error(manualText('failed'))
-        const bytes = await file.arrayBuffer()
+        if (!response.ok)
+          throw Error(manualText(response.status === 409 ? 'stale' : 'failed'))
+        const result = await response.json()
+        const matches = () =>
+          editor.state.draft === draft &&
+          draft.drawingId === result.drawingId &&
+          draft.version === result.version &&
+          editor.state.snapshotId === result.snapshotId
         if (!matches()) throw Error(manualText('stale'))
-        await editor.replace(bytes, result.summary)
-      } else {
-        if (
-          !previewSession?.matchesSelection(
-            message.candidateId,
-            message.acceptedChangeIds
-          ) ||
-          !previewSession.confirms(result.groups)
-        )
-          throw Error(manualText('stale'))
-        await closePreview()
-        if (!matches()) throw Error(manualText('stale'))
-        editor.commit(result.groups, result.summary)
+        if (message.type === 'cad.replace') {
+          const file = await fetch(
+            url +
+              '/candidates/' +
+              encodeURIComponent(message.candidateId) +
+              '/file?session=' +
+              encodeURIComponent(sessionId)
+          )
+          if (!file.ok || result.groups !== null)
+            throw Error(manualText('failed'))
+          const bytes = await file.arrayBuffer()
+          if (!matches()) throw Error(manualText('stale'))
+          editor.state.confirming = false
+          await editor.replace(bytes, result.summary)
+        } else {
+          if (
+            !previewSession?.matchesSelection(
+              message.candidateId,
+              message.acceptedChangeIds
+            ) ||
+            !previewSession.confirms(result.groups)
+          )
+            throw Error(manualText('stale'))
+          await closePreview()
+          if (!matches()) throw Error(manualText('stale'))
+          if (!result.token) editor.commit(result.groups, result.summary)
+          else {
+            const receipt = (failed: boolean) =>
+              fetch(url + '/receipt', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  sessionId,
+                  candidateId: message.candidateId,
+                  token: result.token,
+                  failed,
+                  revision: editor.state.snapshotId
+                })
+              })
+            try {
+              await editor.confirm(
+                result.groups,
+                result.summary,
+                result,
+                message.candidateId
+              )
+            } catch (e) {
+              await receipt(true)
+              throw e
+            }
+            const response = await receipt(false).catch(() => undefined)
+            if (!response?.ok) {
+              const check = await fetch(
+                url + '?session=' + encodeURIComponent(sessionId!),
+                { cache: 'no-store' }
+              )
+                .then(r => r.json())
+                .catch(() => undefined)
+              if (
+                !check?.task?.rounds.some(
+                  (r: {
+                    candidates: {
+                      candidateId: string
+                      receipt?: { revision: string }
+                    }[]
+                  }) =>
+                    r.candidates.some(
+                      c =>
+                        c.candidateId === message.candidateId &&
+                        c.receipt?.revision === editor.state.snapshotId
+                    )
+                )
+              )
+                throw Error(manualText('uncertain'))
+            }
+          }
+        }
+      } finally {
+        editor.state.confirming = false
       }
       reply({ type: 'cad.preview-adopted', requestId: message.requestId })
       publishContext()
       return
     }
     if (message.type === 'cad.preview-open') {
+      await manual?.refreshLock()
       const draft = manual?.state.draft
       if (
         !manual ||
-        !manual.state.editing ||
+        manual.blocked ||
         !draft ||
         manual.state.command ||
         manual.state.busy ||
@@ -602,10 +703,15 @@ function onCreate() {
       })
       return
     }
+    if (message.type === 'cad.preview-locate') {
+      previewSession.locate()
+      return
+    }
     if (message.type === 'cad.preview-apply') {
       const state = await previewSession.apply(
         message.candidateId,
-        message.acceptedGroupIds
+        message.acceptedGroupIds,
+        message.before
       )
       reply({
         type: 'cad.preview-applied',
@@ -635,7 +741,7 @@ function onCreate() {
       console.error('[et-dsh]', error)
       reply({
         type:
-          event.data.type === 'cad.open'
+          event.data?.type === 'cad.open'
             ? 'cad.open-failed'
             : 'cad.preview-failed',
         requestId: event.data?.requestId,
@@ -658,7 +764,9 @@ createApp({
         mode,
         theme: theme.value,
         embeddedEditing: Boolean(
-          controller.value?.state.editing && !controller.value.state.reviewing
+          controller.value?.state.editing &&
+          !controller.value.blocked &&
+          !controller.value.state.reviewing
         ),
         useMainThreadDraw: false,
         onCreate
@@ -680,6 +788,7 @@ createApp({
     computed(
       () =>
         !controller.value?.state.editing ||
+        controller.value.blocked ||
         controller.value.state.reviewing ||
         controller.value.state.busy
     )

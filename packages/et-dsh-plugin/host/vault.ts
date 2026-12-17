@@ -162,6 +162,10 @@ interface TaskRef {
 }
 
 interface TaskCandidate {
+  turn?: number
+  validation?: Record<string, unknown>
+  receipt?: { id: string; revision: string; groups: string[] }
+  claim?: { digest: string; expires: number; groups: string[] }
   candidateId: string
   round: number
   source: string
@@ -183,6 +187,9 @@ interface TaskRound {
 }
 
 interface DrawingContext {
+  readOnly?: boolean
+  draftRevision?: string
+  snapshotHash?: string
   units?: number
   currentLayer?: string
 }
@@ -395,17 +402,10 @@ export interface RegisteredDrawing {
   currentVersion: number
 }
 
-/**
- * 登记图纸。首次出现时把当前内容固化为 V1;重复登记返回既有登记,
- * 不覆盖已固化的历史版本。
- */
-export async function registerDrawing({
-  manualRequestId,
-  sessionId,
-  name,
-  source,
-  readBytes
-}: RegisterDrawingInput): Promise<RegisteredDrawing> {
+/** Resolve aliases without creating a version when another tab only previews the file. */
+export async function acapSourceDrawingId(
+  source: RegisterDrawingInput['source']
+) {
   let identity = drawingIdentity(source)
   if (source?.path && !source.attachmentId) {
     const alias = await readJson(
@@ -419,7 +419,21 @@ export async function registerDrawing({
       identity = drawingIdentity({ attachmentId: alias.attachmentId })
   }
   if (!identity) throw invalid('drawing source identity required')
-  const drawingId = drawingIdOf(identity)
+  return { drawingId: drawingIdOf(identity), identity }
+}
+
+/**
+ * 登记图纸。首次出现时把当前内容固化为 V1;重复登记返回既有登记,
+ * 不覆盖已固化的历史版本。
+ */
+export async function registerDrawing({
+  manualRequestId,
+  sessionId,
+  name,
+  source,
+  readBytes
+}: RegisterDrawingInput): Promise<RegisteredDrawing> {
+  const { drawingId, identity } = await acapSourceDrawingId(source)
   return withMutationLock(`drawing:${drawingId}`, async () => {
     const existing = await getDrawing(drawingId)
     if (existing) {
@@ -663,6 +677,10 @@ export async function getVersionFile(drawingId: string, version: number) {
 function taskSummary(publicOnly = false) {
   return (task: Task) => ({
     taskId: task.taskId,
+    ...(task.readOnly ? { readOnly: true } : {}),
+    ...(task.draftRevision
+      ? { draftRevision: task.draftRevision, snapshotHash: task.snapshotHash }
+      : {}),
     ...(task.snapshotId ? { snapshotId: task.snapshotId } : {}),
     sessionId: task.sessionId,
     drawingId: task.drawingId,
@@ -710,6 +728,8 @@ export interface CreateTaskInput extends DrawingContext {
  */
 export async function createTask({
   snapshot,
+  draftRevision,
+  readOnly,
   sessionId,
   name,
   source,
@@ -752,7 +772,18 @@ export async function createTask({
     )
       throw invalid('Invalid draft snapshot')
   }
+  if (
+    draftRevision &&
+    (!snapshot ||
+      draftRevision !== snapshot.id ||
+      version !== drawing.currentVersion)
+  )
+    throw conflict()
   const task: Task = {
+    ...(readOnly ? { readOnly: true } : {}),
+    ...(draftRevision && snapshot
+      ? { draftRevision, snapshotHash: sha256Hex(snapshot.bytes) }
+      : {}),
     ...(snapshot ? { snapshotId: snapshot.id } : {}),
     taskId,
     sessionId,
@@ -812,7 +843,7 @@ async function readTaskOrThrow(taskId: string): Promise<Task> {
   return task
 }
 
-function mutateTask<T>(
+export function acapMutateTask<T>(
   taskId: string,
   mutator: (task: Task) => Promise<T> | T
 ) {
@@ -828,7 +859,10 @@ export async function acapTaskSnapshot(taskId: string, sessionId: string) {
   const task = await readTaskOrThrow(taskId)
   if (task.sessionId !== sessionId) throw forbidden('task is session-scoped')
   if (!task.snapshotId) throw notFound()
-  return readFile(taskFilePath(taskId) + '.dxf')
+  const bytes = await readFile(taskFilePath(taskId) + '.dxf')
+  if (task.snapshotHash && sha256Hex(bytes) !== task.snapshotHash)
+    throw conflict()
+  return bytes
 }
 export async function getTask(taskId: string) {
   return readTaskOrThrow(taskId).then(taskSummary())
@@ -868,7 +902,7 @@ export function addTaskRef({
   label?: string
   sourceAttachmentId?: string
 }) {
-  return mutateTask(taskId, task => {
+  return acapMutateTask(taskId, task => {
     if (task.sessionId !== sessionId)
       throw forbidden('task refs are visible to the source session only')
     if (
@@ -907,7 +941,7 @@ export function rebaseTask({
   sessionId: string
   baselineVersion: number
 }) {
-  return mutateTask(taskId, async task => {
+  return acapMutateTask(taskId, async task => {
     if (task.sessionId !== sessionId) throw forbidden('task is session-scoped')
     const drawing = await getDrawing(task.drawingId)
     if (
@@ -936,6 +970,7 @@ export function rebaseTask({
 }
 
 export interface AddCandidateInput {
+  native?: { turn: number; validation: Record<string, unknown> }
   taskId: string
   sessionId: string
   round?: number
@@ -950,6 +985,7 @@ export interface AddCandidateInput {
 
 /** 保存扩展返回的候选(结构化改动 / 整图修订 / 建议),不占用版本号。 */
 export function addCandidate({
+  native,
   taskId,
   sessionId,
   round,
@@ -961,9 +997,10 @@ export function addCandidate({
   summary,
   extensionId
 }: AddCandidateInput) {
-  return mutateTask(taskId, async task => {
+  return acapMutateTask(taskId, async task => {
     if (task.sessionId !== sessionId)
       throw forbidden('candidates are visible to the source session only')
+    if (Boolean(task.draftRevision) !== Boolean(native)) throw forbidden()
     if (!SOURCES.has(source))
       throw invalid(
         'candidate source must be structured | whole-dxf | suggestion'
@@ -1007,7 +1044,8 @@ export function addCandidate({
       round: roundNumber,
       source,
       baseVersion: baseVersion ?? task.baselineVersion,
-      status: 'pending',
+      status: native ? 'computing' : 'pending',
+      ...native,
       changes: source === 'structured' ? (changes ?? null) : null,
       fileName: fileName ?? task.name,
       fileRef,

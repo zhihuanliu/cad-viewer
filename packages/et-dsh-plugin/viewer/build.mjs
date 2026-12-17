@@ -27,14 +27,13 @@ import { readBundledSkills } from '../dist/package/host/skills.js'
 const root = fileURLToPath(new URL('.', import.meta.url))
 const pluginRoot = fileURLToPath(new URL('../', import.meta.url))
 // Browser fixtures must never be picked up by pack:universal.
-const fixture = process.argv.includes('--test')
-  ? process.env.ET_DSH_TEST_FONT
-  : undefined
+const testBuild = process.argv.includes('--test')
+const fixture = testBuild ? process.env.ET_DSH_TEST_FONT : undefined
 const installRoot = join(
   pluginRoot,
-  fixture ? 'dist/browser-test' : 'dist/package'
+  testBuild ? 'dist/browser-test' : 'dist/package'
 )
-if (fixture) {
+if (testBuild) {
   for (const file of [
     'index.js',
     'host',
@@ -125,7 +124,14 @@ const aliases = [
     find: '@mlightcad/cad-editor/locale',
     replacement: source('cad-editor', 'locale/i18n.ts')
   },
-  ...['cad-simple-viewer', 'cad-svg-converter', 'three-renderer'].map(pkg => ({
+  ...[
+    'cad-script-core',
+    'cad-pdf-core',
+    'pdf-renderer',
+    'cad-simple-viewer',
+    'cad-svg-converter',
+    'three-renderer'
+  ].map(pkg => ({
     find: new RegExp(`^@mlightcad/${pkg}$`),
     replacement: source(pkg)
   }))
@@ -239,7 +245,7 @@ for await (const file of glob(
   await mkdir(dirname(destination), { recursive: true })
   await copyFile(sourceFile, destination)
 }
-if (!fixture)
+if (!testBuild)
   await writeFile(
     join(installRoot, 'package.json'),
     JSON.stringify(manifest, null, 2) + '\n'

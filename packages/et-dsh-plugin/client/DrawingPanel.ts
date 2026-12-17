@@ -111,6 +111,8 @@ export function acuiCreateDrawingPanel(
     sessionId,
     navigation,
     inputActions,
+    sendingDraft,
+    stop,
     draftFile,
     readWorkspaceFile,
     t
@@ -316,6 +318,7 @@ export function acuiCreateDrawingPanel(
         return
       const request: ContextRequest = {
         type: 'cad.context-request',
+        readOnly: !purpose,
         requestId: ++sequence.current,
         attachmentId: active.attachmentId,
         revision,
@@ -420,13 +423,27 @@ export function acuiCreateDrawingPanel(
       setTaskStatus({ key: 'busy', params: {} })
       try {
         let body
-        if (cadContext?.drawingId) {
+        if (message.drawingId || cadContext?.drawingId) {
           body = {
             sessionId,
-            drawingId: cadContext.drawingId,
+            drawingId: message.drawingId ?? cadContext?.drawingId,
+            draftRevision: message.draftRevision,
+            refs: message.kind
+              ? [
+                  {
+                    purpose: 'target',
+                    selection:
+                      message.kind === 'entities'
+                        ? { objectIds: message.objectIds }
+                        : message.kind === 'rectangle'
+                          ? { bboxWcs: message.bboxWcs }
+                          : { pointWcs: message.pointWcs }
+                  }
+                ]
+              : [],
             snapshotId: message.snapshotId,
             snapshotBytes: message.snapshotBytes,
-            baselineVersion: cadContext?.version,
+            baselineVersion: message.version ?? cadContext?.version,
             requirement: ''
           }
         } else if (active?.workspace && active.path) {
@@ -468,16 +485,8 @@ export function acuiCreateDrawingPanel(
         const inserted = inputActions.insertQuote(
           JSON.stringify({
             type: 'cad-task/v1',
-            snapshotUrl: created.snapshotId
-              ? routeRoot +
-                '/tasks/' +
-                created.taskId +
-                '/snapshot?session=' +
-                encodeURIComponent(sessionId)
-              : undefined,
             taskId: created.taskId,
             drawingId: created.drawingId,
-            name: created.name,
             baselineVersion: created.baselineVersion,
             requirement: created.requirement
           }),
@@ -629,6 +638,7 @@ export function acuiCreateDrawingPanel(
     function openPreview(candidate: Candidate) {
       const current = taskRef.current
       if (!current || !candidate?.changes?.length) return
+      setBefore(false)
       const requestId = ++sequence.current
       pendingPreview.current = {
         requestId,
@@ -655,7 +665,8 @@ export function acuiCreateDrawingPanel(
     }
 
     /** 逐组取舍：把改动组加入/移出已接受集合，工作副本重算。 */
-    function togglePreviewGroup(groupId: string) {
+    const [before, setBefore] = useState(false)
+    function togglePreviewGroup(groupId?: string) {
       const pending = pendingPreview.current
       if (!pending || !preview) return
       if (!pending.ready) return
@@ -664,14 +675,19 @@ export function acuiCreateDrawingPanel(
           .filter(group => group.accepted)
           .map(group => group.groupId)
       )
-      if (accepted.has(groupId)) accepted.delete(groupId)
-      else accepted.add(groupId)
+      const showBefore = !groupId && !before
+      setBefore(showBefore)
+      if (groupId) {
+        if (accepted.has(groupId)) accepted.delete(groupId)
+        else accepted.add(groupId)
+      }
       const acceptedGroupIds = [...accepted]
       const requestId = ++sequence.current
       pendingPreview.current = { ...pending, requestId, ready: false }
       setTaskStatus({ key: 'busy', params: {} })
       sendFrame({
         type: 'cad.preview-apply',
+        before: showBefore,
         requestId,
         candidateId: pending.candidate.candidateId,
         acceptedGroupIds
@@ -703,6 +719,7 @@ export function acuiCreateDrawingPanel(
 
     function closePreview() {
       setTaskStatus(null)
+      setBefore(false)
       setPreview(null)
       pendingPreview.current = null
       sendFrame({
@@ -731,6 +748,14 @@ export function acuiCreateDrawingPanel(
             )
             if (!disposed && taskRef.current === current) {
               setTaskBoth(data.task)
+              if (
+                data.task.rounds.some((r: TaskRecord['rounds'][number]) =>
+                  r.candidates.some(
+                    c => c.status === 'expired' || c.status === 'uncertain'
+                  )
+                )
+              )
+                setTaskStatus('contextStale')
             }
           } catch {
             // 轮询失败保持现有任务状态，等待下一拍。
@@ -791,6 +816,10 @@ export function acuiCreateDrawingPanel(
         )
           return
         const message = event.data as CadMessage
+        if (message?.type === 'cad.panel' && message.name === 'stop') {
+          stop?.()
+          return
+        }
         if (
           message?.type === 'cad.panel' &&
           (message.name === 'files' || message.name === 'ai')
@@ -870,7 +899,7 @@ export function acuiCreateDrawingPanel(
             setContextStatus('contextStale')
             return
           }
-          if (message.snapshotId) {
+          if (message.snapshotId && !message.taskId) {
             const bound = taskRef.current
             if (!bound || bound.snapshotId !== message.snapshotId) {
               setContextStatus('contextStale')
@@ -1145,7 +1174,81 @@ export function acuiCreateDrawingPanel(
       ? (drawings.find(item => item.drawingId === task.drawingId) ?? null)
       : null
     const taskCardChildren = []
-    const hasCandidates = task?.rounds.some(r => r.candidates.length)
+    const hasCandidates = task?.rounds.some(r =>
+      r.candidates.some(c => c.status === 'pending')
+    )
+    const seen = useRef(new Set<string>())
+    useEffect(() => {
+      if (!task?.draftRevision) return
+      const sending = !!sendingDraft?.includes(task.taskId)
+      frame.current?.contentWindow?.postMessage(
+        { type: 'cad.sending', snapshotId: task.snapshotId, sending },
+        origin
+      )
+      if (
+        cadContext?.attachmentId &&
+        cadContext.snapshotId !== task.snapshotId &&
+        !preview
+      )
+        setTaskStatus('contextStale')
+    }, [sendingDraft, task?.taskId, cadContext?.snapshotId])
+    useEffect(() => {
+      if (
+        !cadContext?.attachmentId ||
+        !cadContext.snapshotId ||
+        !cadContext.drawingId ||
+        pendingPreview.current
+      )
+        return
+      let disposed = false
+      if (!task) {
+        void apiRequest(
+          routeRoot + '/tasks?session=' + encodeURIComponent(sessionId)
+        )
+          .then(async data => {
+            const hit = data.tasks.find(
+              (v: TaskRecord) =>
+                !v.readOnly &&
+                v.drawingId === cadContext.drawingId &&
+                v.snapshotId === cadContext.snapshotId
+            )
+            if (hit) {
+              const detail = await apiRequest(
+                routeRoot +
+                  '/tasks/' +
+                  hit.taskId +
+                  '?session=' +
+                  encodeURIComponent(sessionId)
+              )
+              if (!disposed && !taskRef.current) {
+                setTaskBoth(detail.task)
+                bindTaskToDoc(detail.task, cadContext.attachmentId!)
+              }
+            }
+          })
+          .catch(() => {})
+      } else if (
+        cadContext.reviewReady !== false &&
+        task.snapshotId === cadContext.snapshotId &&
+        task.drawingId === cadContext.drawingId
+      ) {
+        const candidate = task.rounds
+          .flatMap(r => r.candidates)
+          .find(c => c.turn && c.status === 'pending')
+        if (candidate && !seen.current.has(candidate.candidateId)) {
+          seen.current.add(candidate.candidateId)
+          openPreview(candidate)
+        }
+      }
+      return () => {
+        disposed = true
+      }
+    }, [
+      cadContext?.snapshotId,
+      cadContext?.attachmentId,
+      cadContext?.reviewReady,
+      task
+    ])
     if (task && hasCandidates) {
       taskCardChildren.push(
         h(
@@ -1164,120 +1267,123 @@ export function acuiCreateDrawingPanel(
               'div',
               { key: round.round },
               round.candidates.length
-                ? round.candidates.map(candidate => {
-                    const sourceLabel =
-                      candidate.source === 'structured'
-                        ? t('candidateSourceStructured')
-                        : candidate.source === 'whole-dxf'
-                          ? t('candidateSourceWholeDxf')
-                          : t('candidateSourceSuggestion')
-                    const statusLabel =
-                      candidate.status === 'adopted'
-                        ? t('candidateAdopted', {
-                            version: candidate.adoptedVersion
-                          })
-                        : candidate.status === 'rejected'
-                          ? t('candidateRejected')
-                          : t('candidatePending')
-                    const adoptable =
-                      candidate.status === 'pending' &&
-                      candidate.source === 'whole-dxf'
-                    return h(
-                      'div',
-                      {
-                        key: candidate.candidateId,
-                        className: 'et-cad-candidate'
-                      },
-                      h('span', { className: 'et-cad-badge' }, sourceLabel),
-                      h('span', { className: 'et-cad-badge' }, statusLabel),
-                      h(
-                        'span',
-                        {
-                          className: 'et-cad-candidate-summary',
-                          title: candidate.summary
-                        },
-                        candidate.summary
-                      ),
-                      adoptable && wholeReview?.id === candidate.candidateId
-                        ? h(
-                            'div',
-                            {
-                              style: {
-                                display: 'grid',
-                                gridTemplateColumns: '1fr 1fr'
-                              }
-                            },
-                            versionPane(
-                              taskDrawing?.history.find(
-                                v => v.version === candidate.baseVersion
-                              ) ?? {
-                                version: candidate.baseVersion,
-                                fileName: task.name
-                              }
-                            ),
-                            h(ReviewPane, {
-                              sessionId,
-                              t,
-                              name: candidate.fileName,
-                              source:
-                                routeRoot +
-                                '/tasks/' +
-                                task.taskId +
-                                '/candidates/' +
-                                candidate.candidateId +
-                                '/file?session=' +
-                                encodeURIComponent(sessionId),
-                              onOpened: () =>
-                                setWholeReview(current =>
-                                  current?.id === candidate.candidateId
-                                    ? { ...current, ready: true }
-                                    : current
-                                )
+                ? round.candidates
+                    .filter(c => c.status === 'pending')
+                    .map(candidate => {
+                      const sourceLabel =
+                        candidate.source === 'structured'
+                          ? t('candidateSourceStructured')
+                          : candidate.source === 'whole-dxf'
+                            ? t('candidateSourceWholeDxf')
+                            : t('candidateSourceSuggestion')
+                      const statusLabel =
+                        candidate.status === 'adopted'
+                          ? t('candidateAdopted', {
+                              version: candidate.adoptedVersion
                             })
-                          )
-                        : null,
-                      adoptable
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'et-cad-task-button',
-                              'data-kind': 'primary',
-                              disabled:
-                                (!manualActive && wholeReview?.ready) ||
-                                (wholeReview?.id === candidate.candidateId &&
-                                  !wholeReview.ready),
-                              onClick: () =>
-                                wholeReview?.id === candidate.candidateId &&
-                                wholeReview.ready
-                                  ? void adoptCandidate(candidate)
-                                  : setWholeReview({
-                                      id: candidate.candidateId,
-                                      ready: false
-                                    })
-                            },
-                            wholeReview?.id === candidate.candidateId
-                              ? t('adopt')
-                              : t('preview')
-                          )
-                        : null,
-                      candidate.source === 'structured' &&
-                        candidate.status === 'pending'
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'et-cad-task-button',
-                              disabled:
-                                !manualActive ||
-                                candidate.baseVersion !== task.baselineVersion,
-                              onClick: () => openPreview(candidate)
-                            },
-                            t('preview')
-                          )
-                        : null
-                    )
-                  })
+                          : candidate.status === 'rejected'
+                            ? t('candidateRejected')
+                            : t('candidatePending')
+                      const adoptable =
+                        candidate.status === 'pending' &&
+                        candidate.source === 'whole-dxf'
+                      return h(
+                        'div',
+                        {
+                          key: candidate.candidateId,
+                          className: 'et-cad-candidate'
+                        },
+                        h('span', { className: 'et-cad-badge' }, sourceLabel),
+                        h('span', { className: 'et-cad-badge' }, statusLabel),
+                        h(
+                          'span',
+                          {
+                            className: 'et-cad-candidate-summary',
+                            title: candidate.summary
+                          },
+                          candidate.summary
+                        ),
+                        adoptable && wholeReview?.id === candidate.candidateId
+                          ? h(
+                              'div',
+                              {
+                                style: {
+                                  display: 'grid',
+                                  gridTemplateColumns: '1fr 1fr'
+                                }
+                              },
+                              versionPane(
+                                taskDrawing?.history.find(
+                                  v => v.version === candidate.baseVersion
+                                ) ?? {
+                                  version: candidate.baseVersion,
+                                  fileName: task.name
+                                }
+                              ),
+                              h(ReviewPane, {
+                                sessionId,
+                                t,
+                                name: candidate.fileName,
+                                source:
+                                  routeRoot +
+                                  '/tasks/' +
+                                  task.taskId +
+                                  '/candidates/' +
+                                  candidate.candidateId +
+                                  '/file?session=' +
+                                  encodeURIComponent(sessionId),
+                                onOpened: () =>
+                                  setWholeReview(current =>
+                                    current?.id === candidate.candidateId
+                                      ? { ...current, ready: true }
+                                      : current
+                                  )
+                              })
+                            )
+                          : null,
+                        adoptable
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'et-cad-task-button',
+                                'data-kind': 'primary',
+                                disabled:
+                                  (!manualActive && wholeReview?.ready) ||
+                                  (wholeReview?.id === candidate.candidateId &&
+                                    !wholeReview.ready),
+                                onClick: () =>
+                                  wholeReview?.id === candidate.candidateId &&
+                                  wholeReview.ready
+                                    ? void adoptCandidate(candidate)
+                                    : setWholeReview({
+                                        id: candidate.candidateId,
+                                        ready: false
+                                      })
+                              },
+                              wholeReview?.id === candidate.candidateId
+                                ? t('adopt')
+                                : t('preview')
+                            )
+                          : null,
+                        candidate.source === 'structured' &&
+                          candidate.status === 'pending'
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'et-cad-task-button',
+                                disabled:
+                                  (!manualActive && !task.draftRevision) ||
+                                  candidate.baseVersion !==
+                                    task.baselineVersion,
+                                onClick: () => openPreview(candidate)
+                              },
+                              t('preview')
+                            )
+                          : null
+                      )
+                    })
                 : null
             )
           ),
@@ -1290,12 +1396,78 @@ export function acuiCreateDrawingPanel(
                 { className: 'et-cad-section-label' },
                 t('previewStructured')
               ),
+              h(
+                'button',
+                {
+                  className: 'et-cad-task-button',
+                  onClick: () => togglePreviewGroup()
+                },
+                t(before ? 'after' : 'before')
+              ),
+              h(
+                'button',
+                {
+                  className: 'et-cad-task-button',
+                  onClick: () =>
+                    sendFrame({
+                      type: 'cad.preview-locate',
+                      requestId: ++sequence.current
+                    })
+                },
+                t('locateChange')
+              ),
+              pendingPreview.current?.candidate.turn &&
+                h(
+                  'button',
+                  {
+                    className: 'et-cad-task-button',
+                    onClick: async () => {
+                      const candidateId =
+                        pendingPreview.current?.candidate.candidateId
+                      if (!task || !candidateId) return
+                      try {
+                        await apiRequest(
+                          routeRoot + '/tasks/' + task.taskId + '/reject',
+                          { method: 'POST', body: { sessionId, candidateId } }
+                        )
+                        closeTask()
+                      } catch {
+                        setTaskStatus('contextStale')
+                      }
+                    }
+                  },
+                  t('reject')
+                ),
               preview.groups.map(group =>
                 h(
                   'div',
                   { key: group.groupId, className: 'et-cad-history-row' },
                   h('span', { className: 'et-cad-badge' }, group.intent),
                   h('span', { className: 'et-cad-history-note' }, group.label),
+                  pendingPreview.current?.candidate.changes
+                    ?.find(item => item.groupId === group.groupId)
+                    ?.ops.map((op, i) =>
+                      h(
+                        'span',
+                        {
+                          key: i,
+                          style: {
+                            borderBottom:
+                              '3px ' +
+                              (op.op === 'erase' ? 'dashed ' : 'solid ') +
+                              ({
+                                erase: '#ef4444',
+                                add: '#10b981',
+                                setLayer: '#c084fc'
+                              }[op.op] ?? '#38bdf8')
+                          }
+                        },
+                        op.op === 'move'
+                          ? t('moveDelta') + ' (' + op.dx + ', ' + op.dy + ')'
+                          : t('op_' + op.op) +
+                              (op.layer ? ' · ' + op.layer : '')
+                      )
+                    ),
                   h(
                     'button',
                     {
@@ -1317,6 +1489,7 @@ export function acuiCreateDrawingPanel(
                     className: 'et-cad-task-button',
                     'data-kind': 'primary',
                     disabled:
+                      before ||
                       !!preview.failed?.length ||
                       !preview.groups.some(group => group.accepted),
                     onClick: exportPreview
@@ -1386,7 +1559,7 @@ export function acuiCreateDrawingPanel(
                   : t('empty')
           )
         : null,
-      !manualActive &&
+      (!manualActive || panel) &&
         (panel ||
           ((!active || ambiguous || openStatus === 'openFailed') &&
             ready &&
