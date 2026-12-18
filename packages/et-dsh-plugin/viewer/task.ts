@@ -55,6 +55,19 @@ export function entityBounds(
         }
       : { min: { x: min.x, y: min.y }, max: { x: max.x, y: max.y } }
   }
+  if (!box) return undefined
+  const width = box.max.x - box.min.x,
+    height = box.max.y - box.min.y
+  if (width < 0 || height < 0 || (!width && !height)) return undefined
+  // A single horizontal or vertical line still needs a nonempty zoom window.
+  if (!width) {
+    box.min.x -= height * 0.025
+    box.max.x += height * 0.025
+  }
+  if (!height) {
+    box.min.y -= width * 0.025
+    box.max.y += width * 0.025
+  }
   return box
 }
 

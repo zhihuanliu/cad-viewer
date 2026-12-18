@@ -166,7 +166,10 @@ test('sidebar preserves attachment identity and reads workspace references witho
     const sidebar = render()
     assert.equal(frameMessages.length, 0)
     const files = sidebar[1].children.at(-1)
-    files.children.flat().find(node => node?.props?.key==='chosen').props.onClick()
+    files.children
+      .flat()
+      .find(node => node?.props?.key === 'chosen')
+      .props.onClick()
     assert.equal(frameMessages.at(-1).attachmentId, 'chosen')
     receive({ type: 'cad.opened', requestId: frameMessages.at(-1).requestId })
     receive({
@@ -337,6 +340,60 @@ test('sidebar preserves attachment identity and reads workspace references witho
     const localQuote = JSON.parse(quotes.at(-1).text)
     assert.equal(localQuote.source.attachmentId, contentId)
     assert.deepEqual(localQuote.objectIds, ['1A'])
+    panel.props = draftProps(['draft-1'])
+    render()
+    const point = {
+      type: 'cad.quote',
+      attachmentId: contentId,
+      quoteId: 'a',
+      taskId: 't-123456789abc',
+      pointWcs: [12, 34],
+      hit: { objectId: '1A', type: 'LINE', layer: '0' }
+    }
+    receive(point)
+    const first = quotes.at(-1).text
+    assert.equal(JSON.parse(first).hit.objectId, '1A')
+    receive({
+      ...point,
+      quoteId: 'b',
+      pointWcs: undefined,
+      hit: undefined,
+      bboxWcs: [1, 2, 3, 4]
+    })
+    assert.equal(quotes.length, 5)
+    receive({ ...point, quoteId: 'c', taskId: 't-abcdef123456' })
+    assert.equal(frameMessages.at(-1).type, 'cad.quote-conflict')
+    assert.equal(quotes.length, 5)
+    listeners.get('dsh-quote-activate')({ detail: first, preventDefault() {} })
+    assert.equal(frameMessages.at(-1).type, 'cad.quote-focus')
+    listeners.get('dsh-quote-hover')({ detail: { text: first, active: true } })
+    assert.equal(frameMessages.at(-1).type, 'cad.quote-hover')
+    assert.equal(frameMessages.at(-1).quote.quoteId, 'a')
+    listeners.get('dsh-quote-hover')({ detail: { text: first, active: false } })
+    assert.equal(frameMessages.at(-1).quote, undefined)
+    panel.props.quoteDraft = first
+    render()
+    assert.equal(frameMessages.at(-1).type, 'cad.quote-list')
+    assert.deepEqual(
+      [...frameMessages.at(-1).list].map(q => q.quoteId),
+      ['a']
+    )
+    panel.props.sendingDraft = first
+    render()
+    assert.equal(frameMessages.at(-1).list.length, 1)
+    panel.props.sendingDraft = undefined
+    render()
+    assert.equal(frameMessages.at(-1).list.length, 1)
+    panel.props.sendingDraft = first
+    render()
+    panel.props.sendingDraft = undefined
+    panel.props.quoteDraft = ''
+    render()
+    assert.equal(frameMessages.at(-1).list.length, 0)
+    assert.equal(frameMessages.at(-1).sent, true)
+    listeners.get('dsh-quote-activate')({ detail: first, preventDefault() {} })
+    assert.equal(frameMessages.at(-1).type, 'cad.quote-focus')
+    assert.equal(quotes.length, 5)
   } finally {
     hooks.forEach(hook => hook.dispose?.())
     timers.forEach(clearTimeout)
@@ -361,7 +418,10 @@ test('draft attachment clicks select the exact File from the scoped composer rai
     }
   }
   runInNewContext(
-    await readFile(new URL('../dist/package/client.js', import.meta.url), 'utf8'),
+    await readFile(
+      new URL('../dist/package/client.js', import.meta.url),
+      'utf8'
+    ),
     {
       window: {
         location: {},

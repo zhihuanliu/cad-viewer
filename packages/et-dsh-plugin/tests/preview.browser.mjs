@@ -211,6 +211,7 @@ try {
   const canvas = viewer.locator('.ml-cad-container canvas').first()
   const box = await canvas.boundingBox()
   assert.ok(box)
+
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
   await page.waitForFunction(
     () =>
@@ -493,6 +494,16 @@ try {
   await setHostLanguage('zh-CN')
   const documentBar = viewer.locator('.manual-toolbar')
   await documentBar.locator('[data-action=history]').waitFor()
+  // A second tab has no draft yet. A locked source must already be read-only.
+  const sourceState = '**/drawings/source-state'
+  await page.route(sourceState, route =>
+    route.fulfill({ json: { locked: true } })
+  )
+  await documentBar
+    .locator('[data-action=edit]:disabled')
+    .waitFor({ timeout: 5000 })
+  await page.unroute(sourceState)
+  await documentBar.locator('[data-action=edit]:enabled').waitFor()
   assert.equal(await documentBar.getAttribute('lang'), 'zh')
   assert.equal(
     await documentBar.locator('[data-action=edit]').innerText(),
@@ -505,15 +516,6 @@ try {
   await setHostLanguage('en')
   await viewer.getByRole('button', { name: 'Edit drawing' }).waitFor()
   await page.locator('iframe').evaluate(frame => (frame.width = '420'))
-  // A second tab has no draft yet. A locked source must already be read-only.
-  const sourceState = '**/drawings/source-state'
-  await page.route(sourceState, route =>
-    route.fulfill({ json: { locked: true } })
-  )
-  await documentBar
-    .locator('[data-action=edit]:disabled')
-    .waitFor({ timeout: 5000 })
-  await page.unroute(sourceState)
   await viewer.locator('.manual-toolbar [data-action=edit]').click()
   await viewer.locator('.manual-toolbar [data-action=save]').waitFor()
   // Candidate polling can observe turn/end before the Viewer receives the unlock.
@@ -525,6 +527,7 @@ try {
     .locator('[data-action=finish]:disabled')
     .waitFor({ timeout: 5000 })
   await page.unroute(lockState)
+  await documentBar.locator('[data-action=finish]:enabled').waitFor()
   // 预览：打开底稿工作副本并应用改动。
   await page.evaluate(
     payload => {
@@ -1597,6 +1600,147 @@ try {
   console.log(
     'Manual drawing survived undo, redo, version save and named workspace export.'
   )
+  await page.evaluate(() => {
+    window.messages = []
+    const iframe = document.querySelector('iframe')
+    iframe.replaceWith(iframe.cloneNode())
+  })
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.ready')
+  )
+  await page.unroute('**/drawings/manual-start')
+  // Use a separate drawing so the tracked quote draft cannot affect legacy candidates.
+  drawings.push({
+    ...drawings[0],
+    attachmentId: 'quote-fixture',
+    name: 'quote.dxf'
+  })
+  await writeFile(
+    join(root, sessionId + '.json'),
+    JSON.stringify(
+      drawings.map(({ attachmentId, name }) => ({ attachmentId, name }))
+    )
+  )
+  await page.locator('iframe').evaluate(frame => (frame.width = '1000'))
+  await page.evaluate(() => {
+    window.messages = []
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.open',
+        manualEditing: true,
+        attachmentId: 'quote-fixture',
+        name: 'quote.dxf',
+        requestId: 191
+      },
+      location.origin
+    )
+  })
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.requestId === 191 && m.type === 'cad.opened')
+  )
+  {
+    const box = await canvas.boundingBox()
+    assert.ok(box)
+    const quoteButton = viewer.locator('[data-action=quote]')
+    await quoteButton.click()
+    await viewer.locator('[data-action=quote][aria-pressed=true]').waitFor()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.click(box.x + 120, box.y + 96)
+    await page.mouse.move(box.x + 150, box.y + 160)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 80, box.y + 90, { steps: 4 })
+    await page.mouse.up()
+    await page.waitForFunction(
+      () => window.messages.filter(m => m.type === 'cad.quote').length === 3,
+      undefined,
+      { timeout: 12000 }
+    )
+    const quotes = await page.evaluate(() =>
+      window.messages.filter(m => m.type === 'cad.quote')
+    )
+    const bound = await page.evaluate(() =>
+      window.messages.find(m => m.type === 'cad.quote-task')
+    )
+    assert.equal(bound?.task.taskId, quotes[0].taskId)
+    assert.equal(bound.task.snapshotHash, quotes[0].fingerprint)
+    assert.ok(!bound.task.readOnly)
+    assert.ok(quotes[0].hit?.objectId)
+    assert.equal(quotes[1].hit, undefined)
+    assert.equal(quotes[1].pointWcs.length, 2)
+    assert.equal(quotes[2].bboxWcs.length, 4)
+    assert.equal(quotes[0].taskId, quotes[2].taskId)
+    assert.equal(quotes[0].taskId, quotes[1].taskId)
+    await page.keyboard.press('Escape')
+    assert.equal(await quoteButton.getAttribute('aria-pressed'), 'false')
+    const overlay = viewer.locator('[data-quote-overlay]')
+    const opacity = () =>
+      overlay.evaluate(async node => {
+        await new Promise(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        )
+        return node.getContext('2d').getImageData(110, 130, 1, 1).data[3]
+      })
+    const sendQuote = data =>
+      page.evaluate(
+        data =>
+          document
+            .querySelector('iframe')
+            .contentWindow.postMessage(data, location.origin),
+        data
+      )
+    assert.ok(
+      (await opacity()) > 0,
+      'rectangle survives Esc before acknowledgement'
+    )
+    await sendQuote({ type: 'cad.quote-failed', quoteId: quotes[2].quoteId })
+    await viewer.locator('.et-quote-actions button').first().click()
+    await page.waitForFunction(
+      () => window.messages.filter(m => m.type === 'cad.quote').length === 4
+    )
+    const list = quotes.map((q, i) => ({ ...q, number: i + 1 }))
+    await sendQuote({ type: 'cad.quote-list', list })
+    const current = await opacity()
+    assert.ok(current > 0)
+    await sendQuote({ type: 'cad.quote-hover', quote: list[0] })
+    assert.ok((await opacity()) < current, 'hover dims the other references')
+    await sendQuote({ type: 'cad.quote-hover' })
+    assert.equal(await opacity(), current)
+    await sendQuote({ type: 'cad.quote-list', list: list.slice(0, 2) })
+    assert.equal(await opacity(), 0, 'explicit removal clears the rectangle')
+    await sendQuote({ type: 'cad.quote-list', list })
+    assert.ok((await opacity()) > 0)
+    await sendQuote({ type: 'cad.quote-list', list: [], sent: true })
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('iframe')
+          .contentDocument.querySelector('[data-quote-overlay]')
+          .getContext('2d')
+          .getImageData(110, 130, 1, 1).data[3] === 0
+    )
+    for (const [index, selected] of quotes.entries()) {
+      await page.evaluate(
+        q =>
+          document.querySelector('iframe').contentWindow.postMessage(
+            {
+              type: 'cad.quote-focus',
+              quote: {
+                ...q,
+                source: { drawingId: q.drawingId, version: q.version }
+              }
+            },
+            location.origin
+          ),
+        selected
+      )
+      await page.waitForFunction(
+        count =>
+          window.messages.filter(m => m.type === 'cad.ref-located' && m.ok)
+            .length === count,
+        index + 1
+      )
+    }
+  }
 } finally {
   await browser?.close()
   await new Promise(resolve => server.close(resolve))

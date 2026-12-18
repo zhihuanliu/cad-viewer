@@ -1,5 +1,7 @@
+import { type AcApQuote, acapQuotes } from '../host/quotes.js'
 import { apiRequest, decode, resourcePath } from './api.js'
 import panelStyles from './panel.css'
+import {acuiQuoteSummary} from './quote-events.js'
 import { insertSnapshotQuote, snapshotContent } from './selection.js'
 import type {
   AttachmentItem,
@@ -38,12 +40,14 @@ export function acuiCreateDrawingPanel(
     sessionId,
     source,
     name,
+    quote,
     onOpened,
     t
   }: {
     sessionId: string
     source: string
     name: string
+    quote?: AcApQuote
     onOpened?: () => void
     t: PanelProps['t']
   }) {
@@ -59,7 +63,14 @@ export function acuiCreateDrawingPanel(
           event.origin !== window.location.origin
         )
           return
+        if (quote && event.data?.type === 'cad.ref-located' && !event.data.ok)
+          setFailure(true)
         if (event.data?.type === 'cad.opened') {
+          if (quote)
+            frame.current?.contentWindow?.postMessage(
+              { type: 'cad.quote-focus', quote },
+              window.location.origin
+            )
           callback.current?.()
           return
         }
@@ -102,7 +113,7 @@ export function acuiCreateDrawingPanel(
         ref: frame,
         title: name,
         src: routeRoot + '/viewer/?session=' + encodeURIComponent(sessionId),
-        style: { width: '100%', height: '320px', border: 0 }
+        style: { width: '100%', height: quote ? '75vh' : '320px', border: 0 }
       })
     )
   }
@@ -111,6 +122,7 @@ export function acuiCreateDrawingPanel(
     sessionId,
     navigation,
     inputActions,
+    quoteDraft = '',
     sendingDraft,
     stop,
     draftFile,
@@ -251,6 +263,63 @@ export function acuiCreateDrawingPanel(
       status !== 'openFailed' &&
       status !== 'waitingForAttachment' &&
       status !== 'duplicateName'
+    const currentSource = useRef<Drawing | undefined>(undefined)
+    currentSource.current = sourceReady ? active : undefined
+    const submittingQuotes = useRef(false)
+    const draftRefs = useRef<AcApQuote[]>([])
+    const postQuote = (data: unknown) =>
+      frame.current?.contentWindow?.postMessage(data, origin)
+    useEffect(() => {
+      const list = acapQuotes(quoteDraft, sessionId)
+      const hadQuotes = draftRefs.current.length > 0
+      const sent =
+        submittingQuotes.current && sendingDraft === undefined && !list.length
+      submittingQuotes.current = sendingDraft !== undefined && hadQuotes
+      if (sendingDraft !== undefined && !list.length && hadQuotes) return
+      draftRefs.current = list
+      if (!hadQuotes && !list.length) return
+      postQuote({
+        type: 'cad.quote-list',
+        sent,
+        list: list.filter(q => q.source.attachmentId === active?.attachmentId)
+      })
+    }, [quoteDraft, sendingDraft, sessionId, active?.attachmentId])
+    useEffect(() => {
+      function focus(event: Event) {
+        const text = (event as CustomEvent).detail
+        if (typeof text !== 'string') return
+        const [quote] = acapQuotes(text, sessionId)
+        if (!quote) return
+        event.preventDefault()
+        if (
+          !currentSource.current ||
+          quote.source.attachmentId !== currentSource.current.attachmentId
+        ) {
+          setTaskStatus('locateHint')
+          return
+        }
+        postQuote({ type: 'cad.quote-focus', quote })
+      }
+      function hover(event: Event) {
+        const detail = (event as CustomEvent).detail
+        if (typeof detail?.text !== 'string') return
+        const [quote] = acapQuotes(detail.text, sessionId)
+        if (
+          quote &&
+          currentSource.current?.attachmentId === quote.source.attachmentId
+        )
+          postQuote({
+            type: 'cad.quote-hover',
+            quote: detail.active ? quote : undefined
+          })
+      }
+      window.addEventListener('dsh-quote-hover', hover)
+      window.addEventListener('dsh-quote-activate', focus)
+      return () => {
+        window.removeEventListener('dsh-quote-hover', hover)
+        window.removeEventListener('dsh-quote-activate', focus)
+      }
+    }, [sessionId, origin])
     const openStatus =
       listFailed && !path && !navigation.params?.draftId
         ? 'listFailed'
@@ -849,6 +918,76 @@ export function acuiCreateDrawingPanel(
         )
           return
         const message = event.data as CadMessage
+        if (
+          message?.type === 'cad.quote-task' &&
+          message.attachmentId &&
+          message.attachmentId === currentSource.current?.attachmentId &&
+          message.task?.sessionId === sessionId
+        ) {
+          setTaskBoth(message.task)
+          bindTaskToDoc(message.task, message.attachmentId)
+          return
+        }
+        if (message?.type === 'cad.quote') {
+          const active = currentSource.current
+          const fail = () =>
+            postQuote({ type: 'cad.quote-failed', quoteId: message.quoteId })
+          if (!active || active.attachmentId !== message.attachmentId)
+            return fail()
+          const existing = draftRefs.current
+          if (existing.some(q => q.taskId !== message.taskId)) {
+            postQuote({ type: 'cad.quote-conflict', quoteId: message.quoteId })
+            return
+          }
+          const number =
+            message.number &&
+            Number.isSafeInteger(message.number) &&
+            message.number > 0 &&
+            !existing.some(q => q.number === message.number)
+              ? message.number
+              : existing.reduce((n, q) => Math.max(n, q.number ?? 0), 0) + 1
+          const payload = {
+            ...message,
+            number,
+            quoteAction: {
+              label:
+                active.name +
+                ' · ' +
+                (message.pointWcs ?? message.bboxWcs)?.join(', ')
+            },
+            type: 'cad-context/v1',
+            space: 'model',
+            source: {
+              sessionId,
+              attachmentId: active.attachmentId,
+              name: active.name,
+              path: active.path,
+              drawingId: message.drawingId,
+              version: message.version
+            }
+          }
+          const text = JSON.stringify(payload)
+          const [quote] = acapQuotes(text, sessionId)
+          if (!quote) return fail()
+          if (existing.some(q => q.quoteId === quote.quoteId))
+            return postQuote({ type: 'cad.quote-list', list: existing })
+          const summary=acuiQuoteSummary(quote)
+          const retain =
+            typeof document !== 'undefined' &&
+            document.activeElement === frame.current
+          if (
+            inputActions?.insertQuote(text,summary)
+          ) {
+            draftRefs.current = [...existing, quote]
+            postQuote({ type: 'cad.quote-list', list: draftRefs.current })
+            if (retain) frame.current?.contentWindow?.focus()
+            setContextStatus('contextAdded')
+          } else {
+            fail()
+            setContextStatus('draftUnavailable')
+          }
+          return
+        }
         if (message?.type === 'cad.panel' && message.name === 'stop') {
           stop?.()
           return
@@ -1733,5 +1872,26 @@ export function acuiCreateDrawingPanel(
     )
   }
 
+  DrawingPanel.Snapshot = ({
+    sessionId,
+    quote,
+    t
+  }: {
+    sessionId: string
+    quote: AcApQuote
+    t: PanelProps['t']
+  }) =>
+    h(ReviewPane, {
+      sessionId,
+      quote,
+      t,
+      name: quote.taskId + '.dxf',
+      source:
+        routeRoot +
+        '/tasks/' +
+        quote.taskId +
+        '/snapshot?session=' +
+        encodeURIComponent(sessionId)
+    })
   return DrawingPanel
 }

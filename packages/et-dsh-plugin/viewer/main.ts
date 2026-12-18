@@ -40,6 +40,7 @@ import { acuiFollowHostLocale, acuiManualText as manualText } from './locale.ts'
 import { canEditDrawing, ManualEditor } from './manual.ts'
 import { CadPickConfirmation } from './pick.ts'
 import { CadPreviewSession } from './preview.ts'
+import { acuiInstallQuotes, acuiQuoting } from './quotes.ts'
 import { referenceBounds } from './task.ts'
 
 const origin = window.location.origin
@@ -70,6 +71,7 @@ interface CadContext {
   tooMany?: boolean
 }
 
+let quotes: ReturnType<typeof acuiInstallQuotes> | undefined
 let pending: OpenDrawingRequest | undefined
 let opening = false
 const controller = shallowRef<ManualEditor>()
@@ -229,6 +231,7 @@ function createPickConfirmation(manager: AcApDocManager) {
     available: () =>
       Boolean(
         sessionId &&
+        !acuiQuoting.value &&
         !opening &&
         !previewSession?.active &&
         !manual?.state.busy &&
@@ -363,24 +366,26 @@ async function openPending() {
           if (pending) continue
           // 附件 URL 末段是 ID,格式识别需要原始文件名。
           const options = await manager.resolveOpenDocumentDefaults()
-          const fingerprint =
-            manualEditing && path && crypto.subtle
-              ? crypto.subtle
-                  .digest('SHA-256', bytes)
-                  .then(hash =>
-                    Array.from(new Uint8Array(hash), b =>
-                      b.toString(16).padStart(2, '0')
-                    ).join('')
-                  )
-                  .catch(() => undefined)
-              : undefined
+          const fingerprint = crypto.subtle
+            ? crypto.subtle
+                .digest('SHA-256', bytes)
+                .then(hash =>
+                  Array.from(new Uint8Array(hash), b =>
+                    b.toString(16).padStart(2, '0')
+                  ).join('')
+                )
+                .catch(() => undefined)
+            : undefined
           if (
             !(await manager.openDocument(name, bytes, { ...options, mode }))
           ) {
             throw new Error('CAD document could not be opened')
           }
-          if (fingerprint)
-            manual?.fingerprints.set(manager.curDocument, fingerprint)
+          if (fingerprint) {
+            manual?.quoteSources.set(manager.curDocument, fingerprint)
+            if (manualEditing && path)
+              manual?.fingerprints.set(manager.curDocument, fingerprint)
+          }
           documents.set(attachmentId, manager.curDocument)
           attachmentIds.set(manager.curDocument, attachmentId)
         }
@@ -440,6 +445,17 @@ function onCreate() {
     )
   controller.value = manual
   if (manual)
+    quotes = acuiInstallQuotes(
+      manager,
+      manual,
+      () =>
+        opening || previewSession?.active || manual?.state.reviewing
+          ? undefined
+          : attachmentIds.get(manager.curDocument),
+      reply,
+      () => confirmation?.sync()
+    )
+  if (manual)
     watch(
       () => [
         manual?.state.snapshotId,
@@ -461,6 +477,28 @@ function onCreate() {
   async function handle(event: MessageEvent) {
     if (event.origin !== origin || event.source !== window.parent) return
     const message: unknown = event.data
+    if (event.data?.type === 'cad.quote-list') {
+      if (Array.isArray(event.data.list))
+        quotes?.update(event.data.list, event.data.sent === true)
+      return
+    }
+    if (event.data?.type === 'cad.quote-hover') {
+      void quotes?.hover(event.data.quote)
+      return
+    }
+    if (
+      event.data?.type === 'cad.quote-failed' ||
+      event.data?.type === 'cad.quote-conflict'
+    ) {
+      quotes?.fail(event.data.quoteId, event.data.type === 'cad.quote-conflict')
+      return
+    }
+    if (event.data?.type === 'cad.quote-focus') {
+      const ok = await quotes?.locate(event.data.quote).catch(() => false)
+      if (!ok && manual) manual.state.status = manualText('stale')
+      reply({ type: 'cad.ref-located', ok })
+      return
+    }
     if (
       event.data?.type === 'cad.sending' &&
       manual &&
@@ -766,7 +804,13 @@ createApp({
       },
       {
         documentBar: () =>
-          controller.value ? h(DocumentBar, { editor: controller.value }) : null
+          controller.value
+            ? h(DocumentBar, {
+                editor: controller.value,
+                quoting: acuiQuoting.value,
+                onToggleQuote: () => quotes?.toggle()
+              })
+            : null
       }
     )
 })

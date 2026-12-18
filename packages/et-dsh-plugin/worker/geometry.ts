@@ -47,7 +47,8 @@ async function read() {
     items.set(entity.objectId, entity)
   }
   for (const { selection } of refs)
-    for (const id of selection.objectIds ?? [])
+    for (const id of selection.objectIds ??
+      (selection.hit ? [selection.hit.objectId] : []))
       if (!items.has(id)) throw Error('unmapped-target')
   return { doc, items }
 }
@@ -135,7 +136,17 @@ async function calculate(name: string, a: Args) {
       currentLayer: db.clayer,
       layers: doc.layerStore.getLayers(),
       count: items.size,
-      refs,
+      refs: refs.map(r =>
+        r.selection.hit
+          ? {
+              ...r,
+              selection: {
+                ...r.selection,
+                hit: info(get(r.selection.hit.objectId))
+              }
+            }
+          : r
+      ),
       locked
     }
   if (name === 'query') {

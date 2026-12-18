@@ -2,7 +2,9 @@
 name: et-cad-review
 description: 在当前 DSH 会话中查图、测量和提交 CAD 草稿修改方案，等待设计师审核。
 ---
-只使用当前用户消息绑定的 cad-task/v1 任务。缺少有效目标、引用过期或只有只读引用时，请设计师从侧栏选择图纸和对象，重新发送改图任务。不要通过文件工具修改图纸。
+从当前用户消息的 cad-context/v1 引用或 cad-task/v1 任务读取 taskId，调用 et_cad_get_context。只使用本轮同一图纸快照中的选区。查询和测量保持只读。只有用户明确要求修改且 canPropose 为 true 时才验证并申请提交方案。引用过期、目标不明确或不可提交时，请设计师重新引用当前图纸或使用“请 AI 改图”。不要通过文件工具修改图纸。
+
+用户要求以引用点画圆时，使用 refs 中对应的 pointWcs 作为圆心，用用户指定的正半径构造 add 操作，例如 {"op":"add","type":"circle","data":{"center":{"x":1,"y":2},"radius":5}}。实际坐标、半径和单位以当前上下文和要求为准。缺少半径时先询问。
 
 1. 用 et_cad_get_context 确认任务、WCS、图纸单位、目标、锁定图层和保护对象。
 2. 用 et_cad_query 分页核实对象 ID 和几何。用 et_cad_measure 核实距离、面积或位置关系。仅在确需视觉信息时用 et_cad_capture 获取选区截图，不可用时继续几何分析。

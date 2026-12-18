@@ -8,7 +8,11 @@ import HistoryDrawer from './HistoryDrawer.vue'
 import { acuiManualText as t, acuiWorkspaceText as w } from './locale.ts'
 import { type ManualEditor } from './manual.ts'
 
-const { editor } = defineProps<{ editor: ManualEditor }>()
+const { editor, quoting } = defineProps<{
+  editor: ManualEditor
+  quoting: boolean
+}>()
+const emit = defineEmits<{ toggleQuote: [] }>()
 const s = editor.state
 const { locale } = useI18n()
 const root = ref<HTMLElement>()
@@ -350,6 +354,15 @@ function extra(key: string) {
         :loading="s.busy"
         @click="editor.run(() => editor.enter())"
         >{{ t('edit') }}</el-button
+      >
+      <el-button
+        data-action="quote"
+        :type="quoting ? 'primary' : 'default'"
+        :aria-pressed="quoting"
+        :disabled="blocked && !quoting"
+        :title="t('quoteHint')"
+        @click="emit('toggleQuote')"
+        >{{ t('quote') }}</el-button
       >
       <button
         class="et-icon"

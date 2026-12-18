@@ -3,6 +3,11 @@ import type { AcApLocale } from '@mlightcad/cad-simple-viewer'
 export const acuiViewerMessages = {
   zh: {
     manual: {
+      quote: '引用到对话',
+      quoteRetry: '重试引用',
+      quoteRemove: '移除',
+      quoteHint: '单击取点，拖动框选，Esc 退出',
+      quoteConflict: '请先移除其他图纸快照的引用',
       retry: '重试备份',
       download: '下载本地 DXF',
       checkReceipt: '核对回执',
@@ -74,6 +79,11 @@ export const acuiViewerMessages = {
   },
   en: {
     manual: {
+      quote: 'Quote in chat',
+      quoteRetry: 'Retry quote',
+      quoteRemove: 'Remove',
+      quoteHint: 'Click a point, drag a box, Esc to exit',
+      quoteConflict: 'Remove references to the other snapshot first',
       retry: 'Retry backup',
       download: 'Download local DXF',
       checkReceipt: 'Check receipt',
@@ -149,6 +159,11 @@ export const acuiViewerMessages = {
   },
   ja: {
     manual: {
+      quote: 'チャットに引用',
+      quoteRetry: '引用を再試行',
+      quoteRemove: '削除',
+      quoteHint: 'クリックで点、ドラッグで範囲、Esc で終了',
+      quoteConflict: '別のスナップショットの参照を削除してください',
       retry: 'バックアップを再試行',
       download: 'DXF をローカルに保存',
       checkReceipt: '適用結果を確認',
@@ -222,6 +237,11 @@ export const acuiViewerMessages = {
   },
   ko: {
     manual: {
+      quote: '채팅에 인용',
+      quoteRetry: '인용 다시 시도',
+      quoteRemove: '제거',
+      quoteHint: '클릭으로 점 선택, 드래그로 영역 선택, Esc로 종료',
+      quoteConflict: '다른 스냅샷의 참조를 먼저 제거하세요',
       retry: '백업 다시 시도',
       download: '로컬 DXF 다운로드',
       checkReceipt: '적용 결과 확인',
@@ -295,6 +315,11 @@ export const acuiViewerMessages = {
   },
   tr: {
     manual: {
+      quote: 'Sohbete alıntıla',
+      quoteRetry: 'Alıntıyı yeniden dene',
+      quoteRemove: 'Kaldır',
+      quoteHint: 'Nokta için tıklayın, alan için sürükleyin, Esc ile çıkın',
+      quoteConflict: 'Önce diğer anlık görüntünün referanslarını kaldırın',
       retry: 'Yedeklemeyi yeniden dene',
       download: 'Yerel DXF indir',
       checkReceipt: 'İşlem sonucunu doğrula',
@@ -368,6 +393,11 @@ export const acuiViewerMessages = {
   },
   cs: {
     manual: {
+      quote: 'Citovat v chatu',
+      quoteRetry: 'Zkusit citaci znovu',
+      quoteRemove: 'Odebrat',
+      quoteHint: 'Kliknutím vyberte bod, tažením oblast, Esc ukončí výběr',
+      quoteConflict: 'Nejprve odstraňte odkazy na jiný snímek',
       retry: 'Zkusit znovu zálohovat',
       download: 'Stáhnout místní DXF',
       checkReceipt: 'Ověřit výsledek',
@@ -441,6 +471,11 @@ export const acuiViewerMessages = {
   },
   ar: {
     manual: {
+      quote: 'اقتباس في المحادثة',
+      quoteRetry: 'إعادة محاولة الاقتباس',
+      quoteRemove: 'إزالة',
+      quoteHint: 'انقر لتحديد نقطة واسحب لتحديد منطقة واضغط Esc للخروج',
+      quoteConflict: 'أزل مراجع اللقطة الأخرى أولاً',
       retry: 'إعادة محاولة النسخ الاحتياطي',
       download: 'تنزيل نسخة DXF محلية',
       checkReceipt: 'التحقق من الإيصال',

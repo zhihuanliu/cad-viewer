@@ -43,6 +43,9 @@ export interface AttachmentItem extends Drawing {
 
 /** 查看器 iframe 发回的上下文状态。 */
 export interface CadMessage {
+  task?: TaskRecord
+  quoteId?: string
+  number?: number
   reviewReady?: boolean
   taskId?: string
   draftRevision?: string
@@ -83,6 +86,7 @@ export interface Navigation {
     params?: {
       name?: string
       requestId?: string
+      quoteText?: string
       draftId?: string
       sessionId?: string
     }
@@ -118,6 +122,7 @@ export interface InputActions {
 export interface PanelProps {
   sessionId: string
   navigation: PanelNavigation
+  quoteDraft?: string
   sendingDraft?: string
   stop?: () => void
   inputActions?: InputActions

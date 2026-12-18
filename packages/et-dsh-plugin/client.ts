@@ -3,6 +3,8 @@ import { decode, drawingName, FILE_PREFIX } from './client/api.js'
 import { acuiCreateDrawingPanel } from './client/DrawingPanel.js'
 import { acuiMessages as messages } from './client/messages.js'
 import type { InputActions, Navigation, ReactLike } from './client/types.js'
+import {acuiBindLegacyQuotes} from './client/quote-events.js'
+import { acapDraftText,acapQuotes } from './host/quotes.js'
 interface DshModuleLoader {
   load(entry: {
     id: string
@@ -161,6 +163,7 @@ interface DshModuleLoader {
           const { tab } = props.useTabInfo()
           const params = tab.navigation?.params
           const draftId = params?.draftId
+          const quoteDraft = props.useInput?.(state=>acapDraftText(state as Parameters<typeof acapDraftText>[0]))
           const sendingDraft = props.useInput?.(state => {
             const input = state as { draft?: string; phase?: string }
             return input &&
@@ -184,6 +187,16 @@ interface DshModuleLoader {
             ownsDraft && params!.sessionId === props.sessionId
               ? ctx.conversation?.resolveDraftAttachments?.([draftId!])[0]?.file
               : undefined
+          const selected =
+            params?.quoteText &&
+            acapQuotes(params.quoteText, props.sessionId)[0]
+          if (selected)
+            return h(DrawingPanel.Snapshot, {
+              sessionId: props.sessionId,
+              quote: selected,
+              key: params?.requestId,
+              t
+            })
           return props.sessionId
             ? h(DrawingPanel, {
                 key: props.sessionId,
@@ -192,6 +205,7 @@ interface DshModuleLoader {
                   ...tab.navigation,
                   address: tab.navigation?.address ?? tab.contentId
                 },
+                quoteDraft,
                 sendingDraft,
                 stop: () =>
                   ctx.sessions?.binding(props.sessionId)?.session.cancel(),
@@ -262,6 +276,32 @@ interface DshModuleLoader {
           useInput: <T>(select: (state: unknown) => T) => T
           sessionId: string
         }) {
+          const draftText=useInput(state=>acapDraftText(state as Parameters<typeof acapDraftText>[0]))
+          useEffect(()=>acuiBindLegacyQuotes(sessionId,()=>draftText),[sessionId,draftText])
+          useEffect(() => {
+            function reopen(event: Event) {
+              const text = (event as CustomEvent).detail
+              if (
+                typeof text !== 'string' ||
+                !acapQuotes(text, sessionId).length
+              )
+                return
+              // Let an already mounted drawing handle the click before opening a read-only tab.
+              queueMicrotask(() => {
+                if (!event.defaultPrevented)
+                  ctx.sidebarRight.openTab(TAB_KIND, {
+                    params: {
+                      sessionId,
+                      quoteText: text,
+                      requestId: 'quote-' + ++draftRequest
+                    }
+                  })
+              })
+            }
+            window.addEventListener('dsh-quote-activate', reopen)
+            return () =>
+              window.removeEventListener('dsh-quote-activate', reopen)
+          }, [sessionId])
           const marker = useRef<HTMLSpanElement | null>(null)
           const ids = useInput(
             state =>

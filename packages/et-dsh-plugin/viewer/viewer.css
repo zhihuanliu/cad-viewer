@@ -106,3 +106,29 @@ body,
     transition: none;
   }
 }
+
+.et-quote-actions {
+  position: fixed;
+  z-index: 16;
+  max-height: 30vh;
+  overflow: auto;
+  color: white;
+  background: #163552;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.et-quote-actions > div {
+  padding: 8px 12px;
+}
+.et-quote-actions button {
+  margin-inline-start: 8px;
+  cursor: pointer;
+  border: 1px solid #ffffff80;
+  background: transparent;
+  color: inherit;
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+.et-quote-actions button:hover {
+  background: #ffffff26;
+}

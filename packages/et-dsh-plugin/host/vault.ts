@@ -148,6 +148,7 @@ interface Drawing {
 
 /** 引用选区:包围盒 / 单点 / 图元 ID 三选一。 */
 export interface TaskRefSelection {
+  hit?: { objectId: string }
   objectIds?: string[]
   bboxWcs?: number[]
   pointWcs?: number[]

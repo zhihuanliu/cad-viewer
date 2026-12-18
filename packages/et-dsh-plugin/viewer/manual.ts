@@ -428,7 +428,137 @@ export class ManualEditor {
         this.syncing--
       })
   }
+  private quoteCache?: {
+    doc: AcApDocument
+    key: string
+    taskId: string
+    fingerprint: string
+    drawingId: string
+    version: number
+  }
+  /** A model mutation invalidates even unsaved quotes on the same baseline. */
+  quoteKey() {
+    const s = this.state
+    return JSON.stringify([
+      this.ids.get(this.manager.curDocument),
+      s.snapshotId,
+      s.position,
+      s.operations.length,
+      s.dirty
+    ])
+  }
+  readonly quoteSources = new WeakMap<
+    AcApDocument,
+    Promise<string | undefined>
+  >()
+  /** Verify task ownership before navigating to a quote from the transcript. */
+  async matchesQuote(q: import('../host/quotes.ts').AcApQuote) {
+    if (!/^t-[a-f0-9]{12}$/.test(q.taskId)) return false
+    const doc = this.manager.curDocument,
+      key = this.quoteKey()
+    const { task } = await (
+      await request(
+        '../tasks/' +
+          q.taskId +
+          '?session=' +
+          encodeURIComponent(this.sessionId)
+      )
+    ).json()
+    if (
+      !task?.snapshotHash ||
+      task.sessionId !== this.sessionId ||
+      task.snapshotHash !== q.fingerprint ||
+      task.drawingId !== q.source.drawingId ||
+      task.baselineVersion !== q.source.version
+    )
+      return false
+    const same =
+      this.quoteCache?.doc === doc &&
+      this.quoteCache.key === key &&
+      this.quoteCache.fingerprint === q.fingerprint
+    const hash = await this.quoteSources.get(doc)
+    const original =
+      !this.state.dirty &&
+      !!hash &&
+      (q.fingerprint === hash || q.sourceHash === hash)
+    return Boolean(
+      (same ||
+        original ||
+        q.fingerprint === (await digest(this.exportBytes(doc)))) &&
+      doc === this.manager.curDocument &&
+      key === this.quoteKey()
+    )
+  }
+  /** Track the live draft for proposals. Keep a read-only fallback for preview-only drawings. */
+  async prepareQuote() {
+    const doc = this.manager.curDocument
+    if (this.quoteCache?.doc === doc && this.quoteCache.key === this.quoteKey())
+      return
+    const data = await this.share()
+    const key = this.quoteKey()
+    const { task } = await (
+      await request('../tasks', {
+        ...data,
+        sessionId: this.sessionId,
+        baselineVersion: data.version,
+        refs: []
+      })
+    ).json()
+    if (doc !== this.manager.curDocument || key !== this.quoteKey())
+      throw Error(t('stale'))
+    this.quoteCache = {
+      doc,
+      key,
+      taskId: task.taskId,
+      fingerprint: task.snapshotHash,
+      drawingId: data.drawingId,
+      version: data.version
+    }
+    window.parent.postMessage(
+      { type: 'cad.quote-task', task, attachmentId: this.ids.get(doc) },
+      window.location.origin
+    )
+  }
+  async conversationSnapshot() {
+    const doc = this.manager.curDocument,
+      key = this.quoteKey()
+    if (this.quoteCache?.doc === doc && this.quoteCache.key === key)
+      return this.quoteCache
+    const v = this.state.draft ?? (await this.resolveSource())
+    if (
+      doc !== this.manager.curDocument ||
+      key !== this.quoteKey() ||
+      doc.database.transactionManager.hasTransaction()
+    )
+      throw Error(t('stale'))
+    const bytes = this.exportBytes(doc),
+      snapshotId = newRevision()
+    const fingerprint = await digest(bytes)
+    const data = await (
+      await request('../tasks', {
+        sessionId: this.sessionId,
+        drawingId: v.drawingId,
+        baselineVersion: v.version,
+        readOnly: true,
+        snapshotId,
+        draftRevision: snapshotId,
+        snapshotBytes: toBase64(bytes),
+        refs: []
+      })
+    ).json()
+    if (doc !== this.manager.curDocument || key !== this.quoteKey())
+      throw Error(t('stale'))
+    return (this.quoteCache = {
+      doc,
+      key,
+      taskId: data.task.taskId as string,
+      fingerprint,
+      drawingId: v.drawingId,
+      version: v.version
+    })
+  }
   async readReference(selection: unknown) {
+    this.quoteCache = undefined
     const doc = this.manager.curDocument
     const draft = this.state.draft
     const v = draft ?? (await this.resolveSource(true))
@@ -966,6 +1096,7 @@ export class ManualEditor {
         this.mutated
       )
         return
+      this.quoteCache = undefined
       this.mutated = true
     }
     // An outer undo mark can emit many entity events. Only publish once the

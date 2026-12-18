@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { authorize, workspaceOf } from './access.js'
 import { AcApWorker } from './compute.js'
 import { acapMaxSnapshotBytes } from './limits.js'
+import { acapQuotes } from './quotes.js'
 import { defineTool } from './sdk.js'
 import {
   conflict,
@@ -35,6 +36,7 @@ import {
 type Task = Awaited<ReturnType<typeof getTask>>
 type Body = Record<string, unknown>
 interface Turn {
+  quotes?: ReturnType<typeof acapQuotes>
   session: HostSession
   number: number
   token: string
@@ -68,7 +70,7 @@ const units = {
 }
 const tools: Record<string, [string, Body]> = {
   get_context: [
-    'Read the current CAD task, targets, WCS drawing units, layers and protections. For edits without an explicit cad-task/v1 ask the designer to send a new sidebar task.',
+    'Read the current CAD task, targets, WCS drawing units, layers and protections. Use the taskId from cad-context/v1 or cad-task/v1. For explicit edits validate then propose_changes if canPropose is true.',
     {}
   ],
   query: [
@@ -218,7 +220,8 @@ export class AcApTurns {
             (!child && t.session !== session) ||
             !t.ready ||
             t.taskId !== args.taskId ||
-            ((child || t.readOnly) && name === 'propose_changes')
+            ((child || (t.readOnly && !t.quotes?.length)) &&
+              name === 'propose_changes')
           )
             throw Error(
               'Send a fresh CAD task from the sidebar in this session.'
@@ -230,6 +233,12 @@ export class AcApTurns {
           if (child && (await workspaceOf(ctx, session.id)) !== t.workspace)
             throw forbidden()
           if (name === 'propose_changes') {
+            if (t.readOnly) {
+              await this.verifyAccess(t, true)
+              await inWorkspace(workspace, async () => {
+                if ((await getTask(t.taskId!)).readOnly) throw forbidden()
+              })
+            }
             if (
               typeof args.summary !== 'string' ||
               !args.summary.trim() ||
@@ -250,6 +259,18 @@ export class AcApTurns {
           return inWorkspace(workspace, async () => {
             await this.verifyAccess(t)
             signal.throwIfAborted()
+            // A quote holds no drawing lock during queries or approval.
+            if (name === 'propose_changes' && t.readOnly) {
+              await withMutationLock('native:' + t.drawingId, async () => {
+                await this.verifyAccess(t, true)
+                const current = await this.check(t.taskId!, t.session.id)
+                if (current.readOnly) throw forbidden()
+                signal.throwIfAborted()
+                this.free(current.drawingId)
+                this.locks.set(t.key!, t)
+                t.readOnly = false
+              })
+            }
             const task = await this.check(t.taskId!, t.session.id)
             if (!t.readOnly && this.locks.get(t.key!) !== t) throw conflict()
             if (name === 'capture')
@@ -274,6 +295,14 @@ export class AcApTurns {
                 status: 'pending-designer-confirmation'
               }
             }
+            if (name === 'get_context')
+              return {
+                ...(result as object),
+                canPropose:
+                  !child &&
+                  !task.readOnly &&
+                  (!t.readOnly || !!t.quotes?.length)
+              }
             return JSON.parse(JSON.stringify(result))
           })
         }
@@ -304,6 +333,13 @@ export class AcApTurns {
         const { ids, readOnly } = references(event.data.content)
         if (ids.length !== 1) return
         previous.taskId = ids[0]
+        if (readOnly && Array.isArray(event.data.content)) {
+          previous.quotes = event.data.content.flatMap(block =>
+            block?.type === 'text' && typeof block.text === 'string'
+              ? acapQuotes(block.text, previous.session.id)
+              : []
+          )
+        }
         // DSH user-rpc omits the principal only for the owner.
         previous.peer = {
           principal: event.data.source.principal ?? { kind: 'owner' }
@@ -314,13 +350,13 @@ export class AcApTurns {
       }
     }
   }
-  private async verifyAccess(t: Turn) {
+  private async verifyAccess(t: Turn, write = !t.readOnly) {
     try {
       const { workspaceId } = await authorize(
         this.ctx,
         t.peer,
         t.session.id,
-        !t.readOnly
+        write
       )
       if (t.workspace && t.workspace !== workspaceId) throw forbidden()
       return workspaceId
@@ -364,7 +400,26 @@ export class AcApTurns {
         this.monitor(t)
         t.worker = new AcApWorker(
           bytes,
-          current.refs ?? [],
+          t.readOnly && t.quotes?.length
+            ? t.quotes.map(q => {
+                if (
+                  q.taskId !== task.taskId ||
+                  q.fingerprint !== current.snapshotHash ||
+                  q.source.drawingId !== task.drawingId ||
+                  q.source.version !== task.baselineVersion
+                )
+                  throw forbidden()
+                return {
+                  purpose: 'reference',
+                  selection: q.pointWcs
+                    ? {
+                        pointWcs: q.pointWcs,
+                        hit: q.hit ? { objectId: q.hit.objectId } : undefined
+                      }
+                    : { bboxWcs: q.bboxWcs }
+                }
+              })
+            : (current.refs ?? []),
           current.lockedObjectIds ?? []
         )
       })

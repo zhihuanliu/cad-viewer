@@ -144,6 +144,154 @@ async function trackedDrawing(t) {
     }
   }
 }
+test('read-only CAD turn uses only the point and region still present at submit', async t => {
+  const {
+    sessionId,
+    session,
+    handlers,
+    tools,
+    request,
+    drawingId,
+    draftRevision
+  } = await trackedDrawing(t)
+  const { task } = await (
+    await request('/et-dsh/tasks', {
+      drawingId,
+      baselineVersion: 1,
+      draftRevision,
+      snapshotId: draftRevision,
+      snapshotBytes: Buffer.from(bytes).toString('base64'),
+      readOnly: true,
+      refs: []
+    })
+  ).json()
+  const base = {
+    type: 'cad-context/v1',
+    taskId: task.taskId,
+    source: { sessionId, drawingId, version: 1 },
+    fingerprint: task.snapshotHash
+  }
+  const text = [
+    { quoteId: 'a', pointWcs: [1, 0], hit: { objectId: id } },
+    { quoteId: 'c', bboxWcs: [0, -1, 5, 2] }
+  ]
+    .map(q => '> ' + JSON.stringify({ ...base, ...q }))
+    .join('\n\n')
+  const event = (type, data) =>
+    handlers.forEach(fn => fn(session, { type, data }))
+  event('turn/start', { turn: 1 })
+  event('user/message', {
+    source: { kind: 'user' },
+    content: [{ type: 'text', text }]
+  })
+  const run = (name, args = {}) =>
+    tools.get('et_cad_' + name).execute(
+      { taskId: task.taskId, ...args },
+      {
+        agent: { session },
+        signal: new AbortController().signal,
+        callId: 'test'
+      }
+    )
+  const context = await run('get_context')
+  assert.equal(context.refs.length, 2)
+  assert.equal(context.refs[0].selection.hit.id, id)
+  assert.equal(
+    (await run('query', { bboxWcs: context.refs[1].selection.bboxWcs })).total,
+    2
+  )
+  event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+})
+test('quoted point supports approved circle proposals', async t => {
+  const {
+    state,
+    setGrant,
+    sessionId,
+    session,
+    handlers,
+    tools,
+    request,
+    drawingId,
+    draftRevision
+  } = await trackedDrawing(t)
+  const { task } = await (
+    await request('/et-dsh/tasks', {
+      drawingId,
+      baselineVersion: 1,
+      draftRevision,
+      snapshotId: draftRevision,
+      snapshotBytes: Buffer.from(bytes).toString('base64'),
+
+      refs: []
+    })
+  ).json()
+  const base = {
+    type: 'cad-context/v1',
+    taskId: task.taskId,
+    source: { sessionId, drawingId, version: 1 },
+    fingerprint: task.snapshotHash
+  }
+  const text = [
+    { quoteId: 'a', pointWcs: [1, 0], hit: { objectId: id } },
+    { quoteId: 'c', bboxWcs: [0, -1, 5, 2] }
+  ]
+    .map(q => '> ' + JSON.stringify({ ...base, ...q }))
+    .join('\n\n')
+  const event = (type, data) =>
+    handlers.forEach(fn => fn(session, { type, data }))
+  event('turn/start', { turn: 1 })
+  event('user/message', {
+    source: { kind: 'user' },
+    content: [{ type: 'text', text }]
+  })
+  const run = (name, args = {}) =>
+    tools.get('et_cad_' + name).execute(
+      { taskId: task.taskId, ...args },
+      {
+        agent: { session },
+        signal: new AbortController().signal,
+        callId: 'test'
+      }
+    )
+  const context = await run('get_context')
+  assert.equal(context.refs.length, 2)
+  assert.equal(context.refs[0].selection.hit.id, id)
+  assert.equal(
+    (await run('query', { bboxWcs: context.refs[1].selection.bboxWcs })).total,
+    2
+  )
+  const circle = {
+    units: 4,
+    changes: [
+      {
+        groupId: 'circle',
+        intent: 'circle',
+        ops: [
+          {
+            op: 'add',
+            type: 'circle',
+            data: { center: { x: 1, y: 0 }, radius: 5 }
+          }
+        ]
+      }
+    ]
+  }
+  await run('validate', circle)
+  assert.equal((await state()).locked, false)
+  setGrant('denied')
+  await assert.rejects(run('propose_changes', { ...circle, summary: 'Circle' }))
+  assert.equal((await state()).locked, false)
+  setGrant('allowed-once')
+  assert.equal(
+    (await run('propose_changes', { ...circle, summary: 'Circle' })).status,
+    'pending-designer-confirmation'
+  )
+  assert.equal((await state()).locked, true)
+  event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  for (let i = 0; i < 100 && (await state()).locked; i++)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal((await state()).locked, false)
+})
 test('native turn boundaries, workspace exclusion, claim, receipt and unload', async t => {
   const {
     routes,
