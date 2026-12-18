@@ -211,14 +211,15 @@ function createPickConfirmation(manager: AcApDocManager) {
         reply({
           type: 'cad.panel',
           name: 'ai',
-          kind,
           ...data,
+          kind,
           ...selection
         })
-      } catch {
-        editor.state.status = manualText(
-          editor.state.backupFailed ? 'backupFailed' : 'stale'
-        )
+      } catch (err) {
+        editor.state.status =
+          err instanceof Error && err.message === manualText('snapshotLimit')
+            ? err.message
+            : manualText(editor.state.backupFailed ? 'backupFailed' : 'stale')
       }
     },
     onPurpose: (purpose, kind) =>
@@ -255,7 +256,14 @@ function locateReference(
     return
   }
   const blockTable = document.database.tables.blockTable
-  const box = referenceBounds(selection, blockTable)
+  const a = view.screenToWorld({ x: 0, y: 0 })
+  const b = view.screenToWorld({ x: 16, y: 0 })
+  const span = Math.hypot(a.x - b.x, a.y - b.y)
+  const box = referenceBounds(
+    selection,
+    blockTable,
+    Number.isFinite(span) && span > 0 ? span : 1
+  )
   if (!box) {
     reply({ type: 'cad.ref-located', requestId, ok: false, reason: 'bounds' })
     return
@@ -295,19 +303,21 @@ async function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
     request.attachmentId === attachmentId &&
     !manager.commandManager.activeCommand &&
     selection
-  const taskId =
+  const reference =
     snapshot && request.readOnly && manual
       ? await manual.readReference(selection).catch(() => undefined)
       : undefined
   reply(
-    snapshot && request.revision === revision && (!request.readOnly || taskId)
+    snapshot &&
+      request.revision === revision &&
+      (!request.readOnly || reference)
       ? {
           type: 'cad.context-snapshot',
-          taskId,
           requestId,
           revision,
           attachmentId,
           ...drawingMetadata(),
+          ...reference,
           ...selection
         }
       : { type: 'cad.context-stale', requestId }

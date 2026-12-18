@@ -95,9 +95,18 @@ export class AcApDraftRecovery {
     this.restored = point
   }
 
+  private scheduledAt?: number
   schedule(write: () => void) {
     window.clearTimeout(this.timer)
-    this.timer = window.setTimeout(write, 800)
+    this.scheduledAt ??= Date.now()
+    const delay = Math.min(
+      800,
+      Math.max(0, this.scheduledAt + 5000 - Date.now())
+    )
+    this.timer = window.setTimeout(() => {
+      this.scheduledAt = undefined
+      write()
+    }, delay)
   }
 
   write(
@@ -160,6 +169,7 @@ export class AcApDraftRecovery {
 
   private enqueue<T>(action: (store: IDBObjectStore) => IDBRequest<T>) {
     window.clearTimeout(this.timer)
+    this.scheduledAt = undefined
     const operation = this.pending.then(async () => {
       await this.transaction('readwrite', action)
     })

@@ -12,6 +12,8 @@ import type { AcDbEntity, AcDbObjectId } from '@mlightcad/data-model'
 import { shallowReactive } from 'vue'
 
 import { createDocManagerSession } from '../../cad-agent-core/src/session/createDocManagerSession.js'
+import { acapGeometryInfo, acapMatchesGeometry } from '../geometry-info.ts'
+import { acapMaxSnapshotBytes } from '../host/limits.js'
 import {
   AcApDraftRecovery,
   type AcApPendingReceipt
@@ -22,6 +24,7 @@ import {
   type ChangeGroup,
   exportDxfBytes
 } from './changes.ts'
+import { MAX_OBJECT_IDS } from './context.ts'
 import {
   acuiManualText as t,
   acuiWorkspaceText as workspaceText
@@ -91,6 +94,7 @@ async function request(url: string, body?: unknown) {
   )
   if (!response.ok) {
     const problem = await response.json().catch(() => null)
+    if (response.status === 403) throw Error(t('forbidden'))
     if (response.status === 409) {
       if (problem?.message === 'Filename already exists')
         throw Error(workspaceText('exists'))
@@ -99,13 +103,7 @@ async function request(url: string, body?: unknown) {
         t('conflict') + (Number.isInteger(current) ? ' (V' + current + ')' : '')
       )
     }
-    throw Error(
-      t('failed') +
-        ' (HTTP ' +
-        response.status +
-        ')' +
-        (typeof problem?.message === 'string' ? ' · ' + problem.message : '')
-    )
+    throw Error(t('failed') + ' (HTTP ' + response.status + ')')
   }
   return response
 }
@@ -179,6 +177,13 @@ export class ManualEditor {
       this.exporting = false
     }
   }
+  // At most one backup is reused, and only for the same document and revision.
+  private cachedBackup?: {
+    doc: WeakRef<AcApDocument>
+    revision: string
+    bytes: Uint8Array
+    hash: string
+  }
   private applying = false
   private mutated = false
   private detach?: () => void
@@ -206,10 +211,13 @@ export class ManualEditor {
         ? new BroadcastChannel('et-cad-state')
         : undefined
     updates?.addEventListener('message', () => void this.poll())
-    window.setInterval(() => void this.poll(), 1000)
+    const timer = window.setInterval(() => void this.poll(), 1000)
     this.broadcast = () => updates?.postMessage(null)
     window.addEventListener('pagehide', event => {
-      if (!event.persisted) updates?.close()
+      if (!event.persisted) {
+        window.clearInterval(timer)
+        updates?.close()
+      }
     })
     window.addEventListener('offline', () => {
       this.state.offline = true
@@ -362,6 +370,12 @@ export class ManualEditor {
       'distance',
       'area',
       'measuregeom',
+      'measuredistance',
+      'measurecontinuous',
+      'measurearea',
+      'measureangle',
+      'measurearc',
+      'measurepoint',
       'list',
       'id',
       'properties'
@@ -416,27 +430,42 @@ export class ManualEditor {
   }
   async readReference(selection: unknown) {
     const doc = this.manager.curDocument
-    const v = this.state.draft ?? (await this.resolveSource())
+    const draft = this.state.draft
+    const v = draft ?? (await this.resolveSource(true))
+    const id = this.ids.get(doc)
+    let version = v.version
+    if (!draft && id && !id.startsWith('version:')) {
+      if (this.sources.get(id)?.path) {
+        if (!v.sha256 || v.sha256 !== (await this.fingerprints.get(doc)))
+          throw Error(t('stale'))
+      } else version = 1
+    }
     if (
       this.manager.curDocument !== doc ||
       this.state.command ||
       doc.database.transactionManager.hasTransaction()
     )
       throw Error(t('stale'))
+    const bytes = this.exportBytes(doc)
+    if (bytes.byteLength > acapMaxSnapshotBytes) throw Error(t('snapshotLimit'))
     const snapshotId = newRevision()
     const data = await (
       await request('../tasks', {
         sessionId: this.sessionId,
         drawingId: v.drawingId,
-        baselineVersion: v.version,
+        baselineVersion: version,
         readOnly: true,
         snapshotId,
         draftRevision: snapshotId,
-        snapshotBytes: toBase64(this.exportBytes(doc)),
+        snapshotBytes: toBase64(bytes),
         refs: [{ purpose: 'reference', selection }]
       })
     ).json()
-    return data.task.taskId as string
+    return {
+      taskId: data.task.taskId as string,
+      drawingId: v.drawingId,
+      version
+    }
   }
   async share() {
     const s = this.state
@@ -450,6 +479,12 @@ export class ManualEditor {
       throw Error(t('stale'))
     const doc = this.manager.curDocument
     const ids = [...this.manager.curView.selectionSet.ids]
+    if (
+      ids.length > MAX_OBJECT_IDS ||
+      this.manager.curView.activeLayoutBtrId !==
+        this.manager.curView.modelSpaceBtrId
+    )
+      throw Error(t('stale'))
     if (!s.draft) await this.enter(false)
     const draft = s.draft!
     if (
@@ -466,8 +501,15 @@ export class ManualEditor {
       const previous = s.snapshotId
       const rev =
         !this.tracked || !previous || this.hash ? newRevision() : previous
-      const bytes = this.exportBytes(doc)
-      const hash = await digest(bytes)
+      const cached =
+        this.cachedBackup?.doc.deref() === doc &&
+        this.cachedBackup.revision === previous
+          ? this.cachedBackup
+          : undefined
+      const bytes = cached?.bytes ?? this.exportBytes(doc)
+      if (bytes.byteLength > acapMaxSnapshotBytes)
+        throw Error(t('snapshotLimit'))
+      const hash = cached?.hash ?? (await digest(bytes))
       const matches = () =>
         !this.blocked &&
         this.manager.curDocument === doc &&
@@ -491,6 +533,7 @@ export class ManualEditor {
       s.snapshotId = rev
       this.tracked = true
       this.backupId = rev
+      this.cachedBackup = { doc: new WeakRef(doc), revision: rev, bytes, hash }
       this.hash = hash
       if (this.confirmed !== rev) this.update()
       await this.sync
@@ -498,6 +541,7 @@ export class ManualEditor {
         throw Error(t('stale'))
       s.status = ''
       return {
+        ...(ids.length ? { kind: 'entities', objectIds: ids } : {}),
         snapshotBytes: toBase64(bytes),
         snapshotId: rev,
         draftRevision: rev,
@@ -547,6 +591,10 @@ export class ManualEditor {
         receipt
       })
       if (!current()) return false
+      this.cachedBackup =
+        bytes.byteLength <= acapMaxSnapshotBytes
+          ? { doc: new WeakRef(doc), revision: snapshotId, bytes, hash }
+          : undefined
       this.backupId = snapshotId
       s.backupFailed = false
       if (s.status === t('backupFailed')) s.status = ''
@@ -686,7 +734,7 @@ export class ManualEditor {
       this.state.busy = false
     }
   }
-  private async resolveSource(): Promise<Version> {
+  private async resolveSource(readOnly = false): Promise<Version> {
     const id = this.ids.get(this.manager.curDocument)!
     const source = this.sources.get(id)!
     const known = /^version:(d-[a-f0-9]{20}):(\d+)$/.exec(id)
@@ -698,6 +746,7 @@ export class ManualEditor {
       }
     const result = await (
       await request('../drawings/manual-start', {
+        readOnly,
         sessionId: this.sessionId,
         name: source.name,
         verifyContent: this.fingerprints.has(this.manager.curDocument),
@@ -905,6 +954,7 @@ export class ManualEditor {
       this.mutated = false
     }
     const mark = () => {
+      if (!this.exporting) this.cachedBackup = undefined
       if (
         (!state.editing &&
           state.command !== 'undo' &&
@@ -1138,17 +1188,7 @@ export class ManualEditor {
     for (const { before } of claim.diff) {
       if (!before) continue
       const e = d.doc.database.tables.blockTable.getEntityById(before.id)
-      const box = e?.geometricExtents
-      if (
-        !e ||
-        e.type !== before.type ||
-        e.layer !== before.layer ||
-        (before.bounds &&
-          (!box ||
-            [box.min.x, box.min.y, box.max.x, box.max.y].some(
-              (v, i) => Math.abs(v - before.bounds![i]) > 1e-5
-            )))
-      )
+      if (!e || !acapMatchesGeometry(acapGeometryInfo(e), before))
         throw Error(t('stale'))
     }
     const previous = s.snapshotId

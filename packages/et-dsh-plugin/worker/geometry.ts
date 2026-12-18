@@ -13,6 +13,10 @@ import {
 } from '@mlightcad/data-model'
 
 import { createDatabaseSession } from '../../cad-script-core/src/session/createDatabaseSession.js'
+import {
+  acapGeometryBounds,
+  acapGeometryInfo as info
+} from '../geometry-info.ts'
 import { validateChangeGroups } from '../host/change-schema.ts'
 import type { TaskRefSelection } from '../host/vault.js'
 import { acapCommitProposal, type ChangeGroup } from '../viewer/changes.ts'
@@ -48,37 +52,35 @@ async function read() {
   return { doc, items }
 }
 type Point = { x: number; y: number; z?: number }
-const xyz = ({ x, y, z = 0 }: Point) => ({ x, y, z })
-function info(e: AcDbEntity) {
-  const b = e.geometricExtents
-  const bounds = b ? [b.min.x, b.min.y, b.max.x, b.max.y] : undefined
-  const base = { id: e.objectId, type: e.type, layer: e.layer, bounds }
-  if (e instanceof AcDbLine)
-    return { ...base, start: xyz(e.startPoint), end: xyz(e.endPoint) }
-  if (e instanceof AcDbCircle)
-    return { ...base, center: xyz(e.center), radius: e.radius }
-  if (e instanceof AcDbPoint) return { ...base, position: xyz(e.position) }
-  if (e instanceof AcDbMText)
-    return {
-      ...base,
-      position: xyz(e.location),
-      text: e.contents.slice(0, 512)
-    }
-  if (e instanceof AcDbPolyline)
-    return {
-      ...base,
-      closed: e.closed,
-      vertices: e.numberOfVertices,
-      points: Array.from({ length: Math.min(64, e.numberOfVertices) }, (_, i) =>
-        xyz(e.getPoint2dAt(i))
-      )
-    }
-  return base
-}
 function intersects(e: AcDbEntity, box: number[]) {
-  const b = info(e).bounds
-  if (!b || !b.every(Number.isFinite)) throw Error('unmapped-bounds')
+  const b = acapGeometryBounds(e)
+  if (!b) throw Error('unmapped-bounds')
   return b[2] >= box[0] && b[0] <= box[2] && b[3] >= box[1] && b[1] <= box[3]
+}
+// A window authorizes fully enclosed objects. Preserve regions use conservative overlap.
+function withinWindow(e: AcDbEntity, box: number[]) {
+  const b = acapGeometryBounds(e)
+  return (
+    !!b && b[0] >= box[0] && b[1] >= box[1] && b[2] <= box[2] && b[3] <= box[3]
+  )
+}
+function targetMatches(e: AcDbEntity, s: TaskRefSelection, created = false) {
+  if (s.objectIds) return !created && s.objectIds.includes(e.objectId)
+  if (s.bboxWcs) return withinWindow(e, s.bboxWcs)
+  if (!created || !s.pointWcs) return false
+  const anchor =
+    e instanceof AcDbCircle
+      ? e.center
+      : e instanceof AcDbPoint
+        ? e.position
+        : e instanceof AcDbLine
+          ? e.startPoint
+          : e instanceof AcDbPolyline
+            ? e.getPoint3dAt(0)
+            : e instanceof AcDbMText
+              ? e.location
+              : undefined
+  return !!anchor && anchor.x === s.pointWcs[0] && anchor.y === s.pointWcs[1]
 }
 function matches(e: AcDbEntity, s: TaskRefSelection) {
   if (s.objectIds) return s.objectIds.includes(e.objectId)
@@ -109,6 +111,7 @@ type Args = {
   units?: number
   changes?: ChangeGroup[]
   points?: Point[]
+  detailOffset?: number
   offset?: number
   limit?: number
   type?: string
@@ -138,6 +141,8 @@ async function calculate(name: string, a: Args) {
   if (name === 'query') {
     const { offset = 0, limit = 50, bboxWcs: box } = a
     if (
+      !Number.isSafeInteger(a.detailOffset ?? 0) ||
+      (a.detailOffset ?? 0) < 0 ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
       !Number.isSafeInteger(limit) ||
@@ -159,7 +164,9 @@ async function calculate(name: string, a: Args) {
     return {
       units,
       total: rows.length,
-      items: rows.slice(offset, offset + limit).map(info)
+      items: rows
+        .slice(offset, offset + limit)
+        .map(e => info(e, a.detailOffset))
     }
   }
   if (name === 'measure') {
@@ -173,7 +180,7 @@ async function calculate(name: string, a: Args) {
       }
     if (!a.points && a.objectIds?.length === 2) {
       const [x, y] = a.objectIds.map(get)
-      const b = info(y).bounds
+      const b = acapGeometryBounds(y)
       if (b) return { units, boundsOverlap: intersects(x, b) }
     }
     throw Error('invalid-measurement')
@@ -198,10 +205,22 @@ async function calculate(name: string, a: Args) {
       if (count > 1000) throw Error('operation-limit')
       for (const id of op.objectIds ?? []) {
         const e = get(id)
+        const detail = info(e)
+        if (
+          !(
+            'start' in detail ||
+            'radius' in detail ||
+            'position' in detail ||
+            'vertices' in detail
+          ) ||
+          ('vertices' in detail && detail.vertices > 64) ||
+          ('textLength' in detail && detail.textLength > 512)
+        )
+          throw Error('unverifiable-target')
         if (
           locked.includes(id) ||
           refs.some(r => r.purpose === 'preserve' && matches(e, r.selection)) ||
-          (targets.length && !targets.some(r => matches(e, r.selection)))
+          (targets.length && !targets.some(r => targetMatches(e, r.selection)))
         )
           throw Error('outside-target-or-protected')
         if (owners.has(id) && owners.get(id) !== group.groupId)
@@ -218,9 +237,14 @@ async function calculate(name: string, a: Args) {
       throw Error('ambiguous-mapping')
   const created = acapCommitProposal(copy.doc.database, groups, 'simulation')
   const table = copy.doc.database.tables.blockTable
-  for (const id of created) {
+  const createdIds = new Set(created)
+  for (const id of [...owners.keys(), ...createdIds]) {
     const e = table.getEntityById(id)
-    if (!e || items.has(id)) throw Error('ambiguous-mapping')
+    if (!e && owners.has(id)) continue
+    if (!e || (createdIds.has(id) && items.has(id)))
+      throw Error('ambiguous-mapping')
+    if (e instanceof AcDbLine && distance(e.startPoint, e.endPoint) === 0)
+      throw Error('degenerate-line')
     if (
       refs.some(
         r =>
@@ -232,8 +256,8 @@ async function calculate(name: string, a: Args) {
       throw Error('protected-region')
     if (
       targets.length &&
-      targets.every(r => !!r.selection.bboxWcs) &&
-      !targets.some(r => matches(e, r.selection))
+      createdIds.has(id) &&
+      !targets.some(r => targetMatches(e, r.selection, true))
     )
       throw Error('outside-target')
   }

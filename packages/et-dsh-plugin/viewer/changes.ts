@@ -35,11 +35,15 @@ function requireWritable(db: AcDbDatabase, name: string) {
 function pointOf({ x, y, z = 0 }: { x: number; y: number; z?: number }) {
   return { x, y, z }
 }
-function polyline(points: { x: number; y: number }[], closed: boolean) {
+function polyline(
+  points: { x: number; y: number; z?: number }[],
+  closed: boolean
+) {
   const entity = new AcDbPolyline()
   points.forEach(({ x, y }, index) =>
     entity.addVertexAt(index, new AcGePoint2d(x, y))
   )
+  entity.elevation = points[0].z ?? 0
   entity.closed = closed
   return entity
 }
@@ -68,10 +72,10 @@ function createEntity(op: Addition): AcDbEntity {
         maxY = Math.max(a.y, b.y)
       return polyline(
         [
-          { x: minX, y: minY },
-          { x: maxX, y: minY },
-          { x: maxX, y: maxY },
-          { x: minX, y: maxY }
+          { x: minX, y: minY, z: a.z },
+          { x: maxX, y: minY, z: a.z },
+          { x: maxX, y: maxY, z: a.z },
+          { x: minX, y: maxY, z: a.z }
         ],
         true
       )

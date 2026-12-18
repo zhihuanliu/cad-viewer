@@ -33,6 +33,7 @@ export class CadPreviewSession {
   private acceptedGroupIds: string[] = []
   private hasPreview = false
   private exportable = false
+  private modifiedCopy = false
   private clearOverlay?: () => void
   private boxes: {
     min: { x: number; y: number }
@@ -64,10 +65,15 @@ export class CadPreviewSession {
     canvas.style.cssText =
       'position:absolute;inset:0;pointer-events:none;width:100%;height:100%'
     view.container.append(canvas)
+    let frame = 0
     const draw = () => {
-      canvas.width = view.canvas.clientWidth
-      canvas.height = view.canvas.clientHeight
+      frame = 0
+      if (canvas.width !== view.canvas.clientWidth)
+        canvas.width = view.canvas.clientWidth
+      if (canvas.height !== view.canvas.clientHeight)
+        canvas.height = view.canvas.clientHeight
       const ctx = canvas.getContext('2d')!
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
       for (const { min, max, color, dashed } of this.boxes) {
         const a = view.worldToScreen(min),
           b = view.worldToScreen(max)
@@ -82,13 +88,17 @@ export class CadPreviewSession {
         )
       }
     }
-    view.events.viewChanged.addEventListener(draw)
-    const observer = new ResizeObserver(draw)
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(draw)
+    }
+    view.events.viewChanged.addEventListener(schedule)
+    const observer = new ResizeObserver(schedule)
     observer.observe(view.canvas)
     this.clearOverlay = () => {
       observer.disconnect()
       canvas.remove()
-      view.events.viewChanged.removeEventListener(draw)
+      view.events.viewChanged.removeEventListener(schedule)
+      cancelAnimationFrame(frame)
     }
     draw()
   }
@@ -150,6 +160,7 @@ export class CadPreviewSession {
       mode: AcEdOpenMode.Review
     })
     if (!opened) throw new Error('working copy could not be opened')
+    this.modifiedCopy = false
     this.hasPreview = false
     this.exportable = false
     this.doc = this.manager.curDocument
@@ -179,10 +190,22 @@ export class CadPreviewSession {
       this.hasPreview && view.isPlanView()
         ? { center: view.center, zoom: view.internalCamera.zoom }
         : null
-    if (this.hasPreview) {
-      await this.openCopy()
-      if (camera) this.manager.curView.flyTo(camera.center, camera.zoom)
+    this.clearOverlay?.()
+    this.clearOverlay = undefined
+    if (this.modifiedCopy) {
+      // Only the disposable review copy owns this undo mark.
+      let restored = false
+      try {
+        restored = this.doc!.database.transactionManager.undo()
+      } catch {
+        /* Reimport the immutable bytes if undo cannot restore this copy. */
+      }
+      if (!restored) {
+        await this.openCopy()
+        if (camera) this.manager.curView.flyTo(camera.center, camera.zoom)
+      }
     }
+    this.modifiedCopy = false
 
     this.acceptedGroupIds = acceptedGroupIds
     this.hasPreview = true
@@ -208,11 +231,20 @@ export class CadPreviewSession {
     for (const op of ops)
       for (const id of op.objectIds ?? [])
         mark(id, op.op === 'erase' ? '#ef4444' : '#f59e0b', true)
-    const result = applyChanges(
-      this.doc!.database,
-      this.changes,
-      before ? [] : this.acceptedGroupIds
-    )
+    const tx = this.doc!.database.transactionManager
+    tx.clearUndoStack()
+    tx.startUndoMark()
+    let result: ReturnType<typeof applyChanges>
+    try {
+      result = applyChanges(
+        this.doc!.database,
+        this.changes,
+        before ? [] : this.acceptedGroupIds
+      )
+    } finally {
+      tx.endUndoMark()
+      this.modifiedCopy = tx.canUndo()
+    }
     if (!before) {
       for (const id of result.createdIds) mark(id, '#10b981')
       for (const op of ops)
@@ -285,6 +317,8 @@ export class CadPreviewSession {
 /** 浏览器端 Uint8Array → base64(split 大块防止栈溢出)。 */
 export function toBase64(bytes: Uint8Array | ArrayBuffer) {
   const source = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  const native = (source as Uint8Array & { toBase64?: () => string }).toBase64
+  if (native) return native.call(source)
   let binary = ''
   const chunkSize = 0x8000
   for (let index = 0; index < source.length; index += chunkSize) {

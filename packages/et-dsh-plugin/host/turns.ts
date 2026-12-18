@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { authorize, workspaceOf } from './access.js'
 import { AcApWorker } from './compute.js'
+import { acapMaxSnapshotBytes } from './limits.js'
 import { defineTool } from './sdk.js'
 import {
   conflict,
@@ -76,6 +77,11 @@ const tools: Record<string, [string, Body]> = {
       objectIds,
       type: { type: 'string' },
       layer: { type: 'string' },
+      detailOffset: {
+        type: 'integer',
+        description:
+          'First polyline vertex or text character for each returned object. Pages contain up to 64 vertices or 512 characters.'
+      },
       offset: { type: 'integer' },
       limit: { type: 'integer' },
       bboxWcs: { type: 'array', items: { type: 'number' } }
@@ -344,6 +350,8 @@ export class AcApTurns {
         if (!t.readOnly) this.free(task.drawingId)
         const current = await this.check(task.taskId, t.session.id)
         const bytes = await acapTaskSnapshot(task.taskId, t.session.id)
+        if (bytes.byteLength > acapMaxSnapshotBytes)
+          throw Error('snapshot-limit')
         t.abort.signal.throwIfAborted()
         t.drawingId = task.drawingId
         t.key = keyOf(task.drawingId)

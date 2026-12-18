@@ -1,5 +1,6 @@
 export const acuiMessages: Record<string, Record<string, string>> = {
   zh: {
+    wholeDrawing: '整张图纸',
     moveDelta: '位移',
     op_add: '新增',
     op_erase: '删除',
@@ -84,6 +85,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '关闭预览'
   },
   en: {
+    wholeDrawing: 'Entire drawing',
     moveDelta: 'Displacement',
     op_add: 'Add',
     op_erase: 'Erase',
@@ -172,6 +174,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Close preview'
   },
   ja: {
+    wholeDrawing: '図面全体',
     moveDelta: '移動量',
     op_add: '追加',
     op_erase: '削除',
@@ -259,6 +262,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'プレビューを閉じる'
   },
   ko: {
+    wholeDrawing: '전체 도면',
     moveDelta: '변위',
     op_add: '추가',
     op_erase: '지우기',
@@ -345,6 +349,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '미리 보기 닫기'
   },
   tr: {
+    wholeDrawing: 'Çizimin tamamı',
     moveDelta: 'Yer değiştirme',
     op_add: 'Ekle',
     op_erase: 'Sil',
@@ -433,6 +438,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Önizlemeyi kapat'
   },
   cs: {
+    wholeDrawing: 'Celý výkres',
     moveDelta: 'Posunutí',
     op_add: 'Přidat',
     op_erase: 'Vymazat',
@@ -521,6 +527,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Zavřít náhled'
   },
   ar: {
+    wholeDrawing: 'الرسم بالكامل',
     moveDelta: 'الإزاحة',
     op_add: 'إضافة',
     op_erase: 'حذف',

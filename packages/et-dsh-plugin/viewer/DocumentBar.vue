@@ -205,7 +205,13 @@ function extra(key: string) {
   if (key === 'copy') open(key)
   if (key === 'ai')
     void panel('ai').catch(
-      () => (s.status = s.backupFailed ? t('backupFailed') : t('stale'))
+      err =>
+        (s.status =
+          err instanceof Error && err.message === t('snapshotLimit')
+            ? err.message
+            : s.backupFailed
+              ? t('backupFailed')
+              : t('stale'))
     )
   if (key === 'history') history()
 }
@@ -315,7 +321,7 @@ function extra(key: string) {
                 w('history')
               }}</el-dropdown-item>
               <el-dropdown-item command="ai" data-action="share">{{
-                t('share')
+                t('modify')
               }}</el-dropdown-item>
               <el-dropdown-item
                 v-if="s.dirty"

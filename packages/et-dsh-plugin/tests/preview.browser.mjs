@@ -1324,6 +1324,12 @@ try {
     const ctx = window.messages.findLast(
       m => m.type === 'cad.context-state' && m.drawingId
     )
+    if (
+      snapshot.kind !== 'entities' ||
+      !snapshot.objectIds?.length ||
+      snapshot.objectIds.length !== ctx.entityCount
+    )
+      throw Error('Shared task lost the selected entities')
     async function post(path, body) {
       const response = await fetch('/et-dsh/tasks' + path, {
         method: 'POST',

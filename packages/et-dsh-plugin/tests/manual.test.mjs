@@ -7,7 +7,10 @@ import { test } from 'node:test'
 import { AcDbDatabase, AcDbLine } from '@mlightcad/data-model'
 import { transformSync } from 'esbuild'
 
+import * as geometry from '../geometry-info.ts'
+import * as limits from '../host/limits.ts'
 import * as changes from '../viewer/changes.ts'
+import * as context from '../viewer/context.ts'
 
 const { AcApDraftRecovery } = load('../viewer/AcApDraftRecovery.ts', {})
 
@@ -22,6 +25,7 @@ function load(path, imports) {
 let committed
 const noop = () => {}
 const { ManualEditor } = load('../viewer/manual.ts', {
+  '../host/limits.js': limits,
   vue: { shallowReactive: x => x },
   '@mlightcad/cad-simple-viewer': {
     AcEdOpenMode: { Review: 0 },
@@ -39,6 +43,8 @@ const { ManualEditor } = load('../viewer/manual.ts', {
     createDocManagerSession: () => ({})
   },
   './AcApDraftRecovery.ts': { AcApDraftRecovery },
+  './context.ts': context,
+  '../geometry-info.ts': geometry,
   './changes.ts': changes,
   './locale.ts': { acuiManualText: x => x, acuiWorkspaceText: x => x },
   './preview.ts': { toBase64: b => Buffer.from(b).toString('base64') }
@@ -73,6 +79,20 @@ function fixture() {
   editor.recovery.transaction = async () => {}
   return editor
 }
+test('lock permits registered measurement commands and rejects drawing commands', () => {
+  const e = fixture()
+  for (const name of [
+    'measuredistance',
+    'measurearea',
+    'measureangle',
+    'measurearc',
+    'measurepoint',
+    'measurecontinuous'
+  ])
+    assert.equal(e.readCommand(name), true)
+  assert.equal(e.readCommand('line'), false)
+})
+
 test('first share exports once without creating an edit', async t => {
   const e = fixture()
   const calls = t.mock.method(globalThis, 'fetch', async () =>
@@ -212,4 +232,25 @@ test('a lost receipt is retried without applying the move twice', async t => {
   assert.equal(e.state.position, 1)
   assert.ok(db.transactionManager.undo())
   assert.equal(db.transactionManager.canUndo(), false)
+})
+
+test('a read reference from the original attachment uses V1 after the head advances', async t => {
+  const e = fixture()
+  e.state.draft = undefined
+  e.sources.set('sample', { name: 'sample.dxf' })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push(JSON.parse(options.body))
+    return Response.json(
+      url.endsWith('manual-start')
+        ? { drawingId: 'd', name: 'sample.dxf', currentVersion: 2, version: 2 }
+        : { task: { taskId: 't' } }
+    )
+  })
+  assert.deepEqual(await e.readReference({ objectIds: ['1E'] }), {
+    drawingId: 'd',
+    version: 1,
+    taskId: 't'
+  })
+  assert.equal(requests[1].baselineVersion, 1)
 })

@@ -30,6 +30,7 @@ import { basename, extname, join } from 'node:path'
 
 import { type ChangeGroup, validateChangeGroups } from './change-schema.js'
 import { acapValidDrawingName } from './drawing-name.js'
+import { acapMaxSnapshotBytes } from './limits.js'
 import {
   candidateFilePath,
   conflict,
@@ -704,6 +705,7 @@ export async function getVersionFile(drawingId: string, version: number) {
 function taskSummary(publicOnly = false) {
   return (task: Task) => ({
     taskId: task.taskId,
+    ...(task.units !== undefined ? { units: task.units } : {}),
     ...(task.readOnly ? { readOnly: true } : {}),
     ...(task.draftRevision
       ? { draftRevision: task.draftRevision, snapshotHash: task.snapshotHash }
@@ -791,6 +793,8 @@ export async function createTask({
   const taskId = shortId(TASK_PREFIX)
   const now = new Date().toISOString()
   if (snapshot) {
+    if (snapshot.bytes.byteLength > acapMaxSnapshotBytes)
+      throw invalid('snapshot-limit')
     if (
       !drawingId ||
       !baselineVersion ||
@@ -803,7 +807,7 @@ export async function createTask({
     draftRevision &&
     (!snapshot ||
       draftRevision !== snapshot.id ||
-      version !== drawing.currentVersion)
+      (!readOnly && version !== drawing.currentVersion))
   )
     throw conflict()
   const task: Task = {

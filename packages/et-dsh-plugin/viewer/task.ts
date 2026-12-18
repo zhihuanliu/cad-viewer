@@ -34,7 +34,13 @@ export function entityBounds(
     if (!extents) continue
     const min = 'min' in extents ? extents.min : extents.minPoint
     const max = 'max' in extents ? extents.max : extents.maxPoint
-    if (!min || !max || ![min.x, min.y, max.x, max.y].every(Number.isFinite))
+    if (
+      !min ||
+      !max ||
+      min.x > max.x ||
+      min.y > max.y ||
+      ![min.x, min.y, max.x, max.y].every(Number.isFinite)
+    )
       continue
     box = box
       ? {
@@ -49,8 +55,6 @@ export function entityBounds(
         }
       : { min: { x: min.x, y: min.y }, max: { x: max.x, y: max.y } }
   }
-  if (!box || !(box.min.x < box.max.x && box.min.y < box.max.y))
-    return undefined
   return box
 }
 
@@ -66,7 +70,8 @@ export interface ContextSelection {
  */
 export function referenceBounds(
   selection: ContextSelection | undefined,
-  blockTable: Parameters<typeof entityBounds>[1]
+  blockTable: Parameters<typeof entityBounds>[1],
+  padding = 1
 ): ExtentsBox | undefined {
   if (!selection) return undefined
   if (Array.isArray(selection.bboxWcs) && selection.bboxWcs.length === 4) {
@@ -77,7 +82,7 @@ export function referenceBounds(
   if (Array.isArray(selection.pointWcs) && selection.pointWcs.length === 2) {
     const [x, y] = selection.pointWcs
     if (Number.isFinite(x) && Number.isFinite(y)) {
-      const pad = 1
+      const pad = padding
       return {
         min: { x: x - pad, y: y - pad },
         max: { x: x + pad, y: y + pad }
@@ -85,7 +90,15 @@ export function referenceBounds(
     }
   }
   if (Array.isArray(selection.objectIds) && selection.objectIds.length) {
-    return entityBounds(selection.objectIds, blockTable)
+    const box = entityBounds(selection.objectIds, blockTable)
+    if (!box) return undefined
+    for (const axis of ['x', 'y'] as const) {
+      if (box.min[axis] === box.max[axis]) {
+        box.min[axis] -= padding
+        box.max[axis] += padding
+      }
+    }
+    return box
   }
   return undefined
 }

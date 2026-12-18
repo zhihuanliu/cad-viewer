@@ -44,7 +44,8 @@ import {
   VaultError
 } from './vault.js'
 
-const MAX_BODY_BYTES = 160 * 1024 * 1024
+// A 128 MiB drawing expands by 4/3 in a JSON Base64 field.
+const MAX_BODY_BYTES = Math.ceil((128 * 1024 * 1024) / 3) * 4 + 1024 * 1024
 
 function json(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -193,7 +194,16 @@ export function registerApiRoutes(
           ctx,
           peer,
           sessionId,
-          writing && url.pathname !== '/et-dsh/drawings/source-state'
+          writing &&
+            url.pathname !== '/et-dsh/drawings/source-state' &&
+            !(
+              payload?.readOnly === true &&
+              (url.pathname === '/et-dsh/drawings/manual-start' ||
+                (url.pathname === '/et-dsh/tasks' &&
+                  typeof payload.drawingId === 'string' &&
+                  payload.drawingId.length > 0 &&
+                  payload.drawingId.trim() === payload.drawingId))
+            )
         )
         return await inWorkspace(scope.workspaceId, async () => {
           await importLegacyWorkspace(scope.workspaceId, id =>
@@ -324,12 +334,22 @@ function apiRoutes(
               peer,
               request.signal
             )
-            const drawing = await registerDrawing({
-              sessionId,
-              name,
-              source,
-              readBytes
-            })
+            const existing =
+              body.readOnly === true && source
+                ? await getDrawing(
+                    (await acapSourceDrawingId(source)).drawingId
+                  )
+                : null
+            if (body.readOnly === true && !existing)
+              await authorize(ctx, peer, sessionId, true)
+            const drawing =
+              existing ??
+              (await registerDrawing({
+                sessionId,
+                name,
+                source,
+                readBytes
+              }))
             // 普通附件再次打开时编辑最新底稿。显式历史版本由查看器单独处理。
             const current = await getDrawing(drawing.drawingId)
             const head = current?.versions.find(
@@ -370,7 +390,8 @@ function apiRoutes(
             const bytes = Buffer.from(body.bytes, 'base64')
             if (
               body.contentHash !== undefined &&
-              body.contentHash !== createHash('sha256').update(bytes).digest('hex')
+              body.contentHash !==
+                createHash('sha256').update(bytes).digest('hex')
             )
               throw new VaultError('conflict', 'Save content mismatch')
             if (body.copyName !== undefined) {

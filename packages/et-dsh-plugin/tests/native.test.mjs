@@ -7,7 +7,7 @@ import process from 'node:process'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers'
 
-import { AcDbDatabase, AcDbLine } from '@mlightcad/data-model'
+import { AcDbDatabase, AcDbLine, AcDbText } from '@mlightcad/data-model'
 
 import { AcApWorker } from '../dist/package/host/compute.js'
 import { inWorkspace, registerDrawing } from '../dist/package/host/vault.js'
@@ -547,4 +547,153 @@ test('tracked save retries bind request to published bytes', async t => {
   assert.equal(created.status, 200)
   assert.deepEqual(await (await save(copy)).json(), await created.json())
   assert.equal((await save({ ...copy, bytes: altered })).status, 409)
+})
+
+test('spatial constraints check the moved geometry and do not authorize distant additions', async t => {
+  const worker = new AcApWorker(
+    bytes,
+    [
+      ...refs,
+      { purpose: 'preserve', selection: { bboxWcs: [490, -10, 610, 10] } }
+    ],
+    []
+  )
+  t.after(() => worker.close())
+  const validate = ops =>
+    worker.run(
+      'validate',
+      { units: db.insunits, changes: [{ groupId: 'a', intent: 'test', ops }] },
+      new AbortController().signal
+    )
+  await assert.rejects(validate(changes[0].ops), /protected/)
+  await assert.rejects(
+    validate([
+      { op: 'add', type: 'point', data: { position: { x: 999, y: 999 } } }
+    ]),
+    /target/
+  )
+})
+
+test('horizontal rectangles retain elevation and reject mixed elevations', () => {
+  const database = new AcDbDatabase()
+  const rectangle = z => [
+    {
+      groupId: 'g',
+      intent: 'rectangle',
+      ops: [
+        {
+          op: 'add',
+          type: 'rectangle',
+          data: { corner1: { x: 1, y: 2, z: 12 }, corner2: { x: 5, y: 7, z } }
+        }
+      ]
+    }
+  ]
+  const [id] = acapCommitProposal(database, rectangle(12), 'test')
+  assert.equal(database.tables.blockTable.getEntityById(id).elevation, 12)
+  assert.throws(() => acapCommitProposal(database, rectangle(13), 'test'))
+})
+
+test('worker reads text and elevated polyline vertices from a round-tripped DXF', async t => {
+  const database = new AcDbDatabase()
+  const text = new AcDbText()
+  text.textString = 'ROOM-101'
+  database.tables.blockTable.modelSpace.appendEntity(text)
+  const [id] = acapCommitProposal(
+    database,
+    [
+      {
+        groupId: 'g',
+        intent: 'trace',
+        ops: [
+          {
+            op: 'add',
+            type: 'polyline',
+            data: {
+              points: [
+                { x: 1, y: 2, z: -12 },
+                { x: 5, y: 9, z: -12 }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    'test'
+  )
+  const w = new AcApWorker(exportDxfBytes(database), [], [])
+  t.after(() => w.close())
+  const { items } = await w.run(
+    'query',
+    { objectIds: [text.objectId, id] },
+    new AbortController().signal
+  )
+  assert.equal(items[0].text, 'ROOM-101')
+  assert.equal(items[1].elevation, -12)
+  assert.deepEqual(
+    items[1].points.map(p => p.z),
+    [-12, -12]
+  )
+})
+
+test('a point or partial window cannot select a diagonal for deletion', async t => {
+  const database = new AcDbDatabase()
+  const line = new AcDbLine({ x: 0, y: 0, z: 0 }, { x: 10, y: 10, z: 0 })
+  database.tables.blockTable.modelSpace.appendEntity(line)
+  for (const selection of [{ pointWcs: [0, 9] }, { bboxWcs: [0, 8, 1, 9] }]) {
+    const worker = new AcApWorker(
+      exportDxfBytes(database),
+      [{ purpose: 'target', selection }],
+      []
+    )
+    t.after(() => worker.close())
+    await assert.rejects(
+      worker.run(
+        'validate',
+        {
+          units: database.insunits,
+          changes: [
+            {
+              groupId: 'g',
+              intent: 'remove',
+              ops: [{ op: 'erase', objectIds: [line.objectId] }]
+            }
+          ]
+        },
+        new AbortController().signal
+      ),
+      /outside-target/
+    )
+  }
+})
+
+test('read access permits references to registered drawings and cannot register or edit drawings', async t => {
+  const { request, ctx, drawingId, draftRevision, path } =
+    await trackedDrawing(t)
+  ctx.remoteAccess.decide = ({ action }) => ({
+    kind: ['etCad/read', 'session/events'].includes(action) ? 'allow' : 'deny'
+  })
+  const readSource = attachmentId =>
+    request('/et-dsh/drawings/manual-start', {
+      readOnly: true,
+      name: 'test.dxf',
+      source: { attachmentId }
+    })
+  assert.equal((await readSource('sample')).status, 200)
+  assert.equal((await readSource('new')).status, 403)
+  const body = {
+    readOnly: true,
+    drawingId,
+    draftRevision,
+    baselineVersion: 1,
+    snapshotId: draftRevision,
+    snapshotBytes: Buffer.from(bytes).toString('base64'),
+    refs: []
+  }
+  assert.equal((await request('/et-dsh/tasks', body)).status, 200)
+  assert.equal(
+    (await request('/et-dsh/tasks', { ...body, readOnly: false })).status,
+    403
+  )
+  assert.equal((await request(path + '/manual-save', body)).status, 403)
 })

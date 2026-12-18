@@ -93,12 +93,19 @@ function validGeometry({ type, data }: ChangeOp) {
         Array.isArray(points) &&
         points.length >= 2 &&
         points.every(point) &&
+        points.every(p => (p.z ?? 0) === (points[0].z ?? 0)) &&
+        new Set(points.map(p => JSON.stringify([p.x, p.y]))).size >=
+          (data.closed ? 3 : 2) &&
+        points.every(
+          (p, i) => !i || p.x !== points[i - 1].x || p.y !== points[i - 1].y
+        ) &&
         (data.closed === undefined || typeof data.closed === 'boolean')
       )
     case 'rectangle':
       return (
         point(corner1) &&
         point(corner2) &&
+        (corner1.z ?? 0) === (corner2.z ?? 0) &&
         corner1.x !== corner2.x &&
         corner1.y !== corner2.y
       )
@@ -118,7 +125,15 @@ function validGeometry({ type, data }: ChangeOp) {
 }
 /** Validate the same wire operation before registration and before drawing. */
 export function acapValidOperation(op: ChangeOp): op is AcApValidatedChange {
-  if (!op || (op.layer !== undefined && !name(op.layer))) return false
+  if (
+    !op ||
+    (op.layer !== undefined &&
+      (!name(op.layer) ||
+        op.layer.length > 255 ||
+        /[<>/\\":;?*|=,]/.test(op.layer) ||
+        Array.from(op.layer).some(c => c.charCodeAt(0) < 32)))
+  )
+    return false
   if (op.op === 'add') return validGeometry(op)
   if (
     !Array.isArray(op.objectIds) ||

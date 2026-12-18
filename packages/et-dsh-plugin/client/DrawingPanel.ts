@@ -148,6 +148,7 @@ export function acuiCreateDrawingPanel(
     const pendingPreview = useRef<{
       requestId: number
       candidate: Candidate
+      exporting?: boolean
       ready?: boolean
     } | null>(null)
     const [preview, setPreview] = useState<
@@ -493,9 +494,19 @@ export function acuiCreateDrawingPanel(
           {
             label: created.name,
             title: created.taskId,
-            body: created.snapshotId
-              ? t('draftSnapshot')
-              : t('baselineBadge', { version: created.baselineVersion })
+            body: [
+              t('baselineBadge', { version: created.baselineVersion }),
+              created.snapshotId ? t('draftSnapshot') : undefined,
+              message.objectIds?.length && message.kind === 'entities'
+                ? t('entityCount', { count: message.objectIds.length })
+                : message.kind === 'rectangle'
+                  ? message.bboxWcs?.join(', ')
+                  : message.kind === 'point'
+                    ? message.pointWcs?.join(', ')
+                    : t('wholeDrawing')
+            ]
+              .filter(Boolean)
+              .join(' · ')
           }
         )
         if (!inserted) {
@@ -702,7 +713,12 @@ export function acuiCreateDrawingPanel(
         return
       const baseName = current.name.replace(/\.[^.]+$/, '')
       const requestId = ++sequence.current
-      pendingPreview.current = { ...pending, requestId, ready: false }
+      pendingPreview.current = {
+        ...pending,
+        requestId,
+        ready: false,
+        exporting: true
+      }
       setTaskStatus({ key: 'busy', params: {} })
       sendFrame({
         type: 'cad.preview-export',
@@ -748,6 +764,21 @@ export function acuiCreateDrawingPanel(
             )
             if (!disposed && taskRef.current === current) {
               setTaskBoth(data.task)
+              const active = pendingPreview.current?.candidate
+              if (
+                active?.changes &&
+                !pendingPreview.current?.exporting &&
+                !data.task.rounds.some((round: TaskRecord['rounds'][number]) =>
+                  round.candidates.some(
+                    c =>
+                      c.candidateId === active.candidateId &&
+                      c.status === 'pending'
+                  )
+                )
+              ) {
+                closePreview()
+                setTaskStatus('contextStale')
+              }
               if (
                 data.task.rounds.some((r: TaskRecord['rounds'][number]) =>
                   r.candidates.some(
@@ -782,6 +813,7 @@ export function acuiCreateDrawingPanel(
       let timer: number | undefined
       async function refresh() {
         try {
+          if (document.hidden) return
           const response = await fetch(
             `${routeRoot}/attachments/${encodeURIComponent(sessionId)}`,
             { signal: controller.signal, cache: 'no-store' }
@@ -809,7 +841,7 @@ export function acuiCreateDrawingPanel(
 
     useEffect(() => {
       const timeout = window.setTimeout(() => setStatus('viewerFailed'), 20000)
-      function onMessage(event: MessageEvent) {
+      async function onMessage(event: MessageEvent) {
         if (
           event.source !== frame.current?.contentWindow ||
           event.origin !== origin
@@ -924,21 +956,26 @@ export function acuiCreateDrawingPanel(
             return
           }
           if (pending.purpose) {
-            void saveTaskRef(
-              pending.purpose,
-              built.payload,
-              built.detail,
-              source.attachmentId
-            )
-              .then(() =>
-                setTaskStatus({
-                  key: 'refAdded',
-                  params: {
-                    label: t(purposeKey(pending.purpose!))
-                  }
-                })
+            try {
+              await saveTaskRef(
+                pending.purpose,
+                built.payload,
+                built.detail,
+                source.attachmentId
               )
-              .catch(() => setTaskStatus('contextStale'))
+              if (
+                taskRef.current?.taskId !== pending.taskId ||
+                latestContext.current?.attachmentId !== source.attachmentId
+              )
+                return
+              setTaskStatus({
+                key: 'refAdded',
+                params: { label: t(purposeKey(pending.purpose)) }
+              })
+            } catch {
+              setTaskStatus('contextStale')
+              return
+            }
           }
           setContextStatus(
             insertSnapshotQuote({
@@ -1249,7 +1286,7 @@ export function acuiCreateDrawingPanel(
       cadContext?.reviewReady,
       task
     ])
-    if (task && hasCandidates) {
+    if (task && (hasCandidates || preview)) {
       taskCardChildren.push(
         h(
           'button',
@@ -1462,10 +1499,28 @@ export function acuiCreateDrawingPanel(
                               }[op.op] ?? '#38bdf8')
                           }
                         },
-                        op.op === 'move'
-                          ? t('moveDelta') + ' (' + op.dx + ', ' + op.dy + ')'
-                          : t('op_' + op.op) +
-                              (op.layer ? ' · ' + op.layer : '')
+                        [
+                          op.op === 'move'
+                            ? t('moveDelta') + ' (' + op.dx + ', ' + op.dy + ')'
+                            : op.op === 'rotate'
+                              ? t('op_rotate') +
+                                ' ' +
+                                op.angleDeg +
+                                '° · (' +
+                                [op.center?.x, op.center?.y].join(', ') +
+                                ')'
+                              : t('op_' + op.op) +
+                                (op.layer ? ' · ' + op.layer : ''),
+                          op.objectIds?.length
+                            ? t('entityCount', { count: op.objectIds.length })
+                            : undefined,
+                          op.op === 'add' ? op.type : undefined,
+                          task.units !== undefined
+                            ? 'INSUNITS ' + task.units
+                            : undefined
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
                       )
                     ),
                   h(
@@ -1528,7 +1583,7 @@ export function acuiCreateDrawingPanel(
       {
         className: 'et-cad-task-card',
         style: { maxHeight: '45%', overflow: 'auto' },
-        hidden: !hasCandidates && !taskStatus
+        hidden: !hasCandidates && !taskStatus && !preview
       },
       taskCardChildren
     )

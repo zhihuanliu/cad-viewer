@@ -1,6 +1,10 @@
 import { Worker } from 'node:worker_threads'
 
+import { acapMaxSnapshotBytes } from './limits.js'
 import type { TaskRefSelection } from './vault.js'
+
+const maxActiveWorkers = 4
+let activeWorkers = 0
 
 /** One serial worker owns a turn's immutable snapshot. An aborted call invalidates its worker only. */
 export class AcApWorker {
@@ -30,8 +34,11 @@ export class AcApWorker {
     signal: AbortSignal
   ) {
     signal.throwIfAborted()
-    if (this.closed || this.bytes.length > 64 * 1024 * 1024)
+    if (this.closed || this.bytes.length > acapMaxSnapshotBytes)
       throw Error('snapshot-unavailable')
+    if (!this.worker && activeWorkers >= maxActiveWorkers)
+      throw Error('worker-capacity')
+    const existing = this.worker
     const worker = (this.worker ??= new Worker(
       new URL('./geometry.js', import.meta.url),
       {
@@ -43,6 +50,13 @@ export class AcApWorker {
         }
       }
     ))
+    if (!existing) {
+      activeWorkers++
+      worker.once('exit', () => {
+        activeWorkers--
+        if (this.worker === worker) this.worker = undefined
+      })
+    }
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer)
