@@ -277,6 +277,16 @@ test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reope
     }
     assert.ok(firstOpen, 'cad.open was sent to the viewer')
     receive({ type: 'cad.opened', requestId: firstOpen.requestId })
+    render()
+    const fileList = () =>
+      findNode(tree, node => node.props?.className === 'et-cad-files')
+    assert.equal(fileList(), null)
+    receive({ type: 'cad.panel', name: 'files' })
+    render()
+    assert.ok(fileList())
+    receive({ type: 'cad.panel', name: 'files' })
+    render()
+    assert.equal(fileList(), null)
     receive({
       type: 'cad.context-state',
       revision: 1,

@@ -156,6 +156,7 @@ export function acuiCreateDrawingPanel(
     >(null)
     const [ready, setReady] = useState(false)
     const [panel, setPanel] = useState<'files' | null>(null)
+    const [drawingOpened, setDrawingOpened] = useState(false)
     const [query, setQuery] = useState('')
     const [manualActive, setManualActive] = useState(false)
     useEffect(() => {
@@ -1076,6 +1077,8 @@ export function acuiCreateDrawingPanel(
           return
         } else if (message?.requestId === sequence.current) {
           if (message.type === 'cad.opened') {
+            setDrawingOpened(true)
+            setPanel(null)
             setStatus(null)
             if (!pendingTaskOpen.current && taskRef.current) closeTask()
             const pendingOpen = pendingTaskOpen.current
@@ -1616,7 +1619,9 @@ export function acuiCreateDrawingPanel(
         : null,
       (!manualActive || panel) &&
         (panel ||
-          ((!active || ambiguous || openStatus === 'openFailed') &&
+          (((!drawingOpened && !active) ||
+            ambiguous ||
+            openStatus === 'openFailed') &&
             ready &&
             (!openStatus || ambiguous || openStatus === 'openFailed') &&
             (attachments.length || drawings.length)))
