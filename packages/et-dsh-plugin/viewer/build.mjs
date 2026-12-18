@@ -245,11 +245,12 @@ for await (const file of glob(
   await mkdir(dirname(destination), { recursive: true })
   await copyFile(sourceFile, destination)
 }
-if (!testBuild)
-  await writeFile(
-    join(installRoot, 'package.json'),
-    JSON.stringify(manifest, null, 2) + '\n'
-  )
+// Both layouts need a package.json: the host bundle reads the version at import
+// time, and pack:universal only archives dist/package, never browser-test.
+await writeFile(
+  join(installRoot, 'package.json'),
+  JSON.stringify(manifest, null, 2) + '\n'
+)
 // 保留编译产物供重复构建及 Worker 回归测试使用，发布清单只包含 viewer/dist。
 await copyFile(
   join(installRoot, 'viewer/draft-file.js'),

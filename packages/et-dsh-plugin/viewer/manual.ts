@@ -3,8 +3,8 @@ import {
   AcApDocManager,
   type AcApDocument,
   acapNotifyUndoStackChanged,
-  acapRunDatabaseEdit,
   AcEdOpenMode,
+  eventBus,
   getMarkupHistory,
   getSessionUndo
 } from '@mlightcad/cad-simple-viewer'
@@ -12,7 +12,10 @@ import type { AcDbEntity, AcDbObjectId } from '@mlightcad/data-model'
 import { shallowReactive } from 'vue'
 
 import { createDocManagerSession } from '../../cad-agent-core/src/session/createDocManagerSession.js'
-import { AcApDraftRecovery } from './AcApDraftRecovery.ts'
+import {
+  AcApDraftRecovery,
+  type AcApPendingReceipt
+} from './AcApDraftRecovery.ts'
 import {
   acapCommitProposal,
   acapWritableLayer,
@@ -114,6 +117,8 @@ export class ManualEditor {
     title: '',
     version: 1,
     busy: false,
+    backupFailed: false,
+    pendingReceipt: undefined as AcApPendingReceipt | undefined,
     confirmRecovery: undefined as
       | ((restore: boolean | undefined) => void)
       | undefined,
@@ -157,10 +162,23 @@ export class ManualEditor {
   private live = createDocManagerSession()
   get blocked() {
     const s = this.state
-    return s.locked || s.offline || s.sending || s.confirming
+    return (
+      !!s.pendingReceipt || s.locked || s.offline || s.sending || s.confirming
+    )
   }
   private backupId?: string
-  private token?: { key: string; id: string }
+  private token?: { key: string; id: string; bytes: Uint8Array; hash: string }
+  private confirmed?: string
+  private savedPosition = 0
+  private exporting = false
+  private exportBytes(doc: AcApDocument) {
+    this.exporting = true
+    try {
+      return exportDxfBytes(doc.database)
+    } finally {
+      this.exporting = false
+    }
+  }
   private applying = false
   private mutated = false
   private detach?: () => void
@@ -227,7 +245,7 @@ export class ManualEditor {
   private async readState() {
     const s = this.state,
       d = s.draft
-    if (this.syncing || s.confirming) return
+    if (this.syncing || s.confirming || this.recovering) return
     if (!d) {
       const doc = this.manager.curDocument
       const id = this.ids.get(doc)
@@ -250,6 +268,7 @@ export class ManualEditor {
       }
       return
     }
+    if (s.pendingReceipt && !(await this.reconcile())) return
     const rev = s.snapshotId
     try {
       const data = await (
@@ -269,7 +288,10 @@ export class ManualEditor {
         !this.recovering &&
         data.version === d.version &&
         (data.revision ?? undefined) !== (this.tracked ? rev : undefined)
-      if (s.offline) s.status = t('stale')
+      if (!s.offline && data.version === d.version && this.tracked)
+        this.confirmed = rev
+      if (s.offline && !s.backupFailed) s.status = t('stale')
+      if (!s.offline && s.status === t('stale')) s.status = ''
       if (data.version !== d.version)
         s.status = t('conflict') + ' (V' + data.version + ')'
       if (data.locked && s.command && !this.readCommand(s.command))
@@ -345,22 +367,45 @@ export class ManualEditor {
       'properties'
     ].includes(name.toLowerCase())
   }
-  private update(previous?: string) {
+  private update() {
     const d = this.state.draft
-    if (!this.tracked || !d || this.state.confirming || this.recovering) return
+    if (
+      !this.tracked ||
+      !d ||
+      this.state.confirming ||
+      this.state.pendingReceipt ||
+      this.recovering
+    )
+      return
     const revision = this.state.snapshotId
+    const baseVersion = d.version
     this.syncing++
     this.sync = this.sync
       .then(async () => {
+        if (
+          revision &&
+          (d !== this.state.draft ||
+            revision !== this.state.snapshotId ||
+            !(await this.backup()))
+        )
+          return
+        if (
+          revision !== this.state.snapshotId ||
+          d !== this.state.draft ||
+          baseVersion !== d.version
+        )
+          return
         await request('../drawings/' + d.drawingId + '/revision', {
           sessionId: this.sessionId,
-          baseVersion: d.version,
-          previousRevision: previous ?? null,
+          baseVersion,
+          previousRevision: this.confirmed ?? null,
           draftRevision: revision ?? null
         })
+        this.confirmed = revision
         this.broadcast()
       })
       .catch(() => {
+        if (this.state.draft !== d || d.version !== baseVersion) return
         this.state.offline = true
         this.state.status = t('stale')
         this.backup()
@@ -387,7 +432,7 @@ export class ManualEditor {
         readOnly: true,
         snapshotId,
         draftRevision: snapshotId,
-        snapshotBytes: toBase64(exportDxfBytes(doc.database)),
+        snapshotBytes: toBase64(this.exportBytes(doc)),
         refs: [{ purpose: 'reference', selection }]
       })
     ).json()
@@ -415,74 +460,129 @@ export class ManualEditor {
       throw Error(t('stale'))
     if (ids.length && !this.manager.curView.selectionSet.ids.length)
       this.manager.curView.selectionSet.add(ids)
-    if (!this.tracked || !s.snapshotId || this.hash) {
-      const previous = this.tracked ? s.snapshotId : undefined
-      this.tracked = true
-      s.snapshotId = newRevision()
-      this.update(previous)
-    }
-    await this.sync
-    const rev = s.snapshotId
-    const bytes = exportDxfBytes(doc.database)
-    const hash = await digest(bytes)
-    if (
-      this.blocked ||
-      this.manager.curDocument !== doc ||
-      s.draft !== draft ||
-      rev !== s.snapshotId ||
-      s.command
-    )
-      throw Error(t('stale'))
-    this.hash = hash
-    await this.recovery.write(this.ids.get(doc)!, draft, bytes, {
-      snapshotId: rev,
-      hash,
-      tracked: true
-    })
-    this.backupId = rev
-    return {
-      snapshotBytes: toBase64(bytes),
-      snapshotId: rev,
-      draftRevision: rev,
-      drawingId: draft.drawingId,
-      version: draft.version,
-      units: doc.database.insunits,
-      currentLayer: doc.database.clayer
-    }
-  }
-  private async backup(aiCandidate?: string) {
-    const { draft, snapshotId, command } = this.state
-    if (!draft || !snapshotId || snapshotId === this.backupId) return
-    if (command || draft.doc.database.transactionManager.hasTransaction()) {
-      this.recovery.schedule(() => this.backup())
-      return
-    }
-    const id = this.ids.get(draft.doc)
-    if (!id) return
+    s.busy = true
     try {
-      const bytes = exportDxfBytes(draft.doc.database)
-      await digest(bytes)
-        .then(hash => {
-          if (
-            this.state.snapshotId === snapshotId &&
-            this.state.draft === draft
-          )
-            return this.recovery.write(id, draft, bytes, {
-              snapshotId,
-              hash,
-              tracked: this.tracked,
-              aiCandidate
-            })
+      await this.sync
+      const previous = s.snapshotId
+      const rev =
+        !this.tracked || !previous || this.hash ? newRevision() : previous
+      const bytes = this.exportBytes(doc)
+      const hash = await digest(bytes)
+      const matches = () =>
+        !this.blocked &&
+        this.manager.curDocument === doc &&
+        s.draft === draft &&
+        !s.command
+      if (!matches() || previous !== s.snapshotId) throw Error(t('stale'))
+      try {
+        await this.recovery.write(this.ids.get(doc)!, draft, bytes, {
+          snapshotId: rev,
+          hash,
+          tracked: true,
+          dirty: s.dirty,
+          previous: this.confirmed ?? null
         })
-        .catch(() => {
-          this.state.status = t('backupFailed')
-        })
-      this.backupId = snapshotId
-    } catch {
-      this.state.status = t('backupFailed')
+      } catch {
+        s.backupFailed = true
+        throw Error(t('backupFailed'))
+      }
+      if (!matches() || previous !== s.snapshotId) throw Error(t('stale'))
+      s.backupFailed = false
+      s.snapshotId = rev
+      this.tracked = true
+      this.backupId = rev
+      this.hash = hash
+      if (this.confirmed !== rev) this.update()
+      await this.sync
+      if (!matches() || rev !== s.snapshotId || this.confirmed !== rev)
+        throw Error(t('stale'))
+      s.status = ''
+      return {
+        snapshotBytes: toBase64(bytes),
+        snapshotId: rev,
+        draftRevision: rev,
+        drawingId: draft.drawingId,
+        version: draft.version,
+        units: doc.database.insunits,
+        currentLayer: doc.database.clayer
+      }
+    } finally {
+      s.busy = false
     }
   }
-
+  private async backup(): Promise<boolean> {
+    const s = this.state
+    const { draft, snapshotId, command } = s
+    if (!draft || !snapshotId) {
+      if (!s.dirty) s.backupFailed = false
+      return !s.dirty
+    }
+    if (snapshotId === this.backupId && !s.backupFailed) return true
+    const doc = draft.doc,
+      version = draft.version
+    if (command || doc.database.transactionManager.hasTransaction()) {
+      this.recovery.schedule(() => this.backup())
+      return false
+    }
+    const id = this.ids.get(doc)
+    if (!id) return false
+    const current = () =>
+      s.draft === draft &&
+      draft.doc === doc &&
+      version === draft.version &&
+      snapshotId === s.snapshotId
+    try {
+      const bytes = this.exportBytes(doc)
+      const hash = await digest(bytes)
+      if (!current()) return false
+      const receipt = s.pendingReceipt
+      if (receipt) receipt.hash = hash
+      await this.recovery.write(id, draft, bytes, {
+        snapshotId,
+        hash,
+        tracked: this.tracked,
+        dirty: s.dirty,
+        previous: this.confirmed ?? null,
+        aiCandidate: receipt?.candidateId,
+        receipt
+      })
+      if (!current()) return false
+      this.backupId = snapshotId
+      s.backupFailed = false
+      if (s.status === t('backupFailed')) s.status = ''
+      return true
+    } catch {
+      if (current()) {
+        s.backupFailed = true
+        s.status = t('backupFailed')
+      }
+      return false
+    }
+  }
+  async retryBackup() {
+    if (await this.backup()) {
+      if (this.tracked && this.confirmed !== this.state.snapshotId)
+        this.update()
+      await this.sync
+      await this.refreshLock()
+    }
+  }
+  download() {
+    const doc = this.state.draft?.doc
+    if (
+      !doc ||
+      this.state.command ||
+      doc.database.transactionManager.hasTransaction()
+    )
+      return
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(
+      new Blob([new Uint8Array(this.exportBytes(doc))])
+    )
+    link.download = this.state.title.replace(/\.(dwg|dxf)$/i, '') + '.dxf'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+  }
   async offerRecovery(id: string) {
     await this.refreshLock()
     const point = await this.recovery.find(id).catch(() => undefined)
@@ -497,6 +597,7 @@ export class ManualEditor {
     })
     this.state.confirmRecovery = undefined
     if (accept === undefined) return
+    this.recovery.adopt(point)
     if (!accept) {
       if (point.tracked && point.snapshotId)
         await request('../drawings/' + point.drawingId + '/revision', {
@@ -508,7 +609,12 @@ export class ManualEditor {
       await this.recovery.clear(point)
       return
     }
-    if (point.hash && (await digest(point.bytes)) !== point.hash)
+    if (
+      (point.hash && (await digest(point.bytes)) !== point.hash) ||
+      (point.receipt &&
+        (point.receipt.hash !== point.hash ||
+          point.receipt.revision !== point.snapshotId))
+    )
       throw Error(t('stale'))
     this.recovering = true
     try {
@@ -527,6 +633,12 @@ export class ManualEditor {
       )
       if (point.snapshotId && point.hash) {
         this.tracked = !!point.tracked
+        this.state.pendingReceipt = point.receipt
+        this.confirmed = point.snapshotId
+        if (point.dirty === false) {
+          this.savedPosition = this.state.position
+          this.state.dirty = false
+        }
         this.state.snapshotId = point.snapshotId
         this.hash = point.hash
         this.backupId = point.snapshotId
@@ -534,6 +646,21 @@ export class ManualEditor {
     } finally {
       this.recovering = false
       await this.refreshLock()
+      // A crash between IndexedDB commit and the revision request leaves the
+      // host at the recorded predecessor. CAS prevents replacing a newer tab.
+      if (
+        point.tracked &&
+        point.previous !== undefined &&
+        !point.receipt &&
+        this.state.offline &&
+        this.state.snapshotId === point.snapshotId &&
+        !this.state.locked
+      ) {
+        this.confirmed = point.previous ?? undefined
+        this.update()
+        await this.sync
+        await this.refreshLock()
+      }
     }
   }
   remember(id: string, name: string, path?: string) {
@@ -709,6 +836,7 @@ export class ManualEditor {
     })
     if (!reuse) this.changed(doc, v, undefined, true)
     this.mutated = false
+    this.savedPosition = 0
     this.state.operations = []
     this.state.position = 0
     this.token = undefined
@@ -729,6 +857,7 @@ export class ManualEditor {
           !state.locked &&
           !state.sending &&
           !state.offline &&
+          !state.pendingReceipt &&
           !state.confirming
         )
       },
@@ -781,30 +910,32 @@ export class ManualEditor {
           state.command !== 'undo' &&
           state.command !== 'redo') ||
         state.reviewing ||
+        this.exporting ||
         this.applying ||
         this.manager.curDocument !== doc ||
         this.mutated
       )
         return
       this.mutated = true
-      // Palette and grip edits can commit without a command. Coalesce their events.
-      if (!this.state.command)
-        queueMicrotask(() => {
-          if (
-            this.state.draft === draft &&
-            !this.state.command &&
-            this.mutated
-          ) {
-            this.mutated = false
-            this.record('direct')
-          }
-        })
+    }
+    // An outer undo mark can emit many entity events. Only publish once the
+    // command/service has actually committed, never during abort or export.
+    const committed = () => {
+      if (
+        !this.mutated ||
+        this.applying ||
+        this.manager.curDocument !== doc ||
+        this.state.draft !== draft
+      )
+        return
+      this.mutated = false
+      this.record(state.command || 'direct')
     }
     const end = () => {
       const command = this.state.command
       if (
-        this.mutated ||
-        (previousCount !== undefined && previousCount !== countLayers())
+        previousCount !== undefined &&
+        (this.mutated || previousCount !== countLayers())
       )
         this.record(command)
       previousCount = undefined
@@ -824,10 +955,12 @@ export class ManualEditor {
       dbEvents.dictObjectErased
     ]
     for (const event of changes) event.addEventListener(mark)
+    eventBus.on('session-db-edit-committed', committed)
     events.commandWillStart.addEventListener(start)
     events.commandEnded.addEventListener(end)
     this.detach = () => {
       for (const event of changes) event.removeEventListener(mark)
+      eventBus.off('session-db-edit-committed', committed)
       events.commandWillStart.removeEventListener(start)
       events.commandEnded.removeEventListener(end)
       doc.editPolicy = undefined
@@ -922,6 +1055,7 @@ export class ManualEditor {
     else if (command === 'redo')
       s.position = Math.min(s.operations.length, s.position + 1)
     else {
+      if (s.position < this.savedPosition) this.savedPosition = -1
       s.operations = [
         ...s.operations.slice(0, s.position),
         {
@@ -937,15 +1071,14 @@ export class ManualEditor {
       ]
       s.position++
     }
-    const previous = s.snapshotId
     this.hash = undefined
-    s.dirty = s.position !== 0
+    s.dirty = s.position !== this.savedPosition
     s.snapshotId = s.dirty
       ? Array.from(crypto.getRandomValues(new Uint8Array(16)), n =>
           n.toString(16).padStart(2, '0')
         ).join('')
       : undefined
-    this.update(previous)
+    this.update()
     this.token = undefined
     if (this.recovering) return
     if (s.dirty) this.recovery.schedule(() => this.backup())
@@ -963,7 +1096,7 @@ export class ManualEditor {
       target > s.operations.length
     )
       return
-    while (s.position !== target) {
+    while (s.position !== target && !this.blocked && !s.busy && !s.reviewing) {
       const before = s.position
       const direction = target < before ? 'undo' : 'redo'
       const doc = this.boundary(direction)
@@ -983,11 +1116,16 @@ export class ManualEditor {
         before?: { id: string; type: string; layer: string; bounds?: number[] }
       }[]
     },
-    candidateId: string
+    candidateId: string,
+    taskId: string
   ) {
     const s = this.state,
       d = s.draft!
     if (
+      !s.confirming ||
+      !s.snapshotId ||
+      s.pendingReceipt ||
+      !claim.token ||
       s.offline ||
       s.locked ||
       s.sending ||
@@ -1013,13 +1151,76 @@ export class ManualEditor {
       )
         throw Error(t('stale'))
     }
+    const previous = s.snapshotId
     this.setEditing(true)
-    this.commit(groups, summary)
-    await this.backup(candidateId)
+    if (Date.now() >= claim.expires || s.snapshotId !== previous)
+      throw Error(t('stale'))
+    this.commit(groups, summary, true)
+    s.pendingReceipt = {
+      taskId,
+      candidateId,
+      token: claim.token,
+      previous,
+      beforeHash: claim.hash,
+      groups: groups.map(g => g.groupId),
+      revision: s.snapshotId
+    }
+    await this.backup()
   }
-  commit(groups: ChangeGroup[], summary: string) {
+  async reconcile() {
+    const s = this.state,
+      p = s.pendingReceipt
+    if (!p) return true
+    if (p.revision !== s.snapshotId) return false
+    const url = '../tasks/' + encodeURIComponent(p.taskId)
+    try {
+      const result = await (
+        await request(url + '/receipt', { ...p, sessionId: this.sessionId })
+      ).json()
+      if (result.status !== 'applied') throw Error(t('uncertain'))
+    } catch {
+      const check = await request(
+        url + '?session=' + encodeURIComponent(this.sessionId)
+      )
+        .then(r => r.json())
+        .catch(() => undefined)
+      if (
+        !check?.task?.rounds.some(
+          (r: {
+            candidates: {
+              candidateId: string
+              receipt?: { revision: string }
+            }[]
+          }) =>
+            r.candidates.some(
+              c =>
+                c.candidateId === p.candidateId &&
+                c.receipt?.revision === p.revision
+            )
+        )
+      ) {
+        s.status = t('uncertain')
+        return false
+      }
+    }
+    if (p !== s.pendingReceipt || p.revision !== s.snapshotId) return false
+    this.confirmed = p.revision
+    s.pendingReceipt = undefined
+    s.offline = false
+    s.locked = false
+    s.status = s.backupFailed ? t('backupFailed') : ''
+    this.broadcast()
+    return true
+  }
+  commit(groups: ChangeGroup[], summary: string, claimed = false) {
     const { draft, busy, command } = this.state
     if (
+      (this.tracked && !claimed) ||
+      !this.state.confirming ||
+      this.state.pendingReceipt ||
+      this.state.locked ||
+      this.state.sending ||
+      this.state.offline ||
       !this.state.editing ||
       !draft ||
       busy ||
@@ -1030,17 +1231,26 @@ export class ManualEditor {
     this.applying = true
     try {
       const label = summary || workspaceText('ai')
-      acapCommitProposal(draft.doc.database, groups, label, acapRunDatabaseEdit)
+      // Only this synchronous proposal transaction bypasses the direct-edit policy.
+      acapCommitProposal(draft.doc.database, groups, label)
+      getSessionUndo().recordDb()
+      acapNotifyUndoStackChanged()
       this.record('ai', label)
     } finally {
       this.applying = false
     }
   }
   async leave() {
-    if (this.state.busy || this.state.confirming) return false
+    if (this.state.busy || this.state.confirming || this.state.command)
+      return false
     if ((this.blocked || (this.tracked && !!this.hash)) && this.state.draft) {
-      if (this.state.command) await this.manager.commandManager.cancelActive()
-      await this.backup()
+      await this.sync
+      if (
+        !(await this.backup()) ||
+        this.state.command ||
+        this.state.draft.doc.database.transactionManager.hasTransaction()
+      )
+        return false
       this.detach?.()
       this.state.draft.doc.switchEditingMode(AcEdOpenMode.Review)
       this.reset()
@@ -1048,7 +1258,6 @@ export class ManualEditor {
     }
     if (!this.state.draft) return true
     await this.run(async () => {
-      if (this.state.command) await this.manager.commandManager.cancelActive()
       if (this.state.dirty) {
         const choice = await new Promise<'save' | 'discard' | 'cancel'>(
           resolve => {
@@ -1057,7 +1266,10 @@ export class ManualEditor {
         )
         this.state.confirmExit = undefined
         if (choice === 'cancel') return
-        if (choice === 'save') await this.save()
+        if (choice === 'save') {
+          await this.save()
+          if (this.state.dirty) return
+        }
       }
       await this.close()
     })
@@ -1079,8 +1291,12 @@ export class ManualEditor {
   }
   private reset() {
     this.tracked = false
+    this.confirmed = undefined
+    this.backupId = undefined
     this.hash = undefined
     Object.assign(this.state, {
+      pendingReceipt: undefined,
+      backupFailed: false,
       editing: false,
       offline: false,
       sending: false,
@@ -1127,7 +1343,7 @@ export class ManualEditor {
       await this.recovery.clear(draft)
     }
     await this.clearHistory()
-    this.update(previous)
+    this.update()
     await this.sync
     if (!keep) await this.manager.closeDocument(doc)
     this.reset()
@@ -1140,7 +1356,8 @@ export class ManualEditor {
   }
   async save(copyName?: string, finish = false) {
     await this.sync
-    if (this.blocked) throw Error(t('stale'))
+    if (this.blocked || this.state.reviewing || this.state.pendingReceipt)
+      throw Error(t('stale'))
     if (!copyName && !this.state.dirty) return
     const d = this.state.draft!
     if (
@@ -1149,13 +1366,25 @@ export class ManualEditor {
       d.doc !== this.manager.curDocument
     )
       throw Error(t('failed'))
-    const key = JSON.stringify([d.drawingId, d.version, copyName])
-    if (this.token?.key !== key)
-      this.token = {
-        key,
-        id: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
-      }
-    const bytes = exportDxfBytes(d.doc.database)
+    const doc = d.doc,
+      version = d.version,
+      revision = this.state.snapshotId,
+      position = this.state.position
+    const key = JSON.stringify([d.drawingId, version, copyName, revision])
+    const sameDoc = () =>
+      this.state.draft === d &&
+      d.doc === doc &&
+      this.manager.curDocument === doc &&
+      d.version === version
+    if (this.token?.key !== key) {
+      const bytes = this.exportBytes(doc)
+      const hash = await digest(bytes)
+      if (!sameDoc() || this.state.snapshotId !== revision || this.blocked)
+        throw Error(t('stale'))
+      this.token = { key, id: newRevision(), hash, bytes }
+    }
+    const token = this.token
+    const { bytes } = token
     const last = this.state.operations[this.state.position - 1]
     const data: Version = await (
       await request('../drawings/' + d.drawingId + '/manual-save', {
@@ -1163,14 +1392,45 @@ export class ManualEditor {
         baseVersion: d.version,
         draftRevision: this.tracked ? this.state.snapshotId : undefined,
         copyName,
-        requestId: this.token.id,
+        requestId: token.id,
+        contentHash: token.hash,
         summary: last?.swap && !last.ai && !copyName ? last.label : undefined,
         bytes: toBase64(bytes)
       })
     ).json()
+    if (
+      !sameDoc() ||
+      (!copyName &&
+        (data.drawingId !== d.drawingId || data.version !== version + 1))
+    )
+      throw Error(t('stale'))
+    const unchanged = () =>
+      sameDoc() &&
+      this.token === token &&
+      revision === this.state.snapshotId &&
+      position === this.state.position
+    if (!unchanged()) {
+      this.tracked = false
+      this.confirmed = undefined
+      this.hash = undefined
+      if (!copyName) {
+        Object.assign(d, { version: data.version, name: data.name })
+        this.state.version = data.version
+        this.state.title = data.name
+        this.savedPosition = position
+        this.changed(doc, data)
+      }
+      this.state.dirty = true
+      this.state.snapshotId ??= newRevision()
+      this.backupId = undefined
+      if ((await this.backup()) && !copyName)
+        await this.recovery.clear({ ...d, version })
+      throw Error(t('stale'))
+    }
     if (copyName) {
       // Open the exact published DXF as a new native document with its own database.
       const options = await this.manager.resolveOpenDocumentDefaults()
+      if (!unchanged()) throw Error(t('stale'))
       if (
         !(await this.manager.openDocument(
           data.name,
@@ -1187,8 +1447,11 @@ export class ManualEditor {
       d.doc = this.manager.curDocument
       this.bind(d)
     }
+    const oldBase = { drawingId: d.drawingId, version }
     this.state.snapshotId = undefined
-    await this.recovery.clear(d)
+    this.confirmed = undefined
+    this.savedPosition = 0
+    this.state.backupFailed = false
     Object.assign(d, {
       drawingId: data.drawingId,
       version: data.version,
@@ -1204,6 +1467,7 @@ export class ManualEditor {
     this.hash = undefined
     this.changed(d.doc, data)
     await this.clearHistory()
+    await this.recovery.clear(oldBase)
     if (copyName || finish) this.finish()
   }
 }

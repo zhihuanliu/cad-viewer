@@ -76,3 +76,7 @@ release/
 
 # Local OLE/EMF investigation dumps
 .tmp-dump/
+
+# Local development scratch (venvs, compile caches, probes)
+.scratch/
+

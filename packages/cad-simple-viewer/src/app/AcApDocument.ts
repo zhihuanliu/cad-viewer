@@ -23,6 +23,7 @@ import type {
   AcApLayerIsolationMode
 } from '../service/types.js'
 import { LAYER_LOCKED_FLAG } from '../service/types.js'
+import { acapBindEditPolicy } from '../util/AcApEditPolicy.js'
 import { acapResolveOpenFileType } from '../util/acapResolveOpenFileType.js'
 import type { AcApLayerPreviousSnapshot } from './AcApLayerSessionState.js'
 import { AcApOpenDatabaseOptions } from './AcApOpenDatabaseOptions.js'
@@ -81,6 +82,7 @@ export class AcApDocument {
    */
   constructor() {
     this._database = new AcDbDatabase()
+    acapBindEditPolicy(this._database, () => this.editPolicy)
     this.docTitle = ACAP_UNTITLED_DOC_TITLE
     this._openMode = AcEdOpenMode.Write
   }

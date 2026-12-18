@@ -92,10 +92,7 @@
           </el-form>
         </el-tab-pane>
 
-        <el-tab-pane
-          :label="t('dialog.attEditDlg.tabTextOptions')"
-          name="text"
-        >
+        <el-tab-pane :label="t('dialog.attEditDlg.tabTextOptions')" name="text">
           <el-form
             label-position="left"
             label-width="120px"
@@ -736,8 +733,7 @@ function syncFormsFromRow(row: AttributeRow | null) {
 
   propForm.layer = row.layer
   propForm.lineType = row.lineType
-  propColor.value =
-    AcCmColor.fromString(row.colorKey) ?? createByLayerColor()
+  propColor.value = AcCmColor.fromString(row.colorKey) ?? createByLayerColor()
   propForm.lineWeight = row.lineWeight
   nextTick(() => {
     suppressSync.value = false
@@ -762,8 +758,7 @@ function commitPropFormToRow() {
   if (!row || row.isConst) return
   row.layer = propForm.layer
   row.lineType = propForm.lineType
-  row.colorKey =
-    propColor.value?.toString() ?? createByLayerColor().toString()
+  row.colorKey = propColor.value?.toString() ?? createByLayerColor().toString()
   row.lineWeight = propForm.lineWeight
   isDirty.value = true
 }
@@ -845,9 +840,8 @@ function openAttributeForWrite(
 
   // Attributes live on the INSERT map; a failed earlier sync can leave them
   // out of the handle registry so open-for-write throws for N>1 cases.
-  const sync = (
-    blockRef as { syncAttributeDatabases?: () => void }
-  ).syncAttributeDatabases
+  const sync = (blockRef as { syncAttributeDatabases?: () => void })
+    .syncAttributeDatabases
   if (typeof sync === 'function') {
     sync.call(blockRef)
   }
@@ -860,7 +854,9 @@ function openAttributeForWrite(
 }
 
 function applyRowsToDatabase() {
-  const db = AcApDocManager.instance?.curDocument?.database
+  const doc = AcApDocManager.instance?.curDocument
+  if (doc?.editPolicy && !doc.editPolicy.allowDirectEditing) return false
+  const db = doc?.database
   const blockRef = getTargetBlockReference()
   if (!db || !blockRef || !rows.value.length) return false
 

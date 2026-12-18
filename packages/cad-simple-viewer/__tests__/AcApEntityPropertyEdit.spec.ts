@@ -9,6 +9,7 @@ import {
 } from '@mlightcad/data-model'
 
 import { AcApEntityService } from '../src/service/AcApEntityService'
+import { acapBindEditPolicy } from '../src/util/AcApEditPolicy'
 
 function createDb() {
   const db = new AcDbDatabase()
@@ -18,6 +19,45 @@ function createDb() {
 }
 
 describe('AcApEntityService.setEntityProperty', () => {
+  it('checks the current policy even in an open transaction and leaves other databases editable', () => {
+    const db = createDb()
+    const other = createDb()
+    const circle = new AcDbCircle(new AcGePoint3d(0, 0, 0), 1)
+    const second = new AcDbCircle(new AcGePoint3d(0, 0, 0), 2)
+    db.tables.blockTable.modelSpace.appendEntity(circle)
+    other.tables.blockTable.modelSpace.appendEntity(second)
+    const service = new AcApEntityService(db)
+    let allowed = true
+    acapBindEditPolicy(db, () => ({
+      allowDirectEditing: allowed,
+      allowCommand: () => true,
+      filterSelection: ids => ids,
+      prepareEntity: () => {}
+    }))
+    const edit = () =>
+      service.setEntityProperty([circle.objectId], 'geometry', 'radius', 5)
+    db.transactionManager.startTransaction()
+    allowed = false
+    try {
+      expect(edit).toThrow()
+    } finally {
+      db.transactionManager.abortTransaction()
+    }
+    expect(edit).toThrow()
+    expect(circle.radius).toBe(1)
+    expect(db.transactionManager.canUndo()).toBe(false)
+    expect(
+      new AcApEntityService(other).setEntityProperty(
+        [second.objectId],
+        'geometry',
+        'radius',
+        6
+      )
+    ).toBe(1)
+    allowed = true
+    expect(edit()).toBe(1)
+  })
+
   it('applies one property to every entity as a single undoable edit', () => {
     const db = createDb()
     const a = new AcDbCircle(new AcGePoint3d(0, 0, 0), 1)

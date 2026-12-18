@@ -1,6 +1,7 @@
 import { AcDbDatabase } from '@mlightcad/data-model'
 
 import { acapRunDatabaseEdit } from '../util/AcApDatabaseEdit.js'
+import { acapCanEditDatabase } from '../util/AcApEditPolicy.js'
 
 /** Default undo label for layer table edits. */
 export const LAYER_EDIT_LABEL = 'Layer'
@@ -24,6 +25,8 @@ export function acapRunServiceEdit<T>(
   label: string,
   fn: () => T
 ): T {
+  if (!acapCanEditDatabase(db))
+    throw new Error('Document edit policy denied mutation')
   if (db.transactionManager?.hasTransaction()) {
     return fn()
   }

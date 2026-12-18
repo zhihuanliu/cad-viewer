@@ -1,6 +1,6 @@
 {
   "name": "@local/et-dsh-plugin",
-  "version": "1.8.8",
+  "version": "1.8.9",
   "private": true,
   "type": "module",
   "description": "Preview and edit CAD drawings, review agent proposals and manage versions in DSH.",
@@ -47,7 +47,7 @@
     "manifestVersion": 1
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.1 <0.3.0 || 0.3.0-rc.2"
+    "dsh": ">=0.2.2-rc.1 <0.5.0"
   },
   "wanwu": {
     "runtime": "host",

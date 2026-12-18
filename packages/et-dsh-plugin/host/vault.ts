@@ -164,7 +164,7 @@ interface TaskRef {
 interface TaskCandidate {
   turn?: number
   validation?: Record<string, unknown>
-  receipt?: { id: string; revision: string; groups: string[] }
+  receipt?: { id: string; revision: string; groups: string[]; hash?: string }
   claim?: { digest: string; expires: number; groups: string[] }
   candidateId: string
   round: number
@@ -509,8 +509,12 @@ export function saveManualVersion(
       v =>
         v.manualRequestId === requestId && v.adoptedBy.sessionId === sessionId
     )
-    if (existing)
+    if (existing) {
+      const saved = await getVersionFile(drawingId, existing.version)
+      if (existing.parentVersion !== baseVersion || !saved?.bytes.equals(bytes))
+        throw conflict()
       return { drawingId, version: existing.version, name: existing.fileName }
+    }
     if (drawing.currentVersion !== baseVersion)
       throw conflict({ currentVersion: drawing.currentVersion })
     const name = drawing.name.replace(/\.(dwg|dxf)$/i, '.dxf')
@@ -543,8 +547,16 @@ export function saveManualVersion(
   })
 }
 
+/** Check the durable copy receipt before applying the live draft precondition. */
+export async function acapHasCopyReceipt(session: string, request: string) {
+  const key = sha256Hex(JSON.stringify([session, request]))
+  return !!(await readJson(join(dataDir(), 'workspace-files', key + '.json')))
+}
+
 /** 先写完整临时文件再独占发布；同一上传或另存请求重试时只补登记。 */
 export async function publishWorkspaceDrawing(options: {
+  sourceDrawing?: string
+  baseVersion?: number
   root: string
   name: string
   bytes: Buffer
@@ -594,7 +606,14 @@ export async function publishWorkspaceDrawing(options: {
             if (attachmentId) continue
             throw new VaultError('conflict', 'Filename already exists')
           }
-          published = { name: candidate }
+          published = attachmentId
+            ? { name: candidate }
+            : {
+                name: candidate,
+                source: options.sourceDrawing,
+                base: options.baseVersion,
+                hash: sha256Hex(bytes)
+              }
           await writeJsonAtomically(receipt, published)
           break
         }
@@ -607,6 +626,14 @@ export async function publishWorkspaceDrawing(options: {
       basename(published.name) !== published.name
     )
       throw invalid('Invalid file receipt')
+    if (
+      !attachmentId &&
+      (published.name !== name ||
+        published.source !== options.sourceDrawing ||
+        published.base !== options.baseVersion ||
+        published.hash !== sha256Hex(bytes))
+    )
+      throw conflict()
     const path = join(directory, published.name)
     if (attachmentId)
       await writeJsonAtomically(

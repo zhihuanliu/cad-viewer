@@ -216,7 +216,9 @@ function createPickConfirmation(manager: AcApDocManager) {
           ...selection
         })
       } catch {
-        editor.state.status = manualText('stale')
+        editor.state.status = manualText(
+          editor.state.backupFailed ? 'backupFailed' : 'stale'
+        )
       }
     },
     onPurpose: (purpose, kind) =>
@@ -558,6 +560,11 @@ function onCreate() {
       )
         throw Error(manualText('stale'))
       editor.state.confirming = true
+      const reviewToken = Array.from(
+        crypto.getRandomValues(new Uint8Array(32)),
+        n => n.toString(16).padStart(2, '0')
+      ).join('')
+      let release: string | undefined = reviewToken
       try {
         const response = await fetch(url + '/review', {
           method: 'POST',
@@ -565,6 +572,7 @@ function onCreate() {
           body: JSON.stringify({
             sessionId,
             candidateId: message.candidateId,
+            reviewToken,
             acceptedChangeIds:
               message.type === 'cad.replace' ? [] : message.acceptedChangeIds
           })
@@ -572,6 +580,7 @@ function onCreate() {
         if (!response.ok)
           throw Error(manualText(response.status === 409 ? 'stale' : 'failed'))
         const result = await response.json()
+        release = result.token
         const matches = () =>
           editor.state.draft === draft &&
           draft.drawingId === result.drawingId &&
@@ -605,57 +614,31 @@ function onCreate() {
           if (!matches()) throw Error(manualText('stale'))
           if (!result.token) editor.commit(result.groups, result.summary)
           else {
-            const receipt = (failed: boolean) =>
-              fetch(url + '/receipt', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  sessionId,
-                  candidateId: message.candidateId,
-                  token: result.token,
-                  failed,
-                  revision: editor.state.snapshotId
-                })
-              })
-            try {
-              await editor.confirm(
-                result.groups,
-                result.summary,
-                result,
-                message.candidateId
-              )
-            } catch (e) {
-              await receipt(true)
-              throw e
-            }
-            const response = await receipt(false).catch(() => undefined)
-            if (!response?.ok) {
-              const check = await fetch(
-                url + '?session=' + encodeURIComponent(sessionId!),
-                { cache: 'no-store' }
-              )
-                .then(r => r.json())
-                .catch(() => undefined)
-              if (
-                !check?.task?.rounds.some(
-                  (r: {
-                    candidates: {
-                      candidateId: string
-                      receipt?: { revision: string }
-                    }[]
-                  }) =>
-                    r.candidates.some(
-                      c =>
-                        c.candidateId === message.candidateId &&
-                        c.receipt?.revision === editor.state.snapshotId
-                    )
-                )
-              )
-                throw Error(manualText('uncertain'))
-            }
+            await editor.confirm(
+              result.groups,
+              result.summary,
+              result,
+              message.candidateId,
+              message.taskId
+            )
+            release = undefined
+            if (!(await editor.reconcile()))
+              throw Error(manualText('uncertain'))
           }
         }
       } finally {
+        if (release && !editor.state.pendingReceipt) {
+          await fetch(url + '/receipt', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              sessionId,
+              candidateId: message.candidateId,
+              token: release,
+              failed: true
+            })
+          }).catch(() => undefined)
+        }
         editor.state.confirming = false
       }
       reply({ type: 'cad.preview-adopted', requestId: message.requestId })

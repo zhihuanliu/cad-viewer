@@ -3,6 +3,9 @@ import type { AcApLocale } from '@mlightcad/cad-simple-viewer'
 export const acuiViewerMessages = {
   zh: {
     manual: {
+      retry: '重试备份',
+      download: '下载本地 DXF',
+      checkReceipt: '核对回执',
       working: 'AI 正在修改当前图纸',
       stop: '停止',
       modify: '请 AI 改图',
@@ -69,6 +72,9 @@ export const acuiViewerMessages = {
   },
   en: {
     manual: {
+      retry: 'Retry backup',
+      download: 'Download local DXF',
+      checkReceipt: 'Check receipt',
       working: 'AI is editing this drawing',
       stop: 'Stop',
       modify: 'Request AI edits',
@@ -139,6 +145,9 @@ export const acuiViewerMessages = {
   },
   ja: {
     manual: {
+      retry: 'バックアップを再試行',
+      download: 'DXF をローカルに保存',
+      checkReceipt: '適用結果を確認',
       working: 'AI が現在の図面を編集中です',
       stop: '停止',
       modify: 'AI に編集を依頼',
@@ -206,6 +215,9 @@ export const acuiViewerMessages = {
   },
   ko: {
     manual: {
+      retry: '백업 다시 시도',
+      download: '로컬 DXF 다운로드',
+      checkReceipt: '적용 결과 확인',
       working: 'AI가 현재 도면을 수정하고 있습니다',
       stop: '중지',
       modify: 'AI에 수정 요청',
@@ -274,6 +286,9 @@ export const acuiViewerMessages = {
   },
   tr: {
     manual: {
+      retry: 'Yedeklemeyi yeniden dene',
+      download: 'Yerel DXF indir',
+      checkReceipt: 'İşlem sonucunu doğrula',
       working: 'Yapay zekâ bu çizimi düzenliyor',
       stop: 'Durdur',
       modify: 'Yapay zekâdan düzenleme iste',
@@ -341,6 +356,9 @@ export const acuiViewerMessages = {
   },
   cs: {
     manual: {
+      retry: 'Zkusit znovu zálohovat',
+      download: 'Stáhnout místní DXF',
+      checkReceipt: 'Ověřit výsledek',
       working: 'AI upravuje aktuální výkres',
       stop: 'Zastavit',
       modify: 'Požádat AI o úpravu',
@@ -409,6 +427,9 @@ export const acuiViewerMessages = {
   },
   ar: {
     manual: {
+      retry: 'إعادة محاولة النسخ الاحتياطي',
+      download: 'تنزيل نسخة DXF محلية',
+      checkReceipt: 'التحقق من الإيصال',
       working: 'يعدّل الذكاء الاصطناعي الرسم الحالي',
       stop: 'إيقاف',
       modify: 'طلب تعديل بالذكاء الاصطناعي',

@@ -1,6 +1,7 @@
 import { AcDbDatabase } from '@mlightcad/data-model'
 
 import { eventBus } from '../editor/global/eventBus.js'
+import { acapCanEditDatabase } from './AcApEditPolicy.js'
 
 /**
  * Notifies UI listeners that undo/redo availability may have changed.
@@ -18,6 +19,8 @@ export function acapRunDatabaseEdit(
   label: string,
   fn: () => void
 ): void {
+  if (!acapCanEditDatabase(db))
+    throw new Error('Document edit policy denied mutation')
   const wasRecording = db.isUndoRecording?.() ?? false
   db.runDatabaseEdit(label, fn)
   if (!wasRecording) {

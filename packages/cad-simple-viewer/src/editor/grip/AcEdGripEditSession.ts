@@ -8,6 +8,7 @@ import {
 
 import { isEntityOnLockedLayer } from '../../service/AcApLockedLayer.js'
 import { acapRunDatabaseEdit } from '../../util/AcApDatabaseEdit.js'
+import { acapCanEditDatabase } from '../../util/AcApEditPolicy.js'
 import { AcEdOsnapResolver } from '../input/AcEdOsnapResolver.js'
 import { AcEdMarkerManager } from '../input/marker/index.js'
 import { AcEdBaseView } from '../view/AcEdBaseView.js'
@@ -81,7 +82,7 @@ export class AcEdGripEditSession {
     const wcs = this.resolveWcs(e)
     const offset = this._jig.computeOffset(wcs)
     const db = this._entity.database
-    if (isEntityOnLockedLayer(db, this._entity)) {
+    if (!acapCanEditDatabase(db) || isEntityOnLockedLayer(db, this._entity)) {
       this.finish()
       return
     }

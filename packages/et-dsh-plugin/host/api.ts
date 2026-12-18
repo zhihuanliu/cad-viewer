@@ -368,11 +368,18 @@ function apiRoutes(
             if (!(await getDrawing(drawingId)))
               throw new VaultError('not-found', 'Drawing not found')
             const bytes = Buffer.from(body.bytes, 'base64')
+            if (
+              body.contentHash !== undefined &&
+              body.contentHash !== createHash('sha256').update(bytes).digest('hex')
+            )
+              throw new VaultError('conflict', 'Save content mismatch')
             if (body.copyName !== undefined) {
               const scope = await authorize(ctx, peer, sessionId, true)
               return json(
                 200,
                 await publishWorkspaceDrawing({
+                  sourceDrawing: drawingId,
+                  baseVersion: Number(body.baseVersion),
                   root: scope.workspaceRoot,
                   name: decodeField(body.copyName),
                   bytes,

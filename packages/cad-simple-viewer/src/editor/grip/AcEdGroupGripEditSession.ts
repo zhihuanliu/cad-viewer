@@ -84,6 +84,8 @@ export class AcEdGroupGripEditSession {
       const doc = AcApDocManager.instance.curDocument
       // Must go through entityService so transform runs inside a database
       // edit (entityModified → renderer refresh + undo).
+      if (doc.editPolicy && !doc.editPolicy.allowDirectEditing)
+        return this.finish()
       doc.entityService.translateEntities(this._entities, displacement)
     }
     this.finish()

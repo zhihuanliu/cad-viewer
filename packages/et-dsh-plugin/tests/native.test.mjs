@@ -58,7 +58,7 @@ test('real DXF round trip preserves handles and simulations never mutate the bas
   )
 })
 
-test('native turn boundaries, workspace exclusion, claim, receipt and unload', async t => {
+async function trackedDrawing(t) {
   const root = await mkdtemp(join(tmpdir(), 'et-native-'))
   process.env.DSH_HOME = root
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -126,6 +126,40 @@ test('native turn boundaries, workspace exclusion, claim, receipt and unload', a
     ).status,
     200
   )
+  return {
+    routes,
+    tools,
+    handlers,
+    disposers,
+    session,
+    ctx,
+    sessionId,
+    drawingId,
+    path,
+    request,
+    state,
+    draftRevision,
+    setGrant(value) {
+      grant = value
+    }
+  }
+}
+test('native turn boundaries, workspace exclusion, claim, receipt and unload', async t => {
+  const {
+    routes,
+    tools,
+    handlers,
+    disposers,
+    session,
+    ctx,
+    sessionId,
+    drawingId,
+    path,
+    request,
+    state,
+    draftRevision,
+    setGrant
+  } = await trackedDrawing(t)
   const { task } = await (
     await request('/et-dsh/tasks', {
       drawingId,
@@ -235,9 +269,9 @@ test('native turn boundaries, workspace exclusion, claim, receipt and unload', a
   )
   await assert.rejects(run('query', {}, session, AbortSignal.abort()))
   assert.equal((await state()).locked, true)
-  grant = 'rejected'
+  setGrant('rejected')
   await assert.rejects(run('propose_changes', proposal))
-  grant = 'allowed-once'
+  setGrant('allowed-once')
   await run('propose_changes', proposal)
   end(2, 'aborted')
   start(3)
@@ -265,8 +299,25 @@ test('native turn boundaries, workspace exclusion, claim, receipt and unload', a
     (await request(taskUrl + '/receipt', { ...receipt, token: 'old' })).status,
     409
   )
+  const now = Date.now()
+  const clock = t.mock.method(Date, 'now', () => now + 40000)
+  assert.equal(
+    (await (await request(taskUrl)).json()).task.rounds[0].candidates.at(-1)
+      .status,
+    'uncertain'
+  )
   for (let i = 0; i < 2; i++)
     assert.equal((await request(taskUrl + '/receipt', receipt)).status, 200)
+  clock.mock.restore()
+  assert.equal(
+    (
+      await request(taskUrl + '/receipt', {
+        ...receipt,
+        revision: 'c'.repeat(32)
+      })
+    ).status,
+    409
+  )
   assert.equal((await review()).status, 409)
   assert.equal((await state()).version, 1)
   const record = (await (await request(taskUrl)).json()).task
@@ -442,4 +493,58 @@ test('worker rejects protected geometry and limits, cancellation discards only i
     ),
     /Protected layer/
   )
+})
+
+test('tracked save retries bind request to published bytes', async t => {
+  const { path, request, state, draftRevision } = await trackedDrawing(t)
+  const save = body => request(path + '/manual-save', body)
+  const body = {
+    baseVersion: 1,
+    requestId: 'retry',
+    draftRevision,
+    bytes: Buffer.from(bytes).toString('base64')
+  }
+  const altered = Buffer.concat([
+    Buffer.from(bytes),
+    Buffer.from('\n')
+  ]).toString('base64')
+  const first = await save(body)
+  assert.equal(first.status, 200)
+  const again = await save(body)
+  assert.equal(again.status, 200)
+  assert.deepEqual(await again.json(), await first.json())
+  assert.equal((await save({ ...body, bytes: altered })).status, 409)
+  assert.equal((await state()).version, 2)
+  const stored = await request(path + '/versions/2')
+  assert.equal(stored.status, 200)
+  const published = new Uint8Array(await stored.arrayBuffer())
+  assert.deepEqual(Buffer.from(published), Buffer.from(bytes))
+  const reader = new AcApWorker(published, refs, [])
+  t.after(() => reader.close())
+  const query = await reader.run(
+    'query',
+    { limit: 1 },
+    new AbortController().signal
+  )
+  assert.equal(query.items[0].start.x, 0)
+  assert.equal(
+    (
+      await request(path + '/revision', {
+        baseVersion: 2,
+        previousRevision: null,
+        draftRevision
+      })
+    ).status,
+    200
+  )
+  const copy = {
+    ...body,
+    baseVersion: 2,
+    requestId: 'copy',
+    copyName: 'copy.dxf'
+  }
+  const created = await save(copy)
+  assert.equal(created.status, 200)
+  assert.deepEqual(await (await save(copy)).json(), await created.json())
+  assert.equal((await save({ ...copy, bytes: altered })).status, 409)
 })

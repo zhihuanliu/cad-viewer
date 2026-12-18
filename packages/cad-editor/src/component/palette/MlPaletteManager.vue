@@ -417,7 +417,13 @@ const properties = computed(() => propertyRows.value.list)
 const propertyEntityLocked = computed(() => propertyRows.value.locked)
 
 /** Editing follows the document mode, like grips. */
-const propertiesEditable = computed(() => openMode.value === AcEdOpenMode.Write)
+const propertiesEditable = computed(() => {
+  const policy = AcApDocManager.instance.curDocument?.editPolicy
+  return (
+    openMode.value === AcEdOpenMode.Write &&
+    (!policy || policy.allowDirectEditing === true)
+  )
+})
 
 const propertyLayerNames = computed(() => {
   databaseRevision.value

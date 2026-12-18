@@ -256,6 +256,9 @@ export abstract class AcEdCommand<TUserData extends object = {}> {
     const db = context.doc.database
     const tm = db.transactionManager
     const recordUndo = this.shouldRecordUndoStack(context)
+    const policy = context.doc.editPolicy?.allowDirectEditing
+      ? context.doc.editPolicy
+      : undefined
     let undoTransactionActive = false
     let sessionAccessoryMounted = false
     const accessory = this.sessionAccessory
@@ -298,6 +301,16 @@ export abstract class AcEdCommand<TUserData extends object = {}> {
         }
       }
       await this.execute(context)
+      // A lock may arrive while the command is waiting for interactive input.
+      if (
+        undoTransactionActive &&
+        policy &&
+        (context.doc.editPolicy !== policy || !policy.allowDirectEditing)
+      ) {
+        if (tm.hasTransaction()) tm.abortTransaction()
+        tm.cancelUndoMark()
+        undoTransactionActive = false
+      }
     } catch (error) {
       if (undoTransactionActive && tm.hasTransaction()) {
         tm.abortTransaction()

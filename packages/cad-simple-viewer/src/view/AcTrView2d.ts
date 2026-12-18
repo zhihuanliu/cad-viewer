@@ -113,6 +113,7 @@ import {
 import type { AcTrSpatialSearchOptions } from '../spatialIndex/AcTrSpatialIndex.js'
 import type { AcTrLazySpatialChildren } from '../spatialIndex/index.js'
 import { acapRunDatabaseEdit } from '../util/AcApDatabaseEdit.js'
+import { acapCanEditDatabase } from '../util/AcApEditPolicy.js'
 import {
   acapResolveContentFrameBox,
   acapResolveLayoutFrameBox,
@@ -1129,6 +1130,8 @@ export class AcTrView2d extends AcEdBaseView {
       if (AcApDocManager.instance.curDocument.openMode !== AcEdOpenMode.Write) {
         return
       }
+      if (!acapCanEditDatabase(AcApDocManager.instance.curDocument.database))
+        return
       void this.openPickedEntityEditor(e)
     }
     this.canvas.addEventListener('dblclick', openDoubleClickedEntity, {
@@ -2823,6 +2826,7 @@ export class AcTrView2d extends AcEdBaseView {
       })
       if (!result) return
 
+      if (!acapCanEditDatabase(db)) return
       acapRunDatabaseEdit(db, 'Edit MText', () => {
         const opened = db.openEntityForWrite(mtext)
         if (!(opened instanceof AcDbMText)) return
@@ -2905,6 +2909,7 @@ export class AcTrView2d extends AcEdBaseView {
       })
       if (!result) return
 
+      if (!acapCanEditDatabase(db)) return
       acapRunDatabaseEdit(db, 'Edit Text', () => {
         const opened = db.openEntityForWrite(text)
         if (!(opened instanceof AcDbText)) return

@@ -21,6 +21,7 @@ import type {
   Peer
 } from './types.js'
 import {
+  acapHasCopyReceipt,
   acapMutateTask,
   acapReviewCandidate,
   acapTaskSnapshot,
@@ -519,6 +520,21 @@ export class AcApTurns {
         if (!body.draftRevision) throw forbidden()
         return fn()
       }
+      if (op === 'manual-save' && !task && typeof body.requestId === 'string') {
+        const drawing = await getDrawing(id)
+        const saved = drawing?.versions.some(
+          v =>
+            v.manualRequestId === body.requestId &&
+            v.adoptedBy.sessionId === session
+        )
+        const copy = await acapHasCopyReceipt(session, body.requestId)
+        if (saved || copy) {
+          if (copy !== (body.copyName !== undefined) || (saved && copy))
+            throw conflict()
+          // The vault verifies baseline, source and bytes even for retries.
+          return fn()
+        }
+      }
       if (op !== 'receipt') this.free(id)
       if (task && task.sessionId !== session) throw forbidden()
       if (task?.readOnly) throw forbidden()
@@ -642,11 +658,16 @@ export class AcApTurns {
         },
         new AbortController().signal
       )
-      const token = randomUUID()
+      // The viewer can cancel an unexecuted claim even if the review response is lost.
+      const token =
+        typeof b.reviewToken === 'string' &&
+        /^[a-f0-9]{64}$/.test(b.reviewToken)
+          ? b.reviewToken
+          : randomUUID()
       const claim = {
         digest: sha256Hex(token),
         expires: Date.now() + 30000,
-        groups: ids
+        groups: result.groups?.map(group => group.groupId) ?? ids
       }
       await acapMutateTask(task.taskId, current => {
         const candidate = current.rounds
@@ -680,18 +701,54 @@ export class AcApTurns {
         c.status = 'rejected'
       } else {
         const digest = sha256Hex(String(b.token))
-        if (c.receipt?.id === digest) return Response.json({ status: c.status })
+        if (c.receipt?.id === digest) {
+          if (
+            b.failed ||
+            b.revision !== c.receipt.revision ||
+            (c.receipt.hash && b.hash !== c.receipt.hash)
+          )
+            throw conflict()
+          return Response.json({ status: c.status })
+        }
         if (
           !c.claim ||
           c.status !== 'confirming' ||
           c.claim.digest !== digest ||
-          this.claims.get(key)?.digest !== digest ||
-          Date.now() > c.claim.expires
+          this.locks.has(key) ||
+          (this.claims.has(key) && this.claims.get(key)?.digest !== digest)
+        )
+          throw conflict()
+        // Expiry releases the lock, but the persisted claim can still acknowledge
+        // an already executed edit. Never authorize another geometry operation.
+        const currentHead = await head(
+          task.drawingId,
+          task.baselineVersion,
+          task.sessionId
+        )
+        const resumed =
+          currentHead?.receipt === digest &&
+          currentHead?.revision === b.revision &&
+          !b.failed
+        if (
+          (await getDrawing(task.drawingId))?.currentVersion !==
+            task.baselineVersion ||
+          (!resumed &&
+            (currentHead?.revision !== task.draftRevision ||
+              currentHead?.hash !== task.snapshotHash))
+        )
+          throw conflict()
+        if (
+          (b.previous !== undefined && b.previous !== task.draftRevision) ||
+          (b.beforeHash !== undefined && b.beforeHash !== task.snapshotHash) ||
+          (b.groups !== undefined &&
+            JSON.stringify(b.groups) !== JSON.stringify(c.claim.groups))
         )
           throw conflict()
         if (b.failed === true) c.status = 'pending'
         else {
           if (
+            (b.hash !== undefined &&
+              (typeof b.hash !== 'string' || !/^[a-f0-9]{64}$/.test(b.hash))) ||
             typeof b.revision !== 'string' ||
             !/^([a-f0-9]{32}|[a-f0-9-]{36})$/.test(b.revision)
           )
@@ -699,10 +756,13 @@ export class AcApTurns {
           await writeJsonAtomically(headFile(task.drawingId, task.sessionId), {
             version: task.baselineVersion,
             session: task.sessionId,
+            receipt: digest,
+            hash: b.hash,
             revision: b.revision
           })
           c.receipt = {
             id: digest,
+            hash: typeof b.hash === 'string' ? b.hash : undefined,
             revision: b.revision,
             groups: c.claim.groups
           }

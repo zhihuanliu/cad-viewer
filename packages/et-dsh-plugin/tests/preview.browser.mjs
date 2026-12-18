@@ -1115,6 +1115,8 @@ try {
   )
   await manualButton('edit').click()
   await line()
+  // Wait past the automatic backup timer before counting real undo steps.
+  await page.waitForTimeout(1100)
   await manualButton('finish').click()
   await manualButton('edit').waitFor()
   assert.ok(await manualButton('save').isEnabled())
@@ -1285,8 +1287,29 @@ try {
   await page.keyboard.press('Escape')
   await line()
   await selectAllVisible()
-  await manualButton('more').click()
-  await viewer.locator('[data-action=share]:visible').click()
+  const shareDraft = async () => {
+    await manualButton('more').click()
+    await viewer.locator('[data-action=share]:visible').click()
+  }
+  await viewer.locator('body').evaluate(() => {
+    const original = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'drafts')
+        throw new DOMException('quota', 'QuotaExceededError')
+      return original.apply(this, args)
+    }
+    window.restoreStorage = () => (IDBObjectStore.prototype.put = original)
+  })
+  await shareDraft()
+  await viewer.getByRole('button', { name: 'Download local DXF' }).waitFor()
+  assert.equal(
+    await page.evaluate(() =>
+      window.messages.some(m => m.type === 'cad.panel' && m.snapshotBytes)
+    ),
+    false
+  )
+  await viewer.locator('body').evaluate(() => window.restoreStorage())
+  await shareDraft()
   await page.waitForFunction(() =>
     window.messages.some(
       m => m.type === 'cad.panel' && m.name === 'ai' && m.snapshotBytes

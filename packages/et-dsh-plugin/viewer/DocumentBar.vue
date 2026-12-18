@@ -203,7 +203,10 @@ function extra(key: string) {
   if (key === 'discard') confirmDiscard.value = true
   if (key === 'operations') drawer.value = 'operations'
   if (key === 'copy') open(key)
-  if (key === 'ai') void panel('ai').catch(() => (s.status = t('stale')))
+  if (key === 'ai')
+    void panel('ai').catch(
+      () => (s.status = s.backupFailed ? t('backupFailed') : t('stale'))
+    )
   if (key === 'history') history()
 }
 </script>
@@ -367,8 +370,48 @@ function extra(key: string) {
         </svg>
       </button>
     </div>
-    <div v-if="!dialog && s.status" role="status" class="et-feedback">
-      {{ s.status }}
+    <div
+      v-if="
+        !dialog &&
+        (s.status ||
+          s.backupFailed ||
+          s.pendingReceipt ||
+          (s.offline && s.dirty))
+      "
+      role="status"
+      class="et-feedback"
+    >
+      {{
+        s.pendingReceipt
+          ? t('uncertain')
+          : s.backupFailed
+            ? t('backupFailed')
+            : s.status
+      }}
+      <template
+        v-if="
+          s.draft &&
+          (s.backupFailed || s.pendingReceipt || (s.offline && s.dirty))
+        "
+      >
+        <el-button
+          v-if="s.backupFailed"
+          :disabled="s.busy || !!s.command"
+          @click="editor.run(() => editor.retryBackup())"
+          >{{ t('retry') }}</el-button
+        >
+        <el-button
+          v-if="s.pendingReceipt"
+          :disabled="s.busy || s.confirming"
+          @click="editor.refreshLock()"
+          >{{ t('checkReceipt') }}</el-button
+        >
+        <el-button
+          :disabled="s.busy || !!s.command"
+          @click="editor.download()"
+          >{{ t('download') }}</el-button
+        >
+      </template>
     </div>
     <el-dialog
       :model-value="!!s.confirmRecovery"
