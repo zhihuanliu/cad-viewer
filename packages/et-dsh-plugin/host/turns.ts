@@ -24,6 +24,7 @@ import type {
   Peer
 } from './types.js'
 import {
+  type AcApEditScope,
   acapHasCopyReceipt,
   acapMutateTask,
   acapReviewCandidate,
@@ -38,6 +39,8 @@ type Task = Awaited<ReturnType<typeof getTask>>
 type Body = Record<string, unknown>
 interface Turn {
   quotes?: ReturnType<typeof acapQuotes>
+  scope?: AcApEditScope
+  binding?: string
   session: HostSession
   number: number
   token: string
@@ -75,7 +78,7 @@ const tools: Record<string, [string, Body]> = {
     {}
   ],
   query: [
-    'Page through CAD model space geometry. bboxWcs is [xmin,ymin,xmax,ymax]. When partial is true, report unlocatedCount separately and do not claim complete counts. Never infer coordinates for boundsUnavailable items.',
+    'Page through geometry using nextOffset as offset until absent. For detailsOmitted, query one ID or set detailOffset: 0. bboxWcs is [xmin,ymin,xmax,ymax]. When partial is true, report unlocatedCount separately and do not claim complete counts. Never infer coordinates for boundsUnavailable items.',
     {
       objectIds,
       type: { type: 'string' },
@@ -99,7 +102,7 @@ const tools: Record<string, [string, Body]> = {
     {}
   ],
   validate: [
-    'Simulate proposed changes on an isolated copy and inspect differences before proposing.',
+    'Simulate all changes. changedCount counts all affected objects. If diffTruncated, inspect smaller groups for full details before proposing.',
     { changes, units }
   ],
   split: [
@@ -172,7 +175,21 @@ function references(content: unknown) {
         }
       }
     }
-  return { ids: [...new Set([...ids, ...reads])], readOnly: !ids.size }
+  return {
+    ids: ids.size && reads.size ? [] : [...ids, ...reads],
+    readOnly: !ids.size
+  }
+}
+function binding(task: Task) {
+  return sha256Hex(
+    JSON.stringify([
+      task.snapshotHash,
+      task.draftRevision,
+      task.refs,
+      task.lockedObjectIds,
+      task.editScope
+    ])
+  )
 }
 
 /** Coordinates turn ownership and short review leases within one Host. */
@@ -298,19 +315,27 @@ export class AcApTurns {
               }
             })
           }
+          let simulation: Body | undefined
           if (name === 'propose_changes') {
-            if (t.readOnly) {
-              await this.verifyAccess(t, true)
-              await inWorkspace(workspace, async () => {
-                if ((await getTask(t.taskId!)).readOnly) throw forbidden()
-              })
+            if (!t.scope) throw forbidden()
+            args = structuredClone(args)
+            await this.verifyAccess(t, true)
+            const checkScope = async () => {
+              const current = await this.check(t.taskId!, t.session.id)
+              if (current.readOnly || binding(current) !== t.binding)
+                throw conflict()
             }
+            await inWorkspace(workspace, checkScope)
             if (
               typeof args.summary !== 'string' ||
               !args.summary.trim() ||
               args.summary.length > 500
             )
               throw Error('invalid-summary')
+            // Validate the exact payload before asking for approval, without a quote lock.
+            simulation = await t.worker!.run(name, args, signal)
+            signal.throwIfAborted()
+            await inWorkspace(workspace, checkScope)
             if (
               (await ctx.get?.('approval')?.request({
                 agent,
@@ -330,7 +355,8 @@ export class AcApTurns {
               await withMutationLock('native:' + t.drawingId, async () => {
                 await this.verifyAccess(t, true)
                 const current = await this.check(t.taskId!, t.session.id)
-                if (current.readOnly) throw forbidden()
+                if (current.readOnly || binding(current) !== t.binding)
+                  throw conflict()
                 signal.throwIfAborted()
                 this.free(current.drawingId)
                 this.locks.set(t.key!, t)
@@ -339,19 +365,26 @@ export class AcApTurns {
             }
             const task = await this.check(t.taskId!, t.session.id)
             if (!t.readOnly && this.locks.get(t.key!) !== t) throw conflict()
+            if (
+              name === 'validate' &&
+              (!t.scope || binding(task) !== t.binding)
+            )
+              throw conflict()
             if (name === 'capture')
               return t.readOnly ? { available: false } : this.capture(t, signal)
-            const result = await t.worker!.run(name, args, signal)
+            const result =
+              simulation ?? (await t.worker!.run(name, args, signal))
             await this.verifyAccess(t)
             signal.throwIfAborted()
             if (name === 'propose_changes') {
+              if (!t.scope || binding(task) !== t.binding) throw conflict()
               const candidate = await addCandidate({
                 taskId: task.taskId,
                 sessionId: task.sessionId,
                 source: 'structured',
                 changes: args.changes as ChangeGroup[],
                 summary: String(args.summary),
-                native: { turn: t.number, validation: result }
+                native: { turn: t.number, validation: result, scope: t.scope }
               })
               signal.throwIfAborted()
               t.candidate = candidate.candidateId
@@ -377,9 +410,14 @@ export class AcApTurns {
                 canPropose:
                   !child &&
                   !task.readOnly &&
-                  (!t.readOnly || !!t.quotes?.length)
+                  !!t.scope &&
+                  binding(task) === t.binding &&
+                  (await authorize(ctx, t.peer, t.session.id, true).then(
+                    s => s.workspaceId === workspace,
+                    () => false
+                  ))
               }
-            return JSON.parse(JSON.stringify(result))
+            return result
           })
         }
       })
@@ -461,6 +499,34 @@ export class AcApTurns {
         if (task.readOnly && !t.readOnly) throw forbidden()
         if (!t.readOnly) this.free(task.drawingId)
         const current = await this.check(task.taskId, t.session.id)
+        const targets = (current.refs ?? [])
+          .filter(r => r.purpose === 'target')
+          .map(r => r.selection)
+        const quotes = (t.quotes ?? []).map(q => {
+          if (
+            q.taskId !== current.taskId ||
+            q.fingerprint !== current.snapshotHash ||
+            q.source.drawingId !== current.drawingId ||
+            q.source.version !== current.baselineVersion
+          )
+            throw forbidden()
+          return q.pointWcs
+            ? {
+                pointWcs: q.pointWcs,
+                hit: q.hit ? { objectId: q.hit.objectId } : undefined
+              }
+            : { bboxWcs: q.bboxWcs }
+        })
+        const wholeDrawing = !t.readOnly && current.editScope === 'whole'
+        if (
+          !t.readOnly &&
+          (current.editScope === 'quote' || (!targets.length && !wholeDrawing))
+        )
+          throw forbidden()
+        if (!current.readOnly && (!t.readOnly || quotes.length)) {
+          t.scope = { quotes, targets, wholeDrawing }
+          t.binding = binding(current)
+        }
         const bytes = await acapTaskSnapshot(task.taskId, t.session.id)
         if (bytes.byteLength > acapMaxSnapshotBytes)
           throw Error('snapshot-limit')
@@ -476,27 +542,11 @@ export class AcApTurns {
         this.monitor(t)
         t.worker = new AcApWorker(
           bytes,
-          t.readOnly && t.quotes?.length
-            ? t.quotes.map(q => {
-                if (
-                  q.taskId !== task.taskId ||
-                  q.fingerprint !== current.snapshotHash ||
-                  q.source.drawingId !== task.drawingId ||
-                  q.source.version !== task.baselineVersion
-                )
-                  throw forbidden()
-                return {
-                  purpose: 'reference',
-                  selection: q.pointWcs
-                    ? {
-                        pointWcs: q.pointWcs,
-                        hit: q.hit ? { objectId: q.hit.objectId } : undefined
-                      }
-                    : { bboxWcs: q.bboxWcs }
-                }
-              })
+          current.readOnly && quotes.length
+            ? quotes.map(selection => ({ purpose: 'reference', selection }))
             : (current.refs ?? []),
-          current.lockedObjectIds ?? []
+          current.lockedObjectIds ?? [],
+          t.scope
         )
       })
     })
@@ -598,7 +648,7 @@ export class AcApTurns {
       current?.revision !== task.draftRevision ||
       current.hash !== task.snapshotHash
     for (const c of task.rounds?.flatMap(r => r.candidates) ?? []) {
-      if (c.status === 'pending' && stale) c.status = 'expired'
+      if (c.status === 'pending' && (stale || !c.scope)) c.status = 'expired'
       if (c.status === 'computing' && !this.locks.has(keyOf(task.drawingId)))
         c.status = 'discarded'
       if (
@@ -681,8 +731,8 @@ export class AcApTurns {
         if (op === 'receipt' || op === 'reject')
           return this.finish(task, body, op)
         if (op !== 'review' && op !== 'refs') throw forbidden()
-        await this.check(task.taskId, session)
-        if (op === 'review') return this.review(task, body)
+        const current = await this.check(task.taskId, session)
+        if (op === 'review') return this.review(current, body)
         validateRef(body.selection)
       }
       if (!task) {
@@ -781,22 +831,42 @@ export class AcApTurns {
       candidateId,
       ids
     )
+    const candidate = task.rounds
+      ?.flatMap(r => r.candidates)
+      .find(c => c.candidateId === candidateId)
+    // Previous releases didn't persist the submitted selection. Never guess a wider scope.
+    if (
+      !candidate?.scope ||
+      (candidate.scope.wholeDrawing && task.editScope !== 'whole') ||
+      (task.editScope === 'quote' && !candidate.scope.quotes.length)
+    )
+      throw forbidden()
     const worker = new AcApWorker(
       await acapTaskSnapshot(task.taskId, task.sessionId),
       task.refs ?? [],
-      task.lockedObjectIds ?? []
+      task.lockedObjectIds ?? [],
+      candidate.scope
     )
     try {
-      const validation = await worker.run(
-        'validate',
-        {
-          changes: result.groups,
-          units: task.rounds
-            ?.flatMap(r => r.candidates)
-            .find(c => c.candidateId === candidateId)?.validation?.units
-        },
-        new AbortController().signal
-      )
+      const validation = await worker
+        .run(
+          'review',
+          {
+            changes: result.groups,
+            units: candidate.validation?.units
+          },
+          new AbortController().signal
+        )
+        .catch((error: unknown) => {
+          if (
+            error instanceof Error &&
+            /^(outside-target|protected-region|scope-required)/.test(
+              error.message
+            )
+          )
+            throw forbidden()
+          throw error
+        })
       // The viewer can cancel an unexecuted claim even if the review response is lost.
       const token =
         typeof b.reviewToken === 'string' &&

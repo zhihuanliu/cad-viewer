@@ -31,7 +31,15 @@ const staging = mkdtempSync(join(tmpdir(), 'et-dsh-pack-'))
 try {
   const packageDir = join(staging, 'package')
   mkdirSync(packageDir)
-  for (const file of globSync(manifest.files, { cwd: installRoot })) {
+  const included = new Set(
+    globSync(manifest.files, { cwd: installRoot }).map(file =>
+      file.replaceAll('\\', '/')
+    )
+  )
+  for (const file of manifest.files)
+    if (!file.includes('*') && !included.has(file))
+      throw Error('Missing package file: ' + file)
+  for (const file of included) {
     const source = join(installRoot, file)
     if (!statSync(source).isFile()) continue
     if (

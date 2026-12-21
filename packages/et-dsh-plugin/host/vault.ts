@@ -30,7 +30,7 @@ import { basename, extname, join } from 'node:path'
 
 import { type ChangeGroup, validateChangeGroups } from './change-schema.js'
 import { acapValidDrawingName } from './drawing-name.js'
-import { acapMaxSnapshotBytes } from './limits.js'
+import { acapMaxDrawingBytes, acapMaxSnapshotBytes } from './limits.js'
 import {
   candidateFilePath,
   conflict,
@@ -56,7 +56,6 @@ export { type ChangeGroup, validateChangeGroups } from './change-schema.js'
 const DRAWING_PREFIX = 'd-'
 const TASK_PREFIX = 't-'
 const CANDIDATE_PREFIX = 'c-'
-const MAX_DRAWING_BYTES = 128 * 1024 * 1024
 const FORMATS = new Set(['dwg', 'dxf'])
 const PURPOSES = new Set(['target', 'reference', 'preserve'])
 const SOURCES = new Set(['structured', 'whole-dxf', 'suggestion'])
@@ -105,7 +104,7 @@ export function validateDrawingBytes(
     }
   const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes)
   if (!buffer.length) return { ok: false as const, error: 'empty drawing file' }
-  if (buffer.length > MAX_DRAWING_BYTES)
+  if (buffer.length > acapMaxDrawingBytes)
     return { ok: false as const, error: 'drawing file too large' }
   if (format === 'dxf') {
     const head = buffer.subarray(0, 8192).toString('utf8')
@@ -163,7 +162,15 @@ interface TaskRef {
   addedAt: string
 }
 
+/** Fixed by the host when the user submits the turn, never supplied by a tool. */
+export interface AcApEditScope {
+  wholeDrawing: boolean
+  quotes: TaskRefSelection[]
+  targets: TaskRefSelection[]
+}
+
 interface TaskCandidate {
+  scope?: AcApEditScope
   turn?: number
   validation?: Record<string, unknown>
   receipt?: { id: string; revision: string; groups: string[]; hash?: string }
@@ -189,6 +196,7 @@ interface TaskRound {
 }
 
 interface DrawingContext {
+  editScope?: 'quote' | 'whole' | 'selection'
   readOnly?: boolean
   draftRevision?: string
   snapshotHash?: string
@@ -706,6 +714,7 @@ export async function getVersionFile(drawingId: string, version: number) {
 function taskSummary(publicOnly = false) {
   return (task: Task) => ({
     taskId: task.taskId,
+    ...(task.editScope ? { editScope: task.editScope } : {}),
     ...(task.units !== undefined ? { units: task.units } : {}),
     ...(task.readOnly ? { readOnly: true } : {}),
     ...(task.draftRevision
@@ -757,6 +766,7 @@ export interface CreateTaskInput extends DrawingContext {
  * (跨聊天继续、从版本历史发起),后续并发采用从该底稿开始条件推进。
  */
 export async function createTask({
+  editScope,
   snapshot,
   draftRevision,
   readOnly,
@@ -812,6 +822,7 @@ export async function createTask({
   )
     throw conflict()
   const task: Task = {
+    editScope,
     ...(readOnly ? { readOnly: true } : {}),
     ...(draftRevision && snapshot
       ? { draftRevision, snapshotHash: sha256Hex(snapshot.bytes) }
@@ -1002,7 +1013,11 @@ export function rebaseTask({
 }
 
 export interface AddCandidateInput {
-  native?: { turn: number; validation: Record<string, unknown> }
+  native?: {
+    turn: number
+    validation: Record<string, unknown>
+    scope: AcApEditScope
+  }
   taskId: string
   sessionId: string
   round?: number

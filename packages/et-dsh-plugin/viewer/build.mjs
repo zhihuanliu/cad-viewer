@@ -238,9 +238,18 @@ for await (const asset of glob('*.{wasm,js,css}', { cwd: assets })) {
 const manifest = JSON.parse(
   await readFile(join(pluginRoot, 'package.json'), 'utf8')
 )
-manifest.files = manifest.files.map(file =>
-  file.replace(/^dist\/package\//, '')
+// Keep the workspace on its shared version. Flash upgrades the prebuilt plugin independently.
+if (!/^\d+\.\d+\.\d+$/.test(manifest.pluginVersion))
+  throw Error('Invalid plugin release version')
+manifest.version = manifest.pluginVersion
+delete manifest.pluginVersion
+const fonts = new Set(
+  ['fonts.json', ...fontFiles].map(file => 'static/cad-data/fonts/' + file)
 )
+manifest.files = manifest.files.flatMap(pattern => {
+  const file = pattern.replace(/^dist\/package\//, '')
+  return file === 'static/cad-data/fonts/**' ? [...fonts] : [file]
+})
 for (const [name, file] of Object.entries(manifest.exports)) {
   manifest.exports[name] = file.replace(/^\.\/dist\/package\//, './')
 }
@@ -251,9 +260,10 @@ delete manifest.devDependencies
 for await (const file of glob(
   [
     'cordis.patch.yml',
-    'static/cad-data/**',
+    'static/cad-data/templates/**',
+    ...fonts,
     'locale/*.json',
-    'docs/*.md',
+    ...manifest.files.filter(file => file.startsWith('docs/')),
     'icon.svg'
   ],
   { cwd: pluginRoot }

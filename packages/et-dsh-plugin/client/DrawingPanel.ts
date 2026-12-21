@@ -514,6 +514,8 @@ export function acuiCreateDrawingPanel(
               : [],
             snapshotId: message.snapshotId,
             snapshotBytes: message.snapshotBytes,
+            snapshotGzip: message.snapshotGzip,
+            wholeDrawing: message.wholeDrawing === true && !message.kind,
             baselineVersion: message.version ?? cadContext?.version,
             requirement: ''
           }
@@ -823,16 +825,22 @@ export function acuiCreateDrawingPanel(
       if (!taskRef.current) return
       let disposed = false
       let refreshing = false
+      let seen: TaskRecord | undefined
+      let revision = ''
+      const controller = new AbortController()
       const timer = window.setInterval(() => {
         void (async () => {
           const current = taskRef.current
-          if (!current || refreshing || disposed) return
+          if (!current || refreshing || disposed || document.hidden) return
           refreshing = true
           try {
             const data = await apiRequest(
-              `${routeRoot}/tasks/${encodeURIComponent(current.taskId)}?session=${encodeURIComponent(sessionId)}`
+              `${routeRoot}/tasks/${encodeURIComponent(current.taskId)}?session=${encodeURIComponent(sessionId)}&poll=1&known=${current === seen ? revision : ''}`,
+              { signal: controller.signal }
             )
-            if (!disposed && taskRef.current === current) {
+            if (!disposed && taskRef.current === current && !data.unchanged) {
+              seen = data.task
+              revision = data.revision ?? ''
               setTaskBoth(data.task)
               const active = pendingPreview.current?.candidate
               if (
@@ -867,6 +875,7 @@ export function acuiCreateDrawingPanel(
       }, 3000)
       return () => {
         disposed = true
+        controller.abort()
         window.clearInterval(timer)
       }
     }, [sessionId, task?.taskId])
@@ -881,18 +890,25 @@ export function acuiCreateDrawingPanel(
     useEffect(() => {
       const controller = new AbortController()
       let timer: number | undefined
+      let revision = ''
       async function refresh() {
         try {
           if (document.hidden) return
           const response = await fetch(
-            `${routeRoot}/attachments/${encodeURIComponent(sessionId)}`,
+            `${routeRoot}/attachments/${encodeURIComponent(sessionId)}?poll=1&known=${revision}`,
             { signal: controller.signal, cache: 'no-store' }
           )
           if (!response.ok) throw new Error()
-          const items = (await response.json()) as AttachmentItem[]
+          const data = await response.json()
           if (!controller.signal.aborted) {
-            indexedAttachments.current = items
-            setAttachments(items)
+            if (!data.unchanged) {
+              const items: AttachmentItem[] = Array.isArray(data)
+                ? data
+                : data.items
+              revision = data.revision ?? ''
+              indexedAttachments.current = items
+              setAttachments(items)
+            }
             setListFailed(false)
           }
         } catch {

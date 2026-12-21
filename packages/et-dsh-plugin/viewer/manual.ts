@@ -57,7 +57,7 @@ export async function acapDrawingDigest(bytes: Uint8Array) {
     b.toString(16).padStart(2, '0')
   ).join('')
 }
-async function quotePayload(bytes: Uint8Array) {
+async function snapshotPayload(bytes: Uint8Array) {
   if (
     bytes.byteLength >= 1024 * 1024 &&
     window.location?.pathname?.startsWith('/dsh/et-dsh/') &&
@@ -643,7 +643,7 @@ export class ManualEditor {
         readOnly: true,
         snapshotId,
         draftRevision: snapshotId,
-        ...(await quotePayload(bytes)),
+        ...(await snapshotPayload(bytes)),
         refs: []
       })
     ).json()
@@ -681,7 +681,7 @@ export class ManualEditor {
         readOnly: true,
         snapshotId,
         draftRevision: snapshotId,
-        snapshotBytes: toBase64(bytes),
+        ...(await snapshotPayload(bytes)),
         refs: [{ purpose: 'reference', selection }]
       })
     ).json()
@@ -790,14 +790,13 @@ export class ManualEditor {
       if (this.confirmed !== rev) this.update()
       const payload = snapshotSourceHash
         ? { snapshotSourceHash }
-        : scope === 'quote'
-          ? await quotePayload(bytes)
-          : { snapshotBytes: toBase64(bytes) }
+        : await snapshotPayload(bytes)
       await this.sync
       if (!matches() || rev !== s.snapshotId || this.confirmed !== rev)
         throw Error(t('stale'))
       s.status = ''
       return {
+        ...(scope === 'whole' ? { wholeDrawing: true } : {}),
         ...(scope === 'selection' && ids.length
           ? { kind: 'entities', objectIds: ids }
           : {}),
@@ -1733,6 +1732,14 @@ export class ManualEditor {
     }
     const token = this.token
     const { bytes } = token
+    const payload = await snapshotPayload(bytes)
+    if (
+      !sameDoc() ||
+      this.token !== token ||
+      this.state.snapshotId !== revision ||
+      this.blocked
+    )
+      throw Error(t('stale'))
     const last = this.state.operations[this.state.position - 1]
     const data: Version = await (
       await request('../drawings/' + d.drawingId + '/manual-save', {
@@ -1743,7 +1750,9 @@ export class ManualEditor {
         requestId: token.id,
         contentHash: token.hash,
         summary: last?.swap && !last.ai && !copyName ? last.label : undefined,
-        bytes: toBase64(bytes)
+        ...(payload.snapshotGzip
+          ? { bytesGzip: payload.snapshotGzip }
+          : { bytes: payload.snapshotBytes })
       })
     ).json()
     if (

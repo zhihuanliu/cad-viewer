@@ -54,6 +54,8 @@ export interface CadMessage {
   draftRevision?: string
   snapshotId?: string
   snapshotBytes?: string
+  snapshotGzip?: string
+  wholeDrawing?: boolean
   snapshotUrl?: string
   drawingId?: string
   units?: number

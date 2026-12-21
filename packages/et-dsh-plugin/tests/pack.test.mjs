@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFile,
   glob,
@@ -46,6 +46,47 @@ test('archive refuses site fonts and refuses overwriting an existing version', a
   const before = await readFile(tgz)
   assert.notEqual(run().status, 0)
   assert.deepEqual(await readFile(tgz), before)
+})
+
+test('the plugin release has its own version and an explicit Host and documentation list', async () => {
+  const manifest = JSON.parse(await readFile('package.json', 'utf8'))
+  assert.match(manifest.pluginVersion, /^\d+\.\d+\.\d+$/)
+  assert.ok(!manifest.files.includes('dist/package/host/*.js'))
+  assert.ok(!manifest.files.includes('docs/*.md'))
+  assert.ok(manifest.files.includes('dist/package/host/geometry.js'))
+  if (process.env.ET_TEST_ARCHIVE) {
+    const tar = (...args) => execFileSync('tar', args, { encoding: 'utf8' })
+    const archive = process.env.ET_TEST_ARCHIVE
+    const published = JSON.parse(tar('-xOf', archive, 'package/package.json'))
+    assert.equal(
+      published.version,
+      process.env.ET_CAD_CANDIDATE_VERSION ?? manifest.pluginVersion
+    )
+    assert.equal(published.scripts, undefined)
+    assert.equal(published.devDependencies, undefined)
+    const files = tar('-tf', archive)
+      .split(/\r?\n/)
+      .filter(f => f.startsWith('package/') && !f.endsWith('/'))
+      .map(f => f.slice(8))
+    assert.ok(!files.includes('host/test-extension.js'))
+    assert.ok(!files.some(f => f.startsWith('docs/ai-editing-')))
+    const catalog = JSON.parse(
+      tar('-xOf', archive, 'package/static/cad-data/fonts/fonts.json')
+    )
+    const fonts = new Set(['fonts.json'])
+    for (const { file, sliced } of catalog) {
+      fonts.add(file)
+      if (!sliced) continue
+      fonts.add(sliced.manifest)
+      for (let i = 0; i < sliced.count; i++)
+        fonts.add(sliced.slices.replace('{nn}', String(i).padStart(2, '0')))
+    }
+    const prefix = 'static/cad-data/fonts/'
+    assert.deepEqual(
+      files.filter(f => f.startsWith(prefix)).sort(),
+      [...fonts].map(f => prefix + f).sort()
+    )
+  }
 })
 
 test('workspace package versions agree and production file list excludes sample drawings', async () => {

@@ -15,7 +15,7 @@ import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { authorize, readScopedFile } from './host/access.js'
-import { registerApiRoutes } from './host/api.js'
+import { acapPollResponse, registerApiRoutes } from './host/api.js'
 import { observeAttachments, readAttachmentIndex } from './host/attachments.js'
 import { acapSiteFonts } from './host/fonts.js'
 import { registerBundledSkills } from './host/skills.js'
@@ -317,6 +317,9 @@ export function apply(ctx: DshHostContext) {
       }
       try {
         const list: FileAttachmentRef[] = await readAttachmentIndex(sessionId)
+        const url = new URL(request.url, 'http://localhost')
+        if (url.searchParams.get('poll') === '1')
+          return acapPollResponse(url, { items: list })
         return new Response(JSON.stringify(list), {
           status: 200,
           headers: {

@@ -1,7 +1,7 @@
 import { Worker } from 'node:worker_threads'
 
 import { acapMaxSnapshotBytes } from './limits.js'
-import type { TaskRefSelection } from './vault.js'
+import type { AcApEditScope, TaskRefSelection } from './vault.js'
 
 const maxActiveWorkers = 4
 let activeWorkers = 0
@@ -14,7 +14,8 @@ export class AcApWorker {
   constructor(
     private bytes: Uint8Array,
     private refs: { purpose: string; selection: TaskRefSelection }[],
-    private locked: string[]
+    private locked: string[],
+    private scope?: AcApEditScope
   ) {}
   close() {
     this.closed = true
@@ -42,7 +43,12 @@ export class AcApWorker {
     const worker = (this.worker ??= new Worker(
       new URL('./geometry.js', import.meta.url),
       {
-        workerData: { bytes: this.bytes, refs: this.refs, locked: this.locked },
+        workerData: {
+          bytes: this.bytes,
+          refs: this.refs,
+          locked: this.locked,
+          scope: this.scope
+        },
         execArgv: [],
         resourceLimits: {
           maxOldGenerationSizeMb: 512,

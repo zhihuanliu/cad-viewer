@@ -5,14 +5,13 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { workspaceOf } from './access.js'
-import { inWorkspace, publishWorkspaceDrawing } from './vault.js'
-
 import type {
   DshHostContext,
   FileAttachmentRef,
   HostSession,
   HostSessionEvent
 } from './types.js'
+import { inWorkspace, publishWorkspaceDrawing } from './vault.js'
 
 /**
  * DSH home 目录。DSH runtime 会设置 DSH_HOME 环境变量;没有时退回

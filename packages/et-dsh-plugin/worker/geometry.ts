@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { parentPort, workerData } from 'node:worker_threads'
 
 import {
@@ -18,18 +19,27 @@ import {
   acapGeometryInfo as info
 } from '../geometry-info.ts'
 import { validateChangeGroups } from '../host/change-schema.ts'
-import type { TaskRefSelection } from '../host/vault.js'
+import type { AcApEditScope, TaskRefSelection } from '../host/vault.js'
 import { acapCommitProposal, type ChangeGroup } from '../viewer/changes.ts'
 
 const {
   bytes,
   refs,
-  locked
+  locked,
+  scope
 }: {
   bytes: Uint8Array
   refs: { purpose: string; selection: TaskRefSelection }[]
   locked: string[]
+  scope?: AcApEditScope
 } = workerData
+const quoted =
+  scope?.quotes.map(selection => ({
+    purpose: 'target',
+    source: 'quote',
+    selection
+  })) ?? []
+const contextRefs = [...quoted, ...refs]
 async function read() {
   const db = new AcDbDatabase()
   acdbHostApplicationServices().workingDatabase = db
@@ -46,7 +56,7 @@ async function read() {
       throw Error('mapping-or-entity-limit')
     items.set(entity.objectId, entity)
   }
-  for (const { selection } of refs)
+  for (const { selection } of contextRefs)
     for (const id of selection.objectIds ??
       (selection.hit ? [selection.hit.objectId] : []))
       if (!items.has(id)) throw Error('unmapped-target')
@@ -125,6 +135,37 @@ type Args = {
   type?: string
   layer?: string
 } & TaskRefSelection
+// Leave room for the envelope, counts, warnings and continuation offset.
+function toolBudget() {
+  let remaining = 32 * 1024 - 384
+  return (item: unknown) => {
+    remaining -= Buffer.byteLength(JSON.stringify(item)) + 1
+    return remaining >= 0
+  }
+}
+function queryRow(e: AcDbEntity, compact: boolean, offset?: number) {
+  try {
+    if (compact && e instanceof AcDbPolyline && e.numberOfVertices > 8)
+      return {
+        id: e.objectId,
+        type: e.type,
+        layer: e.layer,
+        bounds: acapGeometryBounds(e),
+        vertices: e.numberOfVertices,
+        closed: e.closed,
+        detailsOmitted: true
+      }
+    return info(e, offset)
+  } catch (error) {
+    if (!missingBounds(error)) throw error
+    return {
+      id: e.objectId,
+      type: e.type,
+      layer: e.layer,
+      boundsUnavailable: true
+    }
+  }
+}
 let baseline: Awaited<ReturnType<typeof read>> | undefined
 async function calculate(name: string, a: Args) {
   const { doc, items } = (baseline ??= await read())
@@ -161,7 +202,7 @@ async function calculate(name: string, a: Args) {
       currentLayer: db.clayer,
       layers: doc.layerStore.getLayers(),
       count: items.size,
-      refs: refs.map(r =>
+      refs: contextRefs.map(r =>
         r.selection.hit
           ? {
               ...r,
@@ -194,38 +235,52 @@ async function calculate(name: string, a: Args) {
     // A DWG can contain empty block definitions. Their references have no
     // finite extents. Only a read-only query may return partial coverage.
     let unlocatedCount = 0
-    const rows = (a.objectIds?.map(get) ?? [...items.values()]).filter(e => {
+    const rows: AcDbEntity[] = []
+    let total = 0
+    if (
+      a.objectIds &&
+      (!Array.isArray(a.objectIds) || a.objectIds.length > 100000)
+    )
+      throw Error('invalid-range')
+    const source = a.objectIds
+      ? Array.from(new Set(a.objectIds), get)
+      : items.values()
+    for (const e of source) {
       if (
         (a.type && e.type.toLowerCase() !== a.type.toLowerCase()) ||
         (a.layer && e.layer !== a.layer)
       )
-        return false
-      if (!box) return true
-      try {
-        return intersects(e, box)
-      } catch (error) {
-        if (!missingBounds(error)) throw error
-        unlocatedCount++
-        return false
-      }
-    })
-    return {
-      units,
-      total: rows.length,
-      ...(unlocatedCount ? { partial: true, unlocatedCount } : {}),
-      items: rows.slice(offset, offset + limit).map(e => {
+        continue
+      if (box) {
         try {
-          return info(e, a.detailOffset)
+          if (!intersects(e, box)) continue
         } catch (error) {
           if (!missingBounds(error)) throw error
-          return {
-            id: e.objectId,
-            type: e.type,
-            layer: e.layer,
-            boundsUnavailable: true
-          }
+          unlocatedCount++
+          continue
         }
-      })
+      }
+      if (total >= offset && rows.length < limit) rows.push(e)
+      total++
+    }
+    const page: ReturnType<typeof queryRow>[] = []
+    const fits = toolBudget()
+    const compact = a.detailOffset === undefined && limit > 1 && total > 1
+    for (const entity of rows) {
+      const row = queryRow(entity, compact, a.detailOffset)
+      if (!fits(row)) {
+        if (!page.length) throw Error('query-item-limit')
+        break
+      }
+      page.push(row)
+    }
+    const nextOffset = offset + page.length
+    return {
+      units,
+      total,
+      ...(unlocatedCount ? { partial: true, unlocatedCount } : {}),
+      ...(nextOffset < total ? { nextOffset } : {}),
+      items: page
     }
   }
   if (name === 'measure') {
@@ -254,7 +309,25 @@ async function calculate(name: string, a: Args) {
   )
     throw Error('invalid-groups-or-units')
   const owners = new Map<string, string>()
-  const targets = refs.filter(r => r.purpose === 'target')
+  // Union within a selection. A quote can narrow, never widen, task targets.
+  // New task references at review must not enlarge the original grant either.
+  const current = refs.filter(r => r.purpose === 'target').map(r => r.selection)
+  const groupsOfTargets = [
+    current,
+    scope?.targets ?? [],
+    scope?.quotes ?? []
+  ].filter(group => group.length)
+  if (
+    scope &&
+    !scope.wholeDrawing &&
+    !scope.quotes.length &&
+    !scope.targets.length
+  )
+    throw Error('scope-required')
+  const allowed = (e: AcDbEntity, created = false) =>
+    groupsOfTargets.every(group =>
+      group.some(s => targetMatches(e, s, created))
+    )
   let count = 0
   for (const group of groups)
     for (const op of group.ops) {
@@ -279,7 +352,7 @@ async function calculate(name: string, a: Args) {
         if (
           locked.includes(id) ||
           refs.some(r => r.purpose === 'preserve' && matches(e, r.selection)) ||
-          (targets.length && !targets.some(r => targetMatches(e, r.selection)))
+          !allowed(e)
         )
           throw Error('outside-target-or-protected')
         if (owners.has(id) && owners.get(id) !== group.groupId)
@@ -313,25 +386,37 @@ async function calculate(name: string, a: Args) {
       )
     )
       throw Error('protected-region')
-    if (
-      targets.length &&
-      createdIds.has(id) &&
-      !targets.some(r => targetMatches(e, r.selection, true))
-    )
-      throw Error('outside-target')
+    if (createdIds.has(id) && !allowed(e, true)) throw Error('outside-target')
   }
-  const diff = [...owners.keys(), ...created].map(id => {
+  const diff = []
+  const fits = toolBudget()
+  const changedCount = owners.size + created.length
+  for (const id of [...owners.keys(), ...created]) {
     const before = items.get(id),
       after = table.getEntityById(id)
-    return {
+    const entry = {
       id,
       before: before ? info(before) : null,
       after: after ? info(after) : null
     }
-  })
-  if (diff.some(d => JSON.stringify(d.before) === JSON.stringify(d.after)))
-    throw Error('unchanged-or-unsupported')
-  return { units, diff, warnings: units === 0 ? ['unitless'] : [], errors: [] }
+    // The byte budget limits output only. Always validate every operation.
+    if (JSON.stringify(entry.before) === JSON.stringify(entry.after))
+      throw Error('unchanged-or-unsupported')
+    if (name === 'review' || (name === 'validate' && fits(entry)))
+      diff.push(entry)
+  }
+  const summary = {
+    units,
+    changedCount,
+    warnings: units === 0 ? ['unitless'] : [],
+    errors: []
+  }
+  if (name === 'propose_changes') return summary
+  return {
+    ...summary,
+    diff,
+    ...(diff.length < changedCount ? { diffTruncated: true } : {})
+  }
 }
 parentPort!.on('message', async ({ name, args }) => {
   try {

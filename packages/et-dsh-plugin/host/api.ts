@@ -13,7 +13,7 @@ import { gunzip } from 'node:zlib'
 
 import { authorize, readScopedFile, workspaceOf } from './access.js'
 import { readAttachmentIndex } from './attachments.js'
-import { acapMaxSnapshotBytes } from './limits.js'
+import { acapMaxDrawingBytes, acapMaxSnapshotBytes } from './limits.js'
 import type { DshHostContext, FileAttachmentRef, Peer } from './types.js'
 import type {
   AddCandidateInput,
@@ -48,13 +48,39 @@ import {
 } from './vault.js'
 
 // A 128 MiB drawing expands by 4/3 in a JSON Base64 field.
-const MAX_BODY_BYTES = Math.ceil((128 * 1024 * 1024) / 3) * 4 + 1024 * 1024
+const MAX_BODY_BYTES = Math.ceil(acapMaxDrawingBytes / 3) * 4 + 1024 * 1024
 
 function json(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json; charset=utf-8' }
   })
+}
+
+/** Compare the authorized, visible representation, including time-dependent claim status. */
+export function acapPollResponse(url: URL, payload: Record<string, unknown>) {
+  const revision = createHash('sha256')
+    .update(JSON.stringify(payload))
+    .digest('hex')
+  const result = json(
+    200,
+    url.searchParams.get('known') === revision
+      ? { unchanged: true }
+      : { ...payload, revision }
+  )
+  result.headers.set('Cache-Control', 'no-store')
+  return result
+}
+function visibleTask(task: Awaited<ReturnType<typeof getTask>>) {
+  // Each request owns this freshly read record. Also trim pre-upgrade candidates.
+  for (const round of task.rounds ?? [])
+    for (const candidate of round.candidates) {
+      delete candidate.scope
+      delete candidate.claim
+      if (candidate.validation) delete candidate.validation.diff
+      candidate.fileRef = null
+    }
+  return task
 }
 
 function methodOf(request: Request) {
@@ -115,6 +141,17 @@ function decodeField(field: unknown) {
 
 const decompress = promisify(gunzip)
 
+async function decompressDrawing(field: unknown, limit: number) {
+  const compressed = Buffer.from(decodeField(field), 'base64')
+  if (compressed.length > limit)
+    throw new VaultError('size-limit', 'Drawing too large')
+  try {
+    return await decompress(compressed, { maxOutputLength: limit })
+  } catch {
+    throw new VaultError('invalid', 'Invalid compressed drawing')
+  }
+}
+
 // Normalize once inside the authorized workspace, before checking the draft hash.
 async function resolveSnapshot(body: Record<string, unknown>) {
   const {
@@ -150,18 +187,8 @@ async function resolveSnapshot(body: Record<string, unknown>) {
       throw new VaultError('conflict', 'Snapshot source changed')
     return file.bytes
   }
-  if (snapshotGzip !== undefined) {
-    const compressed = Buffer.from(decodeField(snapshotGzip), 'base64')
-    if (compressed.length > acapMaxSnapshotBytes)
-      throw new VaultError('size-limit', 'snapshot-limit')
-    try {
-      return await decompress(compressed, {
-        maxOutputLength: acapMaxSnapshotBytes
-      })
-    } catch {
-      throw new VaultError('invalid', 'Invalid compressed snapshot')
-    }
-  }
+  if (snapshotGzip !== undefined)
+    return decompressDrawing(snapshotGzip, acapMaxSnapshotBytes)
   if (snapshotBytes !== undefined)
     return Buffer.from(decodeField(snapshotBytes), 'base64')
 }
@@ -473,12 +500,17 @@ function apiRoutes(
             const requestId = decodeField(body.requestId)
             if (
               !/^[\w-]{1,80}$/.test(requestId) ||
-              typeof body.bytes !== 'string'
+              (body.bytes !== undefined && body.bytesGzip !== undefined) ||
+              (typeof body.bytes !== 'string' &&
+                typeof body.bytesGzip !== 'string')
             )
               throw new VaultError('invalid', 'Invalid manual save')
             if (!(await getDrawing(drawingId)))
               throw new VaultError('not-found', 'Drawing not found')
-            const bytes = Buffer.from(body.bytes, 'base64')
+            const bytes =
+              typeof body.bytes === 'string'
+                ? Buffer.from(body.bytes, 'base64')
+                : await decompressDrawing(body.bytesGzip, acapMaxDrawingBytes)
             if (
               body.contentHash !== undefined &&
               body.contentHash !==
@@ -601,6 +633,15 @@ function apiRoutes(
                 ? ''
                 : drawingNameFromBody(body, source)
               const task = await createTask({
+                editScope:
+                  body.draftRevision && !body.readOnly
+                    ? Array.isArray(body.refs) &&
+                      body.refs.some(ref => ref?.purpose === 'target')
+                      ? 'selection'
+                      : body.wholeDrawing === true
+                        ? 'whole'
+                        : 'quote'
+                    : undefined,
                 readOnly: body.readOnly === true,
                 draftRevision: decodeField(body.draftRevision) || undefined,
                 snapshot:
@@ -677,7 +718,12 @@ function apiRoutes(
             if (!task) return json(404, { error: 'not-found' })
             if (task.sessionId !== sessionId)
               return json(403, { error: 'forbidden' })
-            return json(200, { task: turns ? await turns.inspect(task) : task })
+            const payload = {
+              task: visibleTask(turns ? await turns.inspect(task) : task)
+            }
+            return url.searchParams.get('poll') === '1'
+              ? acapPollResponse(url, payload)
+              : json(200, payload)
           }
           if (
             segments[3] === 'candidates' &&
@@ -714,7 +760,7 @@ function apiRoutes(
               sourceAttachmentId: decodeField(body?.sourceAttachmentId),
               label: decodeField(body?.label)
             })
-            return json(200, { task })
+            return json(200, { task: visibleTask(task) })
           }
           if (segments[3] === 'rebase') {
             if (method !== 'POST') return json(405, { error: 'method' })
@@ -724,7 +770,7 @@ function apiRoutes(
               sessionId: decodeField(body?.sessionId),
               baselineVersion: Number(body?.baselineVersion)
             })
-            return json(200, { task })
+            return json(200, { task: visibleTask(task) })
           }
           if (segments[3] === 'rounds' && segments[5] === 'candidates') {
             if (method !== 'POST') return json(405, { error: 'method' })

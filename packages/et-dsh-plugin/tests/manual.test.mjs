@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { gunzipSync } from 'node:zlib'
 
 import { AcDbDatabase, AcDbLine } from '@mlightcad/data-model'
 import { transformSync } from 'esbuild'
@@ -93,6 +94,27 @@ test('lock permits registered measurement commands and rejects drawing commands'
   assert.equal(e.readCommand('line'), false)
 })
 
+test('large Flash sidebar snapshots compress only when smaller and preserve whole-drawing intent', async t => {
+  const prior = globalThis.window.location
+  globalThis.window.location = { pathname: '/dsh/et-dsh/viewer/' }
+  t.after(() => {
+    globalThis.window.location = prior
+  })
+  const bytes = Buffer.alloc(1024 * 1024, 65)
+  t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  for (const mode of ['selection', 'whole']) {
+    const e = fixture()
+    t.mock.method(e, 'exportBytes', () => bytes)
+    const data = await e.share(mode)
+    assert.ok(data.snapshotGzip)
+    assert.equal(data.snapshotBytes, undefined)
+    assert.deepEqual(
+      gunzipSync(Buffer.from(data.snapshotGzip, 'base64')),
+      bytes
+    )
+    assert.equal(!!data.wholeDrawing, mode === 'whole')
+  }
+})
 test('first share exports once without creating an edit', async t => {
   const e = fixture()
   const calls = t.mock.method(globalThis, 'fetch', async () =>

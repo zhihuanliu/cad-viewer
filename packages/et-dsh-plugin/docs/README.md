@@ -18,7 +18,7 @@
 pnpm --filter @local/et-dsh-plugin pack:universal
 ```
 
-归档输出到 `packages/et-dsh-plugin/local-et-dsh-plugin-<版本>-universal.tgz`，重复执行会更新同名文件。用 `tar -xzf <归档> --strip-components=1 -C <目标目录>` 解包后，目标目录下直接包含 `package.json`。
+归档输出到 `packages/et-dsh-plugin/local-et-dsh-plugin-<版本>-universal.tgz`，构建时将源码清单的 `pluginVersion` 写入发布包的 `version`。打包脚本拒绝覆盖同名文件。用 `tar -xzf <归档> --strip-components=1 -C <目标目录>` 解包后，目标目录下直接包含 `package.json`。
 
 同一个归档适用于三个入口。安装目录是直接包含 `package.json`、`client.js` 和 `viewer/dist/` 的目录。
 
@@ -26,7 +26,7 @@ pnpm --filter @local/et-dsh-plugin pack:universal
 | --- | --- |
 | DSH 桌面版 | 使用本机解包后的插件目录，也可以引用本地构建生成的 `dist/package`。 |
 | DSH 网页版 | 在运行 DSH Host 的机器上解包，在「插件 → 添加插件」的安装输入框填写该目录的绝对路径。容器部署填写容器内可见的路径。默认解包会产生 `package/`，此时路径写到 `package/`；使用上面的去首层命令则填写目标目录。 |
-| 万悟 Flash | 解包到版本目录，核对 `plugins.business`，重新构建开发环境。详见[Flash 集成与验收](./flash-integration.md)。 |
+| 万悟 Flash | 在「上传插件」入口选择原始 `.tgz`，核对名称和新版本后按平台授权流程更新。详见[Flash 集成与验收](./flash-integration.md)。 |
 
 本地源码开发时，运行构建生成完整的安装目录：
 

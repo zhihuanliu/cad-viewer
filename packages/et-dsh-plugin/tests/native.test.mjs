@@ -19,6 +19,7 @@ const installed = process.env.ET_TEST_PLUGIN_ROOT
   : new URL('../dist/package/index.js', import.meta.url)
 const { AcApWorker } = await import(new URL('./host/compute.js', installed))
 const {
+  acapMutateTask,
   inWorkspace,
   registerDrawing,
   publishWorkspaceDrawing,
@@ -118,9 +119,13 @@ async function trackedDrawing(t) {
   const path = '/et-dsh/drawings/' + drawingId
   const request = async (url, body) =>
     callRoute(
-      routes.find(r => url.startsWith(r.path)),
+      routes.find(
+        r => url.split('?')[0] === r.path || url.startsWith(r.path + '/')
+      ),
       new Request(
-        'http://localhost' + url + (body ? '' : '?session=s1'),
+        'http://localhost' +
+          url +
+          (body ? '' : (url.includes('?') ? '&' : '?') + 'session=s1'),
         body
           ? { method: 'POST', body: JSON.stringify({ sessionId, ...body }) }
           : {}
@@ -325,6 +330,351 @@ test('read-only CAD turn uses only the point and region still present at submit'
     2
   )
   event('turn/end', { turn: 1, reason: { kind: 'completed' } })
+})
+async function scopedDrawing(
+  t,
+  {
+    selection = { pointWcs: [1, 0], hit: { objectId: id } },
+    taskRefs = [],
+    wholeDrawing = false,
+    message = 'quote'
+  } = {}
+) {
+  const f = await trackedDrawing(t)
+  const {
+    drawingId,
+    draftRevision,
+    sessionId,
+    session,
+    handlers,
+    tools,
+    request,
+    ctx
+  } = f
+  const { task } = await (
+    await request('/et-dsh/tasks', {
+      drawingId,
+      baselineVersion: 1,
+      draftRevision,
+      snapshotId: draftRevision,
+      snapshotBytes: Buffer.from(bytes).toString('base64'),
+      refs: taskRefs,
+      wholeDrawing
+    })
+  ).json()
+  const { taskId } = task
+  const taskUrl = '/et-dsh/tasks/' + taskId
+  const quote = {
+    type: 'cad-context/v1',
+    taskId,
+    quoteId: 'a',
+    source: { sessionId, drawingId, version: 1 },
+    fingerprint: task.snapshotHash,
+    ...selection
+  }
+  const full = { type: 'cad-task/v1', taskId }
+  const refs =
+    message === 'both' ? [quote, full] : [message === 'task' ? full : quote]
+  const fire = (type, data) =>
+    handlers.forEach(fn => fn(session, { type, data }))
+  const approval = t.mock.fn(async () => 'allowed-once')
+  ctx.get = () => ({ request: approval })
+  fire('turn/start', { turn: 1 })
+  fire('user/message', {
+    source: { kind: 'user' },
+    content: refs.map(ref => ({
+      type: 'text',
+      text: '> ' + JSON.stringify(ref)
+    }))
+  })
+  const run = (name, args = {}) =>
+    tools.get('et_cad_' + name).execute(
+      { taskId, ...args },
+      {
+        agent: { session },
+        signal: AbortSignal.timeout(15000),
+        callId: 'scope'
+      }
+    )
+  const end = async () => {
+    fire('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await t.waitFor(async () => assert.equal((await f.state()).locked, false))
+  }
+  return { ...f, run, end, taskId, taskUrl, approval }
+}
+const proposal = { changes, units: 4, summary: 'Move' }
+const erase = target => ({
+  units: 4,
+  changes: [{ ...changes[0], ops: [{ op: 'erase', objectIds: [target] }] }]
+})
+test('point quotes only anchor additions, including when a line was hit', async t => {
+  const { run, approval, state, ctx } = await scopedDrawing(t)
+  await assert.rejects(run('validate', erase(other)), /outside-target/)
+  await assert.rejects(run('propose_changes', proposal), /outside-target/)
+  assert.equal(approval.mock.callCount(), 0)
+  assert.equal((await state()).locked, false)
+  ctx.remoteAccess.decide = ({ action }) => ({
+    kind: ['session/events', 'etCad/read'].includes(action) ? 'allow' : 'deny'
+  })
+  assert.equal((await run('get_context')).canPropose, false)
+  assert.equal((await run('query')).total, 2)
+  await assert.rejects(run('propose_changes', proposal))
+})
+test('quoted windows intersect task targets and keep protected objects', async t => {
+  const { run } = await scopedDrawing(t, {
+    selection: { bboxWcs: [-1, -1, 101, 2] },
+    taskRefs: [...refs, { purpose: 'preserve', selection: { objectIds: [id] } }]
+  })
+  for (const target of [id, other])
+    await assert.rejects(run('validate', erase(target)), /outside-target/)
+  await assert.rejects(
+    run('validate', {
+      units: 4,
+      changes: [
+        {
+          ...changes[0],
+          ops: [
+            {
+              op: 'add',
+              type: 'circle',
+              data: { center: { x: 999, y: 999 }, radius: 5 }
+            }
+          ]
+        }
+      ]
+    }),
+    /outside-target/
+  )
+})
+for (const message of ['task', 'both'])
+  test(
+    'a quote task cannot become a full drawing task via ' + message,
+    async t => {
+      const { run, approval } = await scopedDrawing(t, { message })
+      await assert.rejects(run('propose_changes', proposal))
+      assert.equal(approval.mock.callCount(), 0)
+    }
+  )
+test('whole drawing scope requires an explicit sidebar task', async t => {
+  const { run } = await scopedDrawing(t, {
+    message: 'task',
+    wholeDrawing: true
+  })
+  assert.equal((await run('validate', erase(other))).diff[0].id, other)
+})
+test('a changed protection during approval invalidates even an allowed proposal', async t => {
+  const { run, request, approval, taskUrl, state } = await scopedDrawing(t, {
+    selection: { bboxWcs: [-1, -1, 101, 0.5] }
+  })
+  approval.mock.mockImplementation(async () => {
+    const update = await request(taskUrl + '/refs', {
+      baselineVersion: 1,
+      purpose: 'preserve',
+      selection: { objectIds: [id] }
+    })
+    assert.equal(update.status, 200)
+    return 'allowed-once'
+  })
+  await assert.rejects(run('propose_changes', proposal), /stale/)
+  assert.equal(approval.mock.callCount(), 1)
+  assert.equal((await state()).locked, false)
+  assert.equal((await run('get_context')).canPropose, false)
+  await assert.rejects(run('validate', { changes, units: 4 }), /stale|scope/)
+  assert.ok(
+    (await (await request(taskUrl)).json()).task.rounds.every(
+      r => !r.candidates.length
+    )
+  )
+})
+test('review honors a new protected region even when the target was legal at approval', async t => {
+  const { run, request, taskUrl, end } = await scopedDrawing(t, {
+    selection: { bboxWcs: [-1, -1, 101, 0.5] }
+  })
+  const { candidateId } = await run('propose_changes', proposal)
+  await end()
+  const update = await request(taskUrl + '/refs', {
+    baselineVersion: 1,
+    purpose: 'preserve',
+    selection: { bboxWcs: [505, -1, 510, 1] }
+  })
+  assert.equal(update.status, 200)
+  assert.equal(
+    (
+      await request(taskUrl + '/review', {
+        candidateId,
+        acceptedChangeIds: ['move']
+      })
+    ).status,
+    403
+  )
+})
+test('review rechecks the original quote after the turn ends and rejects unscoped legacy proposals', async t => {
+  const { run, end, taskId, taskUrl, root, request } = await scopedDrawing(t, {
+    selection: { bboxWcs: [-1, -1, 101, 0.5] }
+  })
+  const { candidateId } = await run('propose_changes', proposal)
+  await end()
+  const review = () =>
+    request(taskUrl + '/review', { candidateId, acceptedChangeIds: ['move'] })
+  const change = fn =>
+    inWorkspace(root, () =>
+      acapMutateTask(taskId, async task => fn(task.rounds[0].candidates[0]))
+    )
+  await change(c => {
+    c.changes = erase(other).changes
+  })
+  assert.ok([400, 403, 409, 422].includes((await review()).status))
+  await change(c => {
+    c.changes = changes
+    delete c.scope
+  })
+  assert.ok([400, 403, 409, 422].includes((await review()).status))
+})
+test('task polls transfer changes once and keep review geometry out of storage and normal GETs', async t => {
+  const { run, end, taskUrl, root, taskId, request } = await scopedDrawing(t, {
+    selection: { bboxWcs: [-1, -1, 101, 0.5] }
+  })
+  const { candidateId } = await run('propose_changes', proposal)
+  const poll = async (known = '') =>
+    (await request(taskUrl + '?poll=1&known=' + known)).json()
+  const first = await poll()
+  assert.equal(first.task.rounds[0].candidates[0].status, 'computing')
+  assert.match(first.revision, /^[0-9a-f]{64}$/)
+  assert.deepEqual(await poll(first.revision), { unchanged: true })
+  await end()
+  const next = await poll(first.revision)
+  assert.notEqual(next.revision, first.revision)
+  const c = next.task.rounds[0].candidates[0]
+  assert.equal(c.status, 'pending')
+  assert.equal(c.scope, undefined)
+  assert.equal(c.validation.diff, undefined)
+  assert.equal(c.validation.changedCount, 1)
+  assert.deepEqual(c.changes, changes)
+  await inWorkspace(root, () =>
+    acapMutateTask(taskId, task => {
+      const saved = task.rounds[0].candidates[0]
+      assert.equal(saved.scope.quotes.length, 1)
+      assert.equal(saved.validation.diff, undefined)
+      saved.validation.diff = ['legacy']
+    })
+  )
+  const get = await (await request(taskUrl)).json()
+  assert.equal(get.task.rounds[0].candidates[0].validation.diff, undefined)
+  const review = await request(taskUrl + '/review', {
+    candidateId,
+    acceptedChangeIds: ['move']
+  })
+  assert.equal(review.status, 200)
+  assert.equal((await review.json()).diff[0].before.start.x, 0)
+  const confirming = await poll(next.revision)
+  assert.equal(confirming.task.rounds[0].candidates[0].status, 'confirming')
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now + 40000)
+  assert.equal(
+    (await poll(confirming.revision)).task.rounds[0].candidates[0].status,
+    'uncertain'
+  )
+})
+test('attachment polls keep the array contract for legacy clients', async t => {
+  const { request, sessionId, ctx } = await trackedDrawing(t)
+  const path = '/et-dsh/attachments/' + sessionId
+  const list = await (await request(path)).json()
+  const { items, revision } = await (await request(path + '?poll=1')).json()
+  assert.ok(Array.isArray(list))
+  assert.deepEqual(items, list)
+  assert.match(revision, /^[0-9a-f]{64}$/)
+  const next = () => request(path + '?poll=1&known=' + revision)
+  assert.deepEqual(await (await next()).json(), { unchanged: true })
+  ctx.remoteAccess.decide = () => ({ kind: 'deny' })
+  assert.equal((await next()).status, 403)
+})
+test('200 polylines fit bounded tool pages with lossless detail and review', async t => {
+  const drawing = new AcDbDatabase()
+  const ids = acapCommitProposal(
+    drawing,
+    [
+      {
+        groupId: 'poly',
+        intent: 'draw',
+        ops: Array.from({ length: 200 }, (_, i) => ({
+          op: 'add',
+          type: 'polyline',
+          data: {
+            points: Array.from({ length: 64 }, (_, j) => ({
+              x: i * 100 + j,
+              y: j % 3
+            })),
+            closed: false
+          }
+        }))
+      }
+    ],
+    'test'
+  )
+  assert.equal(ids.length, 200)
+  const dxf = exportDxfBytes(drawing)
+  const worker = new AcApWorker(dxf, [], [])
+  t.after(() => worker.close())
+  const run = (name, args) => worker.run(name, args, AbortSignal.timeout(30000))
+  const size = x => Buffer.byteLength(JSON.stringify(x))
+  const seen = []
+  const sizes = []
+  let offset = 0
+  do {
+    const page = await run('query', { offset, limit: 200 })
+    assert.equal(page.total, 200)
+    assert.ok(size(page) <= 32768, 'query bytes ' + size(page))
+    assert.equal(page.items[0].detailsOmitted, true)
+    sizes.push(size(page))
+    seen.push(...page.items.map(i => i.id))
+    if (page.nextOffset === undefined) break
+    assert.equal(page.nextOffset, seen.length)
+    assert.ok(page.nextOffset > offset)
+    offset = page.nextOffset
+  } while (offset < 200)
+  assert.deepEqual(seen, ids)
+  const detailed = []
+  for (let offset = 0; offset < ids.length; ) {
+    const page = await run('query', { limit: 200, offset, detailOffset: 0 })
+    assert.ok(size(page) <= 32768)
+    assert.ok(page.items.length > 0 && page.items.length < 200)
+    detailed.push(...page.items.map(i => i.id))
+    assert.equal(
+      page.nextOffset,
+      detailed.length < 200 ? detailed.length : undefined
+    )
+    offset = detailed.length
+  }
+  assert.deepEqual(detailed, ids)
+  const detail = await run('query', { objectIds: [ids[0], ids[0]] })
+  assert.equal(detail.total, 1)
+  assert.equal(detail.items[0].points.length, 64)
+  const input = {
+    units: drawing.insunits,
+    changes: [
+      { ...changes[0], ops: [{ op: 'move', objectIds: ids, dx: 10, dy: 20 }] }
+    ]
+  }
+  const validated = await run('validate', input)
+  assert.equal(validated.changedCount, 200)
+  assert.equal(validated.diffTruncated, true)
+  assert.ok(size(validated) <= 32768)
+  const proposed = await run('propose_changes', input)
+  assert.equal(proposed.diff, undefined)
+  assert.equal(proposed.changedCount, 200)
+  const review = await run('review', input)
+  assert.equal(review.diff.length, 200)
+  assert.equal(review.diff.at(-1).before.points.length, 64)
+  t.diagnostic(
+    JSON.stringify({
+      dxf: dxf.byteLength,
+      first50: size(await run('query', { limit: 50 })),
+      queryPages: sizes,
+      validate: size(validated),
+      proposal: size(proposed),
+      review: size(review)
+    })
+  )
 })
 test('quoted point supports approved circle proposals', async t => {
   const {
@@ -767,6 +1117,37 @@ test('worker rejects protected geometry and limits, cancellation discards only i
   )
 })
 
+test('compressed manual saves verify the original bytes and support plain retries', async t => {
+  const { request, path, draftRevision } = await trackedDrawing(t)
+  const save = data =>
+    request(path + '/manual-save', {
+      baseVersion: 1,
+      requestId: 'gzip',
+      draftRevision,
+      ...data
+    })
+  const bytesGzip = gzipSync(bytes).toString('base64')
+  const plain = Buffer.from(bytes).toString('base64')
+  assert.equal((await save({ bytesGzip, bytes: plain })).status, 400)
+  assert.equal((await save({ bytesGzip: 'bad' })).status, 400)
+  assert.equal(
+    (await save({ bytesGzip, contentHash: 'a'.repeat(64) })).status,
+    409
+  )
+  const saved = await save({
+    bytesGzip,
+    contentHash: createHash('sha256').update(bytes).digest('hex')
+  })
+  assert.equal(saved.status, 200)
+  assert.deepEqual(
+    await saved.json(),
+    await (await save({ bytes: plain })).json()
+  )
+  assert.deepEqual(
+    Buffer.from(await (await request(path + '/versions/2')).arrayBuffer()),
+    Buffer.from(bytes)
+  )
+})
 test('tracked save retries bind request to published bytes', async t => {
   const { path, request, state, draftRevision } = await trackedDrawing(t)
   const save = body => request(path + '/manual-save', body)

@@ -1,6 +1,7 @@
 {
   "name": "@local/et-dsh-plugin",
-  "version": "1.9.3",
+  "version": "1.9.4",
+  "pluginVersion": "1.9.4",
   "private": true,
   "type": "module",
   "description": "在对话中预览和编辑 DWG/DXF 二维图纸：AI 辅助查询图元、测量尺寸、生成修改方案并审阅，支持版本管理与按矩形切分导出子图。",
@@ -20,14 +21,32 @@
   },
   "files": [
     "dist/package/index.js",
-    "dist/package/host/*.js",
+    "dist/package/host/access.js",
+    "dist/package/host/api.js",
+    "dist/package/host/attachments.js",
+    "dist/package/host/change-schema.js",
+    "dist/package/host/compute.js",
+    "dist/package/host/drawing-name.js",
+    "dist/package/host/fonts.js",
+    "dist/package/host/geometry.js",
+    "dist/package/host/limits.js",
+    "dist/package/host/quotes.js",
+    "dist/package/host/sdk.js",
+    "dist/package/host/skills.js",
+    "dist/package/host/split.js",
+    "dist/package/host/storage.js",
+    "dist/package/host/turns.js",
+    "dist/package/host/vault.js",
     "dist/package/client.js",
     "cordis.patch.yml",
     "dist/package/viewer/dist/**",
     "dist/package/static/cad-data/fonts/**",
     "dist/package/static/cad-data/templates/**",
     "locale/*.json",
-    "docs/*.md",
+    "docs/README.md",
+    "docs/developer-manual.md",
+    "docs/flash-integration.md",
+    "docs/skills.md",
     "dist/package/skills/*/SKILL.md",
     "dist/package/skills/*/requirements.txt",
     "dist/package/skills/*/scripts/*.py",
@@ -55,7 +74,7 @@
     "runtime": "host",
     "clientKind": "chat-sidebar",
     "title": {
-      "zh": "二维 CAD 图纸智能工具"
+      "zh": "二维CAD图纸智能工具"
     },
     "capabilities": {
       "tools": [
