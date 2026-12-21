@@ -57,12 +57,41 @@ export async function acapDrawingDigest(bytes: Uint8Array) {
     b.toString(16).padStart(2, '0')
   ).join('')
 }
+async function quotePayload(bytes: Uint8Array) {
+  if (
+    bytes.byteLength >= 1024 * 1024 &&
+    window.location?.pathname?.startsWith('/dsh/et-dsh/') &&
+    typeof CompressionStream === 'function'
+  ) {
+    try {
+      const source =
+        bytes.buffer instanceof ArrayBuffer
+          ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : new Uint8Array(bytes)
+      const stream = new Blob([source])
+        .stream()
+        .pipeThrough(new CompressionStream('gzip'))
+      const compressed = await new Response(stream).arrayBuffer()
+      if (compressed.byteLength < bytes.byteLength)
+        return { snapshotGzip: toBase64(compressed) }
+    } catch {
+      // A browser without working gzip support can still send the original snapshot.
+    }
+  }
+  return { snapshotBytes: toBase64(bytes) }
+}
 function newRevision() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), n =>
     n.toString(16).padStart(2, '0')
   ).join('')
 }
 interface Version {
+  quoteState?: {
+    locked: boolean
+    taskId?: string
+    revision?: string
+    version: number
+  }
   sha256?: string
   drawingId: string
   version: number
@@ -481,6 +510,11 @@ export class ManualEditor {
     AcApDocument,
     Promise<string | undefined>
   >()
+  private quoteFile?: { doc: WeakRef<AcApDocument>; file: Blob }
+  /** Keep only the most recently opened DXF for local recovery on first quote. */
+  rememberQuoteFile(doc: AcApDocument, file?: Blob) {
+    this.quoteFile = file ? { doc: new WeakRef(doc), file } : undefined
+  }
   /** The current view already owns this verified snapshot. */
   hasQuoteSnapshot(q: import('../host/quotes.ts').AcApQuote) {
     const cached = this.quote.cache
@@ -609,7 +643,7 @@ export class ManualEditor {
         readOnly: true,
         snapshotId,
         draftRevision: snapshotId,
-        snapshotBytes: toBase64(bytes),
+        ...(await quotePayload(bytes)),
         refs: []
       })
     ).json()
@@ -679,6 +713,10 @@ export class ManualEditor {
         this.manager.curView.modelSpaceBtrId
     )
       throw Error(t('stale'))
+    const original =
+      scope === 'quote' && !s.draft && this.quoteFile?.doc.deref() === doc
+        ? this.quoteFile.file
+        : undefined
     if (!s.draft) await this.enter(false, true)
     const draft = s.draft
     if (
@@ -702,10 +740,25 @@ export class ManualEditor {
         this.cachedBackup.revision === previous
           ? this.cachedBackup
           : undefined
-      const bytes = cached?.bytes ?? this.exportBytes(doc)
+      // Only a pristine preview with a matching immutable baseline may skip export.
+      const snapshotSourceHash =
+        original &&
+        !s.dirty &&
+        !previous &&
+        !s.operations.length &&
+        draft.quoteState &&
+        draft.sha256 &&
+        draft.sha256 === (await this.quoteSources.get(doc))
+          ? draft.sha256
+          : undefined
+      const bytes =
+        snapshotSourceHash && original
+          ? new Uint8Array(await original.arrayBuffer())
+          : (cached?.bytes ?? this.exportBytes(doc))
       if (bytes.byteLength > acapMaxSnapshotBytes)
         throw Error(t('snapshotLimit'))
-      const hash = cached?.hash ?? (await acapDrawingDigest(bytes))
+      const hash =
+        snapshotSourceHash ?? cached?.hash ?? (await acapDrawingDigest(bytes))
       const matches = () =>
         !this.blocked &&
         this.manager.curDocument === doc &&
@@ -732,8 +785,14 @@ export class ManualEditor {
       this.tracked = true
       this.backupId = rev
       this.cachedBackup = { doc: new WeakRef(doc), revision: rev, bytes, hash }
+      if (this.quoteFile?.doc.deref() === doc) this.quoteFile = undefined
       this.hash = hash
       if (this.confirmed !== rev) this.update()
+      const payload = snapshotSourceHash
+        ? { snapshotSourceHash }
+        : scope === 'quote'
+          ? await quotePayload(bytes)
+          : { snapshotBytes: toBase64(bytes) }
       await this.sync
       if (!matches() || rev !== s.snapshotId || this.confirmed !== rev)
         throw Error(t('stale'))
@@ -742,7 +801,7 @@ export class ManualEditor {
         ...(scope === 'selection' && ids.length
           ? { kind: 'entities', objectIds: ids }
           : {}),
-        snapshotBytes: toBase64(bytes),
+        ...payload,
         snapshotId: rev,
         draftRevision: rev,
         drawingId: draft.drawingId,
@@ -937,7 +996,10 @@ export class ManualEditor {
       this.state.busy = false
     }
   }
-  private async resolveSource(readOnly = false): Promise<Version> {
+  private async resolveSource(
+    readOnly = false,
+    quote = false
+  ): Promise<Version> {
     const doc = this.manager.curDocument
     const id = this.ids.get(doc)!
     const source = this.sources.get(id)!
@@ -953,6 +1015,7 @@ export class ManualEditor {
     if (doc !== this.manager.curDocument) throw Error(t('stale'))
     const result = await (
       await request('../drawings/manual-start', {
+        quote,
         readOnly,
         sourceHash,
         sessionId: this.sessionId,
@@ -1053,7 +1116,7 @@ export class ManualEditor {
       return
     }
     const original = this.manager.curDocument
-    const v = await this.resolveSource()
+    const v = await this.resolveSource(false, keepView)
     if (this.manager.curDocument !== original) throw Error(t('stale'))
     const id = this.ids.get(original)!
     const source = this.sources.get(id)!
@@ -1108,7 +1171,12 @@ export class ManualEditor {
     this.state.position = 0
     this.token = undefined
     this.bind(draft)
-    await this.refreshLock()
+    const state = v.quoteState
+    if (keepView && state && state.version === v.version) {
+      this.state.locked = state.locked
+      this.state.own = !!state.taskId
+      this.state.offline = state.revision != null
+    } else await this.refreshLock()
     if (!keepView) this.setEditing(editing && !this.blocked)
   }
   private bind(draft: Draft) {

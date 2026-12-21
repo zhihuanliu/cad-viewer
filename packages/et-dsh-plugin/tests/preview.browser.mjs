@@ -63,6 +63,8 @@ apply({
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost')
+  if (url.pathname.startsWith('/dsh/et-dsh/'))
+    url.pathname = url.pathname.slice(4)
   if (url.pathname === '/favicon.ico') {
     response.writeHead(204).end()
     return
@@ -1686,6 +1688,12 @@ try {
     )
     assert.equal(bound?.task.taskId, quotes[0].taskId)
     assert.equal(bound.task.snapshotHash, quotes[0].fingerprint)
+    assert.equal(
+      quotes[0].fingerprint,
+      createHash('sha256')
+        .update(await readFile(densePath))
+        .digest('hex')
+    )
     assert.ok(!bound.task.readOnly)
     assert.ok(quotes[0].hit?.objectId)
     assert.equal(quotes[1].hit, undefined)
@@ -2044,6 +2052,34 @@ try {
     })
   assert.equal((await lookup(true)).status(), 409)
   assert.equal((await (await lookup(false)).json()).version, 2)
+  await setHostLanguage('en')
+  await page.evaluate(() => {
+    window.messages = []
+    document.querySelector('iframe').src = '/dsh/et-dsh/viewer/?session=preview'
+  })
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.ready')
+  )
+  assert.equal(await viewer.locator('html').getAttribute('lang'), 'zh')
+  await page.evaluate(() =>
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.open',
+        manualEditing: true,
+        requestId: 211,
+        attachmentId: 'dxf',
+        name: 'minimal-line.dxf'
+      },
+      location.origin
+    )
+  )
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.opened' && m.requestId === 211)
+  )
+  assert.equal(
+    await viewer.locator('[data-action=quote]').getAttribute('title'),
+    '单击取点，拖动框选，Esc 退出'
+  )
 } finally {
   await browser?.close()
   await new Promise(resolve => server.close(resolve))

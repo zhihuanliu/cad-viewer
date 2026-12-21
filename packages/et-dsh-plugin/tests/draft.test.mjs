@@ -160,6 +160,8 @@ async function checkSidebar(routeRoot) {
         submit: () => assert.fail('CAD must not submit the draft')
       }
     })
+    if (routeRoot.startsWith('/dsh/'))
+      assert.equal(panel.props.t('entityCount', { count: 2 }), '2 个图元')
     function render() {
       cursor = 0
       effects = []
@@ -378,7 +380,10 @@ async function checkSidebar(routeRoot) {
       hit: { objectId: '1A', type: 'LINE', layer: '0' }
     }
     receive(point)
-    assert.match(quotes.at(-1).summary.label, /V2.*quoteReadOnly/)
+    assert.match(
+      quotes.at(-1).summary.label,
+      routeRoot.startsWith('/dsh/') ? /V2.*只读引用/ : /V2.*quoteReadOnly/
+    )
     receive({ ...point, quoteId: 'foreign', fingerprint: 'two' })
     assert.equal(frameMessages.at(-1).type, 'cad.quote-conflict')
     const first = quotes.at(-1).text

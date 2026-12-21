@@ -2,9 +2,9 @@
 import { decode, drawingName, FILE_PREFIX } from './client/api.js'
 import { acuiCreateDrawingPanel } from './client/DrawingPanel.js'
 import { acuiMessages as messages } from './client/messages.js'
+import { acuiBindLegacyQuotes } from './client/quote-events.js'
 import type { InputActions, Navigation, ReactLike } from './client/types.js'
-import {acuiBindLegacyQuotes} from './client/quote-events.js'
-import { acapDraftText,acapQuotes } from './host/quotes.js'
+import { acapDraftText, acapQuotes } from './host/quotes.js'
 interface DshModuleLoader {
   load(entry: {
     id: string
@@ -100,7 +100,18 @@ interface DshModuleLoader {
           () => ctx.locale.register(NS, messages),
           'et-dsh-plugin: dictionaries'
         )
-        const t = ctx.locale.bind(NS)
+        const translate = ctx.locale.bind(NS)
+        const t =
+          routeRoot === '/dsh/et-dsh'
+            ? (key: string, params?: Record<string, unknown>) => {
+                const value = messages.zh[key] ?? translate(key)
+                return params
+                  ? value.replace(/\{(\w+)\}/g, (token, name) =>
+                      Object.hasOwn(params, name) ? String(params[name]) : token
+                    )
+                  : value
+              }
+            : translate
         /** 按宿主配置的窗口读图,避免整文件上限,并拒绝拼接不同版本。 */
         async function readWorkspaceFile(
           sessionId: string,
@@ -163,7 +174,9 @@ interface DshModuleLoader {
           const { tab } = props.useTabInfo()
           const params = tab.navigation?.params
           const draftId = params?.draftId
-          const quoteDraft = props.useInput?.(state=>acapDraftText(state as Parameters<typeof acapDraftText>[0]))
+          const quoteDraft = props.useInput?.(state =>
+            acapDraftText(state as Parameters<typeof acapDraftText>[0])
+          )
           const sendingDraft = props.useInput?.(state => {
             const input = state as { draft?: string; phase?: string }
             return input &&
@@ -276,8 +289,13 @@ interface DshModuleLoader {
           useInput: <T>(select: (state: unknown) => T) => T
           sessionId: string
         }) {
-          const draftText=useInput(state=>acapDraftText(state as Parameters<typeof acapDraftText>[0]))
-          useEffect(()=>acuiBindLegacyQuotes(sessionId,()=>draftText),[sessionId,draftText])
+          const draftText = useInput(state =>
+            acapDraftText(state as Parameters<typeof acapDraftText>[0])
+          )
+          useEffect(
+            () => acuiBindLegacyQuotes(sessionId, () => draftText),
+            [sessionId, draftText]
+          )
           useEffect(() => {
             function reopen(event: Event) {
               const text = (event as CustomEvent).detail

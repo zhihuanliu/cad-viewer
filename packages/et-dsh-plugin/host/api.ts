@@ -8,9 +8,12 @@ import { createHash } from 'node:crypto'
 import { readdir } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { gunzip } from 'node:zlib'
 
 import { authorize, readScopedFile, workspaceOf } from './access.js'
 import { readAttachmentIndex } from './attachments.js'
+import { acapMaxSnapshotBytes } from './limits.js'
 import type { DshHostContext, FileAttachmentRef, Peer } from './types.js'
 import type {
   AddCandidateInput,
@@ -108,6 +111,59 @@ async function readBody(request: Request) {
 
 function decodeField(field: unknown) {
   return typeof field === 'string' ? field.trim() : ''
+}
+
+const decompress = promisify(gunzip)
+
+// Normalize once inside the authorized workspace, before checking the draft hash.
+async function resolveSnapshot(body: Record<string, unknown>) {
+  const {
+    drawingId,
+    baselineVersion,
+    snapshotSourceHash,
+    snapshotGzip,
+    snapshotBytes
+  } = body
+  if (
+    [snapshotSourceHash, snapshotGzip, snapshotBytes].filter(
+      v => v !== undefined
+    ).length > 1
+  )
+    throw new VaultError('invalid', 'Ambiguous snapshot source')
+  if (snapshotSourceHash !== undefined) {
+    if (
+      !decodeField(drawingId) ||
+      typeof baselineVersion !== 'number' ||
+      !Number.isSafeInteger(baselineVersion) ||
+      !body.draftRevision ||
+      typeof snapshotSourceHash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(snapshotSourceHash)
+    )
+      throw new VaultError('invalid', 'Invalid snapshot source')
+    const file = await getVersionFile(decodeField(drawingId), baselineVersion)
+    if (
+      file?.format !== 'dxf' ||
+      file.bytes.length > acapMaxSnapshotBytes ||
+      createHash('sha256').update(file.bytes).digest('hex') !==
+        snapshotSourceHash
+    )
+      throw new VaultError('conflict', 'Snapshot source changed')
+    return file.bytes
+  }
+  if (snapshotGzip !== undefined) {
+    const compressed = Buffer.from(decodeField(snapshotGzip), 'base64')
+    if (compressed.length > acapMaxSnapshotBytes)
+      throw new VaultError('size-limit', 'snapshot-limit')
+    try {
+      return await decompress(compressed, {
+        maxOutputLength: acapMaxSnapshotBytes
+      })
+    } catch {
+      throw new VaultError('invalid', 'Invalid compressed snapshot')
+    }
+  }
+  if (snapshotBytes !== undefined)
+    return Buffer.from(decodeField(snapshotBytes), 'base64')
 }
 
 /** 图纸来源(身份来源:attachmentId | path | workspaceId)。 */
@@ -209,6 +265,8 @@ export function registerApiRoutes(
           await importLegacyWorkspace(scope.workspaceId, id =>
             workspaceOf(ctx, id)
           )
+          if (payload && /^\/et-dsh\/tasks\/?$/.test(url.pathname))
+            payload.snapshotBytes = await resolveSnapshot(payload)
           const route = async () => resource(request, peer, payload)
           const [prefix, kind, rawId, op] = url.pathname
             .split('/')
@@ -360,7 +418,11 @@ function apiRoutes(
             // A workspace path can be overwritten without changing its identity.
             let version = head
             let sha256: string | undefined
-            if (source?.path && body.verifyContent === true) {
+            const quote = body.quote === true && body.readOnly !== true
+            if (
+              (source?.path && body.verifyContent === true) ||
+              (quote && head.format === 'dxf')
+            ) {
               // A vault save advances the head without overwriting the workspace
               // file. Only read-only references may use an earlier matching version.
               const expected =
@@ -391,6 +453,9 @@ function apiRoutes(
                 )
             }
             return json(200, {
+              quoteState: quote
+                ? await turns?.status(drawing.drawingId, sessionId)
+                : undefined,
               sha256,
               drawingId: drawing.drawingId,
               version: version.version,
@@ -543,10 +608,9 @@ function apiRoutes(
                   body.snapshotBytes !== undefined
                     ? {
                         id: decodeField(body.snapshotId),
-                        bytes: Buffer.from(
-                          decodeField(body.snapshotBytes),
-                          'base64'
-                        )
+                        bytes: Buffer.isBuffer(body.snapshotBytes)
+                          ? body.snapshotBytes
+                          : Buffer.alloc(0)
                       }
                     : undefined,
                 sessionId,

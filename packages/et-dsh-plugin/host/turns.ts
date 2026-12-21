@@ -736,8 +736,8 @@ export class AcApTurns {
             )
               throw forbidden()
             const hash =
-              op === 'tasks'
-                ? sha256Hex(Buffer.from(String(body.snapshotBytes), 'base64'))
+              op === 'tasks' && Buffer.isBuffer(body.snapshotBytes)
+                ? sha256Hex(body.snapshotBytes)
                 : undefined
             if (op === 'tasks' && current?.hash && current.hash !== hash)
               throw conflict()

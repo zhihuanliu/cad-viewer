@@ -9,8 +9,13 @@ for (const [locale, etDsh] of Object.entries(acuiViewerMessages)) {
 }
 type Messages = typeof acuiViewerMessages.en
 
-/** Follow DSH's document language without reloading the drawing or saving a CAD preference. */
+/** Flash starts in Simplified Chinese. Standalone DSH follows the host language. */
 export function acuiFollowHostLocale() {
+  if (window.location.pathname.startsWith('/dsh/et-dsh/')) {
+    AcApI18n.setCurrentLocale('zh')
+    document.documentElement.lang = 'zh'
+    return
+  }
   if (window.parent === window) return
   let host: HTMLElement
   try {

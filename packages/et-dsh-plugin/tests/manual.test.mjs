@@ -104,6 +104,43 @@ test('first share exports once without creating an edit', async t => {
   assert.equal(e.state.dirty, false)
 })
 
+test('first clean DXF quote sends the verified source digest and skips a separate state request', async t => {
+  const e = fixture()
+  e.state.draft = undefined
+  e.state.editing = false
+  const doc = e.manager.curDocument
+  doc.openMode = 0
+  e.remember('sample', 'sample.dxf')
+  const bytes = changes.exportDxfBytes(doc.database)
+  const hash = 'ab'.repeat(32)
+  e.quoteSources.set(doc, Promise.resolve(hash))
+  e.rememberQuoteFile(doc, new Blob([bytes]))
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url)
+    if (url.endsWith('/manual-start'))
+      return Response.json({
+        drawingId: 'd',
+        currentVersion: 1,
+        version: 1,
+        name: 'sample.dxf',
+        sha256: hash,
+        quoteState: { locked: false, version: 1 }
+      })
+    return Response.json({})
+  })
+  t.mock.method(e, 'exportBytes', () =>
+    assert.fail('must not re-export an unmodified DXF')
+  )
+  const result = await e.share('quote')
+  assert.equal(result.snapshotBytes, undefined)
+  assert.equal(result.snapshotSourceHash, hash)
+  assert.deepEqual(calls, [
+    '../drawings/manual-start',
+    '../drawings/d/revision'
+  ])
+})
+
 test('a synchronized quote retains the editable task for approved proposals', async t => {
   const e = fixture()
   const posted = []

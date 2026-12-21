@@ -8,6 +8,7 @@ import process from 'node:process'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers'
 import { pathToFileURL } from 'node:url'
+import { gzipSync } from 'node:zlib'
 
 import { AcDbDatabase, AcDbLine, AcDbText } from '@mlightcad/data-model'
 
@@ -936,6 +937,51 @@ test('a point or partial window cannot select a diagonal for deletion', async t 
       /outside-target/
     )
   }
+})
+
+test('a quote reuses only the verified DXF version and respects draft ownership', async t => {
+  const { request, drawingId, draftRevision } = await trackedDrawing(t)
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const start = await (
+    await request('/et-dsh/drawings/manual-start', {
+      name: 'test.dxf',
+      source: { attachmentId: 'sample' },
+      quote: true
+    })
+  ).json()
+  assert.equal(start.sha256, hash)
+  assert.equal(start.quoteState.revision, draftRevision)
+  const post = extra =>
+    request('/et-dsh/tasks', {
+      drawingId,
+      draftRevision,
+      snapshotId: draftRevision,
+      baselineVersion: 1,
+      snapshotSourceHash: hash,
+      refs: [],
+      ...extra
+    })
+  const compressed = snapshotGzip =>
+    post({ snapshotSourceHash: undefined, snapshotGzip })
+  assert.equal((await compressed('invalid')).status, 400)
+  const uploaded = await compressed(gzipSync(bytes).toString('base64'))
+  assert.equal(uploaded.status, 200)
+  assert.equal((await uploaded.json()).task.snapshotHash, hash)
+  assert.equal((await post({ snapshotSourceHash: '0'.repeat(64) })).status, 409)
+  assert.equal((await post({ snapshotBytes: 'x' })).status, 400)
+  assert.equal((await post({ draftRevision: 'f'.repeat(32) })).status, 409)
+  const response = await post({})
+  assert.equal(response.status, 200)
+  const { task } = await response.json()
+  assert.equal(task.snapshotHash, hash)
+  assert.deepEqual(
+    Buffer.from(
+      await (
+        await request('/et-dsh/tasks/' + task.taskId + '/snapshot')
+      ).arrayBuffer()
+    ),
+    Buffer.from(bytes)
+  )
 })
 
 test('read access permits references to registered drawings and cannot register or edit drawings', async t => {

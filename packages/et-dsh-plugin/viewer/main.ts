@@ -30,6 +30,7 @@ import type {
   FrameRequest,
   OpenDrawingRequest
 } from '../frame-requests.js'
+import { acapMaxSnapshotBytes } from '../host/limits.js'
 import {
   MAX_OBJECT_IDS,
   selectedBounds,
@@ -476,12 +477,20 @@ async function openDrawing(request: OpenDrawingRequest, signal: AbortSignal) {
       const fingerprint = acapDrawingDigest(new Uint8Array(bytes)).catch(
         () => undefined
       )
+      // Opening may transfer the input buffer to a worker.
+      const quoteFile =
+        manualEditing &&
+        /\.dxf$/i.test(name) &&
+        bytes.byteLength <= acapMaxSnapshotBytes
+          ? new Blob([bytes])
+          : undefined
       if (
         !(await acapOpenDrawing(manager, name, bytes, { ...options, mode }))
       ) {
         throw new Error('CAD document could not be opened')
       }
       manual?.quoteSources.set(manager.curDocument, fingerprint)
+      manual?.rememberQuoteFile(manager.curDocument, quoteFile)
       if (manualEditing && path)
         manual?.fingerprints.set(manager.curDocument, fingerprint)
       documents.set(attachmentId, manager.curDocument)

@@ -1,9 +1,9 @@
 {
   "name": "@local/et-dsh-plugin",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "private": true,
   "type": "module",
-  "description": "Preview and edit CAD drawings, review agent proposals and manage versions in DSH.",
+  "description": "在对话中预览和编辑 DWG/DXF 二维图纸：AI 辅助查询图元、测量尺寸、生成修改方案并审阅，支持版本管理与按矩形切分导出子图。",
   "scripts": {
     "build": "pnpm build:host && node viewer/build.mjs",
     "build:host": "tsc -p tsconfig.build.json && node scripts/build-client.mjs && node scripts/build-native.mjs",
@@ -55,7 +55,7 @@
     "runtime": "host",
     "clientKind": "chat-sidebar",
     "title": {
-      "zh": "二维 CAD 图纸智能体"
+      "zh": "二维 CAD 图纸智能工具"
     },
     "capabilities": {
       "tools": [
