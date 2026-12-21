@@ -410,7 +410,7 @@ function extra(key: string) {
         data-action="quote"
         :type="quoting ? 'primary' : 'default'"
         :aria-pressed="quoting"
-        :disabled="blocked && !quoting"
+        :disabled="(editor.quoteBlocked || s.busy) && !quoting"
         :title="t('quoteHint')"
         @click="emit('toggleQuote')"
         >{{ t('quote') }}</el-button

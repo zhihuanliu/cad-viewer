@@ -173,6 +173,17 @@ export class ManualEditor {
       !!s.pendingReceipt || s.locked || s.offline || s.sending || s.confirming
     )
   }
+  /** A lock or failed revision prevents edits but still allows read-only quotes. */
+  get quoteBlocked() {
+    const s = this.state
+    return (
+      !!s.pendingReceipt ||
+      s.sending ||
+      s.confirming ||
+      s.reviewing ||
+      !!s.command
+    )
+  }
   private backupId?: string
   private token?: { key: string; id: string; bytes: Uint8Array; hash: string }
   private confirmed?: string
@@ -525,6 +536,7 @@ export class ManualEditor {
       this.quote.cache.key === this.quoteKey()
     )
       return
+    if (this.blocked) return
     const data = await this.share('quote', onSnapshot)
     const key = this.quoteKey()
     const { task } = await (
@@ -551,15 +563,20 @@ export class ManualEditor {
       window.location.origin
     )
   }
+  private sourceFingerprint(doc: AcApDocument) {
+    // An attachment can acquire a workspace path after it has already opened.
+    return this.fingerprints.get(doc) ?? this.quoteSources.get(doc)
+  }
   private async referenceVersion(doc: AcApDocument) {
     const draft = this.state.draft
+    if (draft && draft.doc !== doc) throw Error(t('stale'))
     const v = draft ?? (await this.resolveSource(true))
     const id = this.ids.get(doc)
     let version = v.version
     if (!draft && id && !id.startsWith('version:')) {
       if (this.sources.get(id)?.path) {
-        if (!v.sha256 || v.sha256 !== (await this.fingerprints.get(doc)))
-          throw Error(t('stale'))
+        if (!v.sha256 || v.sha256 !== (await this.sourceFingerprint(doc)))
+          throw Error(t('sourceChanged'))
       } else version = 1
     }
     return { drawingId: v.drawingId, version }
@@ -567,7 +584,11 @@ export class ManualEditor {
   async conversationSnapshot() {
     const doc = this.manager.curDocument,
       key = this.quoteKey()
-    if (this.quote.cache?.doc === doc && this.quote.cache.key === key)
+    if (
+      this.quote.cache?.doc === doc &&
+      this.quote.cache.key === key &&
+      (this.quote.cache.readOnly || !this.blocked)
+    )
       return this.quote.cache
     const { drawingId, version } = await this.referenceVersion(doc)
     if (
@@ -927,15 +948,16 @@ export class ManualEditor {
         version: Number(known[2]),
         name: source.name
       }
-    const sourceHash =
-      readOnly && source.path ? await this.fingerprints.get(doc) : undefined
+    const fingerprint = source.path ? this.sourceFingerprint(doc) : undefined
+    const sourceHash = readOnly ? await fingerprint : undefined
+    if (doc !== this.manager.curDocument) throw Error(t('stale'))
     const result = await (
       await request('../drawings/manual-start', {
         readOnly,
         sourceHash,
         sessionId: this.sessionId,
         name: source.name,
-        verifyContent: this.fingerprints.has(doc),
+        verifyContent: !!fingerprint,
         source: source.path ? { path: source.path } : { attachmentId: id }
       })
     ).json()
@@ -1040,7 +1062,7 @@ export class ManualEditor {
     const matches =
       id === 'version:' + v.drawingId + ':' + v.version ||
       (source.path
-        ? !!v.sha256 && v.sha256 === (await this.fingerprints.get(original))
+        ? !!v.sha256 && v.sha256 === (await this.sourceFingerprint(original))
         : v.version === 1)
     if (this.manager.curDocument !== original) return
     const reuse =

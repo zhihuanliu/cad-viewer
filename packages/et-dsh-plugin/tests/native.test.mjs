@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,9 +17,12 @@ const installed = process.env.ET_TEST_PLUGIN_ROOT
   ? pathToFileURL(join(process.env.ET_TEST_PLUGIN_ROOT, 'index.js'))
   : new URL('../dist/package/index.js', import.meta.url)
 const { AcApWorker } = await import(new URL('./host/compute.js', installed))
-const { inWorkspace, registerDrawing } = await import(
-  new URL('./host/vault.js', installed)
-)
+const {
+  inWorkspace,
+  registerDrawing,
+  publishWorkspaceDrawing,
+  saveManualVersion
+} = await import(new URL('./host/vault.js', installed))
 const { apply } = await import(installed)
 const db = new AcDbDatabase()
 function line(y) {
@@ -963,4 +967,72 @@ test('read access permits references to registered drawings and cannot register 
     403
   )
   assert.equal((await request(path + '/manual-save', body)).status, 403)
+})
+
+test('a Flash workspace attachment copy resolves its archived content after a new version is saved', async t => {
+  const { request, ctx, sessionId, drawingId } = await trackedDrawing(t)
+  const { workspaceRoot } = await ctx.workspaceFiles.scopeOf(sessionId)
+  const original = Buffer.from(bytes)
+  const published = await inWorkspace(workspaceRoot, () =>
+    publishWorkspaceDrawing({
+      root: workspaceRoot,
+      sessionId,
+      name: 'test.dxf',
+      requestId: 'sample',
+      attachmentId: 'sample',
+      bytes: original
+    })
+  )
+  assert.equal(published.drawingId, drawingId)
+  const newer = new AcDbDatabase()
+  newer.tables.blockTable.modelSpace.appendEntity(
+    new AcDbLine({ x: 10, y: 10, z: 0 }, { x: 20, y: 20, z: 0 })
+  )
+  const updated = Buffer.from(exportDxfBytes(newer))
+  await inWorkspace(workspaceRoot, () =>
+    saveManualVersion(drawingId, 1, sessionId, 'save-v2', updated)
+  )
+  assert.deepEqual(await readFile(published.path), original)
+  const body = {
+    name: 'test.dxf',
+    source: { path: published.path },
+    verifyContent: true
+  }
+  const originalHash = createHash('sha256').update(original).digest('hex')
+  const updatedHash = createHash('sha256').update(updated).digest('hex')
+  const edit = await (
+    await request('/et-dsh/drawings/manual-start', body)
+  ).json()
+  assert.equal(edit.currentVersion, 2)
+  assert.equal(edit.version, 2)
+  assert.equal(edit.sha256, updatedHash)
+  ctx.remoteAccess.decide = ({ action }) => ({
+    kind: ['etCad/read', 'session/events'].includes(action) ? 'allow' : 'deny'
+  })
+
+  const read = sourceHash =>
+    request('/et-dsh/drawings/manual-start', {
+      ...body,
+      readOnly: true,
+      sourceHash
+    })
+  const matched = await (await read(originalHash)).json()
+  assert.equal(matched.currentVersion, 2)
+  assert.equal(matched.version, 1)
+  assert.equal(matched.sha256, originalHash)
+  assert.equal((await (await read(updatedHash)).json()).version, 2)
+  assert.equal((await read('f'.repeat(64))).status, 409)
+  assert.equal((await read('invalid')).status, 400)
+  const revision = 'c'.repeat(32)
+  const quote = await request('/et-dsh/tasks', {
+    drawingId,
+    baselineVersion: matched.version,
+    readOnly: true,
+    snapshotId: revision,
+    draftRevision: revision,
+    snapshotBytes: original.toString('base64'),
+    refs: []
+  })
+  assert.equal(quote.status, 200)
+  assert.equal((await quote.json()).task.baselineVersion, 1)
 })

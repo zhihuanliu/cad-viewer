@@ -7,7 +7,13 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers'
 import { runInNewContext } from 'node:vm'
 
-test('sidebar preserves attachment identity and reads workspace references without sending', async () => {
+test('native sidebar preserves attachment identity and reads workspace references without sending', () =>
+  checkSidebar('/et-dsh'))
+
+test('Flash sidebar inserts CAD references into the chat draft under the /dsh prefix', () =>
+  checkSidebar('/dsh/et-dsh'))
+
+async function checkSidebar(routeRoot) {
   const source = await readFile(
     new URL('../dist/package/client.js', import.meta.url),
     'utf8'
@@ -31,7 +37,10 @@ test('sidebar preserves attachment identity and reads workspace references witho
   const listeners = new Map()
   const timers = new Set()
   const hostWindow = {
-    location: { origin },
+    location: {
+      origin,
+      pathname: routeRoot.startsWith('/dsh/') ? '/dsh/' : '/'
+    },
     __ModuleLoader__: {
       load({ factory }) {
         plugin = factory(() => react)
@@ -101,7 +110,10 @@ test('sidebar preserves attachment identity and reads workspace references witho
         }
         terminate() {}
       },
-      fetch: async () => ({ ok: true, json: async () => sources })
+      fetch: async path => {
+        assert.ok(path.startsWith(routeRoot + '/'))
+        return { ok: true, json: async () => sources }
+      }
     })
     plugin.apply({
       effect: apply => apply(),
@@ -152,7 +164,9 @@ test('sidebar preserves attachment identity and reads workspace references witho
       cursor = 0
       effects = []
       const tree = panel.type(panel.props)
-      tree.children.find(node => node?.type === 'iframe').props.ref.current = {
+      const iframe = tree.children.find(node => node?.type === 'iframe')
+      assert.equal(iframe.props.src, `${routeRoot}/viewer/?session=s`)
+      iframe.props.ref.current = {
         contentWindow: child
       }
       effects.forEach(apply => apply())
@@ -344,14 +358,22 @@ test('sidebar preserves attachment identity and reads workspace references witho
     assert.deepEqual(localQuote.objectIds, ['1A'])
     panel.props = draftProps(['draft-1'])
     render()
+    receive({
+      type: 'cad.context-state',
+      attachmentId: contentId,
+      revision: 9,
+      reviewReady: false
+    })
+    render()
     const point = {
       type: 'cad.quote',
       attachmentId: contentId,
       quoteId: 'a',
       version: 2,
       readOnly: true,
-      fingerprint: 'one',
       taskId: 't-123456789abc',
+      drawingId: 'd-0123456789abcdef0123',
+      fingerprint: 'ab'.repeat(32),
       pointWcs: [12, 34],
       hit: { objectId: '1A', type: 'LINE', layer: '0' }
     }
@@ -361,6 +383,9 @@ test('sidebar preserves attachment identity and reads workspace references witho
     assert.equal(frameMessages.at(-1).type, 'cad.quote-conflict')
     const first = quotes.at(-1).text
     assert.equal(JSON.parse(first).hit.objectId, '1A')
+    assert.equal(JSON.parse(first).source.version, 2)
+    assert.equal(JSON.parse(first).source.drawingId, point.drawingId)
+    assert.equal(JSON.parse(first).fingerprint, point.fingerprint)
     receive({
       ...point,
       quoteId: 'b',
@@ -406,7 +431,7 @@ test('sidebar preserves attachment identity and reads workspace references witho
     hooks.forEach(hook => hook.dispose?.())
     timers.forEach(clearTimeout)
   }
-})
+}
 test('draft attachment clicks select the exact File from the scoped composer rail', async () => {
   const slots = new Map()
   const opened = []

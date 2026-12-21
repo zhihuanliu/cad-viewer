@@ -103,6 +103,166 @@ test('first share exports once without creating an edit', async t => {
   assert.equal(e.state.position, 0)
   assert.equal(e.state.dirty, false)
 })
+
+test('a synchronized quote retains the editable task for approved proposals', async t => {
+  const e = fixture()
+  const posted = []
+  window.parent = { postMessage: message => posted.push(message) }
+  window.location = { origin: 'http://localhost' }
+  t.after(() => {
+    delete window.parent
+    delete window.location
+  })
+  const calls = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body)
+    if (url.endsWith('/revision')) return Response.json({ ok: true })
+    assert.equal(body.readOnly, undefined)
+    return Response.json({
+      task: { taskId: 't-123456789abc', snapshotHash: 'ab'.repeat(32) }
+    })
+  })
+  await e.prepareQuote(noop)
+  const quote = await e.conversationSnapshot()
+  assert.equal(quote.readOnly, false)
+  assert.equal(quote.taskId, posted[0].task.taskId)
+  assert.equal(quote.fingerprint, posted[0].task.snapshotHash)
+  assert.equal(calls.mock.callCount(), 2)
+})
+
+test('a stale editable revision still permits a read-only conversation quote', async t => {
+  const e = fixture()
+  e.state.offline = true
+  const sent = []
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body)
+    sent.push(body)
+    return Response.json({ task: { taskId: 't-123456789abc' } })
+  })
+  assert.equal(e.blocked, true)
+  assert.equal(e.quoteBlocked, false)
+  await e.prepareQuote(noop)
+  const quote = await e.conversationSnapshot()
+  assert.equal(quote.taskId, 't-123456789abc')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].readOnly, true)
+  assert.equal(sent[0].baselineVersion, 1)
+  assert.equal(e.state.offline, true)
+  assert.equal(e.state.snapshotId, undefined)
+  e.state.offline = false
+  e.state.locked = true
+  assert.equal(e.blocked, true)
+  assert.equal(e.quoteBlocked, false)
+  assert.equal(await e.conversationSnapshot(), quote)
+  assert.equal(sent.length, 1)
+})
+
+test('a rejected revision update does not leave quote mode without a snapshot', async t => {
+  const e = fixture()
+  const sent = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body)
+    sent.push({ url, body })
+    if (url.endsWith('/revision')) return Response.json({}, { status: 409 })
+    return Response.json({ task: { taskId: 't-123456789abc' } })
+  })
+  await assert.rejects(e.prepareQuote(noop), /stale/)
+  assert.equal(e.blocked, true)
+  assert.equal(e.quoteBlocked, false)
+  const quote = await e.conversationSnapshot()
+  assert.equal(quote.readOnly, true)
+  assert.equal(sent.length, 2)
+  assert.equal(sent[1].body.readOnly, true)
+  assert.equal(sent[1].body.baselineVersion, 1)
+  assert.equal(e.state.offline, true)
+})
+
+test('quoting an original attachment preserves its visible V1 when V2 exists', async t => {
+  const e = fixture()
+  e.state.draft = undefined
+  e.state.editing = false
+  e.manager.curDocument.openMode = 0
+  e.manager.commandManager.cancelActive = async () => {}
+  e.remember('sample', 'sample.dxf')
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) })
+    if (url.endsWith('/manual-start'))
+      return Response.json({
+        drawingId: 'd',
+        currentVersion: 2,
+        version: 2,
+        name: 'sample.dxf'
+      })
+    assert.ok(url.endsWith('/tasks'))
+    return Response.json({ task: { taskId: 't-123456789abc' } })
+  })
+  const doc = e.manager.curDocument
+  await assert.rejects(e.prepareQuote(noop))
+  const quote = await e.conversationSnapshot()
+  assert.equal(e.manager.curDocument, doc)
+  assert.equal(quote.version, 1)
+  assert.equal(requests.at(-1).body.baselineVersion, 1)
+  assert.equal(requests.at(-1).body.readOnly, true)
+})
+
+test('an unregistered workspace file is not quoted as a different archived version', async t => {
+  const e = fixture()
+  e.state.draft = undefined
+  const doc = e.manager.curDocument
+  e.remember('sample', 'sample.dxf', '/workspace/drawings/sample.dxf')
+  const sourceHash = 'ef'.repeat(32)
+  // The original bytes may already have been hashed before the source was opened by path.
+  e.quoteSources.set(doc, Promise.resolve(sourceHash))
+  const calls = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.ok(url.endsWith('/manual-start'))
+    const body = JSON.parse(options.body)
+    assert.equal(body.sourceHash, sourceHash)
+    assert.equal(body.verifyContent, true)
+    return Response.json({
+      drawingId: 'd',
+      currentVersion: 2,
+      version: 2,
+      name: 'sample.dxf',
+      sha256: 'cd'.repeat(32)
+    })
+  })
+  await assert.rejects(e.conversationSnapshot(), /sourceChanged/)
+  assert.equal(calls.mock.callCount(), 1)
+})
+
+test('quoting a workspace copy uses the content-matched historical version', async t => {
+  const e = fixture()
+  e.state.draft = undefined
+  e.state.editing = false
+  const doc = e.manager.curDocument
+  doc.openMode = 0
+  e.manager.commandManager.cancelActive = async () => {}
+  e.remember('sample', 'sample.dxf', '/workspace/drawings/sample.dxf')
+  const sourceHash = 'ab'.repeat(32)
+  e.fingerprints.set(doc, Promise.resolve(sourceHash))
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body)
+    requests.push({ url, body })
+    if (url.endsWith('/manual-start'))
+      return Response.json({
+        drawingId: 'd',
+        currentVersion: 2,
+        version: body.readOnly ? 1 : 2,
+        name: 'sample.dxf',
+        sha256: body.readOnly ? sourceHash : 'cd'.repeat(32)
+      })
+    assert.ok(url.endsWith('/tasks'))
+    return Response.json({ task: { taskId: 't-123456789abc' } })
+  })
+  await assert.rejects(e.prepareQuote(noop), /stale/)
+  const quote = await e.conversationSnapshot()
+  assert.equal(e.manager.curDocument, doc)
+  assert.equal(quote.version, 1)
+  assert.equal(requests[1].body.sourceHash, sourceHash)
+  assert.equal(requests.at(-1).body.baselineVersion, 1)
+  assert.equal(requests.at(-1).body.readOnly, true)
+})
 test('failed storage prevents share and navigation and allows retry', async t => {
   const e = fixture()
   const calls = t.mock.method(globalThis, 'fetch', async () =>

@@ -48,8 +48,11 @@ const sdk = resolve(
 const toolPackage = JSON.parse(
   readFileSync(resolve(sdk, '../../package.json'), 'utf8')
 )
-if (toolPackage.version !== '0.3.0-rc.2')
-  throw Error('Expected DSH tools 0.3.0-rc.2 at ' + sdk)
+const supportedVersions = ['0.2.3-alpha.3', '0.3.0-rc.2']
+if (!supportedVersions.includes(toolPackage.version))
+  throw Error(
+    `Found DSH tools ${toolPackage.version} at ${sdk}. Set DSH_SOURCE to a deepseek-harness checkout with tools ${supportedVersions.join(' or ')}.`
+  )
 await build({
   ...options,
   stdin: {

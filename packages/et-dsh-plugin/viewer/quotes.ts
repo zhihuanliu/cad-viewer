@@ -105,9 +105,8 @@ export function acuiInstallQuotes(
       !!view.activeLayoutBtrId &&
       view.activeLayoutBtrId === view.modelSpaceBtrId &&
       !manager.commandManager.activeCommand &&
-      !editor.blocked &&
-      (!editor.state.busy || preparing === manager.curDocument) &&
-      !editor.state.command
+      !editor.quoteBlocked &&
+      (!editor.state.busy || preparing === manager.curDocument)
     )
   }
   function reset() {
