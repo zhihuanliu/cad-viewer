@@ -1,18 +1,19 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { createHash } from 'node:crypto'
 import {
+  chmodSync,
+  cpSync,
+  globSync,
   mkdtempSync,
   readFileSync,
-  rmSync,
-  globSync,
-  cpSync,
-  chmodSync
+  rmSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
+import process from 'node:process'
+import test from 'node:test'
+import { promisify } from 'node:util'
 
 const python = process.env.ET_CAD_PYTHON
 test(
@@ -57,8 +58,26 @@ doc.saveas(sys.argv[1])`,
       )
     const before = hashes()
     async function split(...args) {
+      const script = join(skill, 'scripts/run_dxf_split.py')
+      // Force both processes onto one clock tick, even on high-resolution clocks.
+      const cli = args.includes('--keyword')
+        ? [
+            '-c',
+            `import sys, os
+from datetime import datetime
+sys.path.insert(0,os.path.dirname(sys.argv.pop(1)))
+import run_dxf_split as split
+class Clock(datetime):
+ @classmethod
+ def now(cls, tz=None):
+  return cls(2026,1,2,3,4,5,tzinfo=tz)
+split.datetime=Clock
+raise SystemExit(split.main())`,
+            script
+          ]
+        : [script]
       const { stdout } = await run(
-        join(skill, 'scripts/run_dxf_split.py'),
+        ...cli,
         input,
         '--output-root',
         join(root, 'dxf_split_results'),
@@ -82,6 +101,7 @@ doc.saveas(sys.argv[1])`,
       split('--keyword', '汇总表'),
       split('--keyword', '平面图,汇总表', '--max-dim', '800')
     ])
+    assert.notEqual(one.output_directory, two.output_directory)
     assert.equal(one.output_count, 1)
     assert.equal(two.output_count, 2)
     await assert.rejects(split('--keyword', '不存在'), /未找到/)

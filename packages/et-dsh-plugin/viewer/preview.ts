@@ -6,6 +6,7 @@ import { AcGeBox2d, AcGePoint2d } from '@mlightcad/data-model'
 import { validateChangeGroups } from '../host/change-schema.ts'
 import type { ChangeGroup } from './changes.ts'
 import { applyChanges } from './changes.ts'
+import { acapOpenDrawing } from './open.ts'
 
 /** 预览会话共享的文档缓存与文档→会话身份映射。 */
 interface PreviewContext {
@@ -155,10 +156,15 @@ export class CadPreviewSession {
     if (this.doc) await this.close()
     const { bytes, fileName, drawingId, candidateId } = this.baseline
     const options = await this.manager.resolveOpenDocumentDefaults()
-    const opened = await this.manager.openDocument(fileName, bytes.slice(0), {
-      ...options,
-      mode: AcEdOpenMode.Review
-    })
+    const opened = await acapOpenDrawing(
+      this.manager,
+      fileName,
+      bytes.slice(0),
+      {
+        ...options,
+        mode: AcEdOpenMode.Review
+      }
+    )
     if (!opened) throw new Error('working copy could not be opened')
     this.modifiedCopy = false
     this.hasPreview = false

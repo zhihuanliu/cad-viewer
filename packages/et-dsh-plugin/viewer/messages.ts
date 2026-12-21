@@ -3,6 +3,14 @@ import type { AcApLocale } from '@mlightcad/cad-simple-viewer'
 export const acuiViewerMessages = {
   zh: {
     manual: {
+      incomplete: '部分图元未能读取或显示，请对照原图核实后再操作。',
+      missingFonts: '缺少字体',
+      fontCheck: '文字和标注可能与原图不同，点击检查字体映射。',
+      editLatest: '编辑最新版',
+      quoteReadOnly: '只读引用',
+      quoteReadOnlyHint: '引用关联当前快照。编辑时将打开最新版本。',
+      sourceChanged:
+        '文件与已保存的版本不匹配，请重新打开工作区图纸或从历史记录中选择版本。',
       quote: '引用到对话',
       quoteRetry: '重试引用',
       quoteRemove: '移除',
@@ -14,6 +22,7 @@ export const acuiViewerMessages = {
       working: 'AI 正在修改当前图纸',
       stop: '停止',
       modify: '请 AI 改图',
+      modifyWhole: '对整张图发起改图',
       uncertain: '应用结果待复核，请勿重复确认。',
       finish: '完成编辑',
       saveFinish: '保存并完成',
@@ -79,6 +88,17 @@ export const acuiViewerMessages = {
   },
   en: {
     manual: {
+      incomplete:
+        'Some objects could not be read or displayed. Check the original drawing before proceeding.',
+      missingFonts: 'Missing fonts',
+      fontCheck:
+        'Text and dimensions may differ from the original. Check font mappings.',
+      editLatest: 'Edit latest',
+      quoteReadOnly: 'Read-only reference',
+      quoteReadOnlyHint:
+        'This reference uses the displayed snapshot. Editing opens the latest version.',
+      sourceChanged:
+        'The file matches no saved version. Reopen the workspace drawing or select a saved version.',
       quote: 'Quote in chat',
       quoteRetry: 'Retry quote',
       quoteRemove: 'Remove',
@@ -90,6 +110,7 @@ export const acuiViewerMessages = {
       working: 'AI is editing this drawing',
       stop: 'Stop',
       modify: 'Request AI edits',
+      modifyWhole: 'Request edits to the whole drawing',
       uncertain:
         'Check whether the changes were applied before confirming again.',
       finish: 'Finish editing',
@@ -159,6 +180,17 @@ export const acuiViewerMessages = {
   },
   ja: {
     manual: {
+      incomplete:
+        '一部の図形を読み込めないか、表示できません。作業を続ける前に元の図面を確認してください。',
+      missingFonts: '不足フォント',
+      fontCheck:
+        '文字と寸法が元の図面と異なる場合があります。フォントの割り当てを確認してください。',
+      editLatest: '最新版を編集',
+      quoteReadOnly: '読み取り専用の参照',
+      quoteReadOnlyHint:
+        '表示中のスナップショットを参照します。編集時は最新版が開きます。',
+      sourceChanged:
+        '保存済みの版と一致しません。ワークスペースの図面を再度開くか、履歴から版を選択してください。',
       quote: 'チャットに引用',
       quoteRetry: '引用を再試行',
       quoteRemove: '削除',
@@ -170,6 +202,7 @@ export const acuiViewerMessages = {
       working: 'AI が現在の図面を編集中です',
       stop: '停止',
       modify: 'AI に編集を依頼',
+      modifyWhole: '図面全体の編集を依頼',
       uncertain: '再度確定する前に適用結果を確認してください。',
       finish: '編集を完了',
       saveFinish: '保存して終了',
@@ -237,6 +270,17 @@ export const acuiViewerMessages = {
   },
   ko: {
     manual: {
+      incomplete:
+        '일부 객체를 읽거나 표시할 수 없습니다. 작업을 계속하기 전에 원본 도면을 확인하세요.',
+      missingFonts: '누락된 글꼴',
+      fontCheck:
+        '문자와 치수가 원본 도면과 다를 수 있습니다. 글꼴 매핑을 확인하세요.',
+      editLatest: '최신 버전 편집',
+      quoteReadOnly: '읽기 전용 참조',
+      quoteReadOnlyHint:
+        '표시된 스냅샷을 참조합니다. 편집 시 최신 버전이 열립니다.',
+      sourceChanged:
+        '저장된 버전과 일치하지 않습니다. 작업공간의 도면을 다시 열거나 이력에서 버전을 선택하세요.',
       quote: '채팅에 인용',
       quoteRetry: '인용 다시 시도',
       quoteRemove: '제거',
@@ -248,6 +292,7 @@ export const acuiViewerMessages = {
       working: 'AI가 현재 도면을 수정하고 있습니다',
       stop: '중지',
       modify: 'AI에 수정 요청',
+      modifyWhole: '도면 전체 수정 요청',
       uncertain: '다시 확인하기 전에 적용 결과를 검토하세요.',
       finish: '편집 완료',
       saveFinish: '저장 후 완료',
@@ -315,6 +360,17 @@ export const acuiViewerMessages = {
   },
   tr: {
     manual: {
+      incomplete:
+        'Bazı nesneler okunamadı veya görüntülenemedi. Devam etmeden önce özgün çizimi kontrol edin.',
+      missingFonts: 'Eksik yazı tipleri',
+      fontCheck:
+        'Metin ve ölçüler özgün çizimden farklı görünebilir. Yazı tipi eşlemelerini kontrol edin.',
+      editLatest: 'Son sürümü düzenle',
+      quoteReadOnly: 'Salt okunur referans',
+      quoteReadOnlyHint:
+        'Referans gösterilen anlık görüntüyü kullanır. Düzenleme son sürümü açar.',
+      sourceChanged:
+        'Dosya kayıtlı sürümlerle eşleşmiyor. Çalışma alanındaki çizimi yeniden açın veya geçmişten bir sürüm seçin.',
       quote: 'Sohbete alıntıla',
       quoteRetry: 'Alıntıyı yeniden dene',
       quoteRemove: 'Kaldır',
@@ -326,6 +382,7 @@ export const acuiViewerMessages = {
       working: 'Yapay zekâ bu çizimi düzenliyor',
       stop: 'Durdur',
       modify: 'Yapay zekâdan düzenleme iste',
+      modifyWhole: 'Çizimin tamamı için düzenleme iste',
       uncertain: 'Yeniden onaylamadan önce sonucu kontrol edin.',
       finish: 'Düzenlemeyi bitir',
       saveFinish: 'Kaydet ve bitir',
@@ -393,6 +450,17 @@ export const acuiViewerMessages = {
   },
   cs: {
     manual: {
+      incomplete:
+        'Některé objekty se nepodařilo načíst nebo zobrazit. Než budete pokračovat, zkontrolujte původní výkres.',
+      missingFonts: 'Chybějící písma',
+      fontCheck:
+        'Text a kóty se mohou lišit od originálu. Zkontrolujte mapování písem.',
+      editLatest: 'Upravit nejnovější',
+      quoteReadOnly: 'Odkaz jen pro čtení',
+      quoteReadOnlyHint:
+        'Odkaz používá zobrazený snímek. Úpravy otevřou nejnovější verzi.',
+      sourceChanged:
+        'Soubor neodpovídá žádné uložené verzi. Znovu otevřete výkres v pracovním prostoru nebo vyberte verzi z historie.',
       quote: 'Citovat v chatu',
       quoteRetry: 'Zkusit citaci znovu',
       quoteRemove: 'Odebrat',
@@ -404,6 +472,7 @@ export const acuiViewerMessages = {
       working: 'AI upravuje aktuální výkres',
       stop: 'Zastavit',
       modify: 'Požádat AI o úpravu',
+      modifyWhole: 'Požádat o úpravu celého výkresu',
       uncertain: 'Před dalším potvrzením zkontrolujte výsledek.',
       finish: 'Dokončit úpravy',
       saveFinish: 'Uložit a dokončit',
@@ -471,6 +540,17 @@ export const acuiViewerMessages = {
   },
   ar: {
     manual: {
+      incomplete:
+        'تعذّرت قراءة بعض العناصر أو عرضها. راجع الرسم الأصلي قبل المتابعة.',
+      missingFonts: 'خطوط مفقودة',
+      fontCheck:
+        'قد تختلف النصوص والأبعاد عن الرسم الأصلي. راجع تعيينات الخطوط.',
+      editLatest: 'تحرير أحدث إصدار',
+      quoteReadOnly: 'مرجع للقراءة فقط',
+      quoteReadOnlyHint:
+        'يستخدم المرجع اللقطة المعروضة. يفتح التحرير أحدث إصدار.',
+      sourceChanged:
+        'لا يطابق الملف أي إصدار محفوظ. أعد فتح الرسم من مساحة العمل أو اختر إصدارًا من السجل.',
       quote: 'اقتباس في المحادثة',
       quoteRetry: 'إعادة محاولة الاقتباس',
       quoteRemove: 'إزالة',
@@ -482,6 +562,7 @@ export const acuiViewerMessages = {
       working: 'يعدّل الذكاء الاصطناعي الرسم الحالي',
       stop: 'إيقاف',
       modify: 'طلب تعديل بالذكاء الاصطناعي',
+      modifyWhole: 'طلب تعديل الرسم بالكامل',
       uncertain: 'تحقق من نتيجة التطبيق قبل التأكيد مجددًا.',
       finish: 'إنهاء التحرير',
       saveFinish: 'الحفظ والإنهاء',

@@ -1,8 +1,29 @@
 import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { copyFile, glob, lstat, mkdir, rm } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
 import process from 'node:process'
 
 import { build } from 'esbuild'
+
+import { readBundledSkills } from '../dist/package/host/skills.js'
+
+// Host tools and the test suite run without the viewer build.
+readBundledSkills(resolve('skills'))
+await rm('dist/package/skills', { recursive: true, force: true })
+const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
+for await (const file of glob(
+  manifest.files
+    .filter(file => file.startsWith('dist/package/skills/'))
+    .map(file => file.slice('dist/package/'.length))
+)) {
+  for (const path of [dirname(file), file]) {
+    if ((await lstat(path)).isSymbolicLink())
+      throw Error('Unsupported skill link: ' + path)
+  }
+  const dest = resolve('dist/package', file)
+  await mkdir(dirname(dest), { recursive: true })
+  await copyFile(file, dest)
+}
 
 // The plugin profile has no access to the monorepo's workspace dependencies.
 const moduleName = 'node:module'

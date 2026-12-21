@@ -9,7 +9,9 @@ import {
   AcApDocManager,
   AcApSettingManager,
   AcEdOpenMode,
-  getMarkupStore
+  getMarkupStore,
+  listMarkupsForSession,
+  MEASUREMENT_LAYER
 } from '@mlightcad/cad-simple-viewer'
 import {
   AcDbDatabaseConverterManager,
@@ -37,18 +39,23 @@ import {
 import DocumentBar from './DocumentBar.vue'
 import { acapIsFrameRequest } from './frame-guard.ts'
 import { acuiFollowHostLocale, acuiManualText as manualText } from './locale.ts'
-import { canEditDrawing, ManualEditor } from './manual.ts'
+import { acapDrawingDigest, canEditDrawing, ManualEditor } from './manual.ts'
+import { acapOpenDrawing } from './open.ts'
 import { CadPickConfirmation } from './pick.ts'
 import { CadPreviewSession } from './preview.ts'
 import { acuiInstallQuotes, acuiQuoting } from './quotes.ts'
 import { referenceBounds } from './task.ts'
 
+declare const __ET_BROWSER_TEST__: boolean
 const origin = window.location.origin
 const sessionId = new URLSearchParams(window.location.search).get('session')
 const mode = AcEdOpenMode.Review
 const reply = (message: unknown) => window.parent.postMessage(message, origin)
 
-AcApSettingManager.configure({ storageKey: 'mlightcad.settings.et-dsh' })
+AcApSettingManager.configure({
+  storageKey: 'mlightcad.settings.et-dsh',
+  defaults: { isShowViewCubeCompass: false }
+})
 AcDbDatabaseConverterManager.instance.register(
   AcDbFileType.DWG,
   new AcDbLibreDwgConverter({
@@ -72,12 +79,11 @@ interface CadContext {
 }
 
 let quotes: ReturnType<typeof acuiInstallQuotes> | undefined
-let pending: OpenDrawingRequest | undefined
+let latestOpen: AbortController | undefined
 let opening = false
 const controller = shallowRef<ManualEditor>()
 const theme = ref<'dark' | 'light'>('dark')
 let manual: ManualEditor | undefined
-let download: AbortController | undefined
 const documents = new Map<string, AcApDocument>()
 const attachmentIds = new WeakMap<AcApDocument, string>()
 let revision = 0
@@ -143,6 +149,7 @@ function drawingMetadata() {
   }
 }
 function publishContext() {
+  quotes?.invalidate()
   const { attachmentId, paperSpace, bboxWcs, pointWcs, objectIds, tooMany } =
     readContext(AcApDocManager.instance)
   confirmation?.sync()
@@ -185,9 +192,10 @@ function observeContext(manager: AcApDocManager) {
   }
   manager.events.documentActivated.addEventListener(bind)
   manager.events.documentToBeDestroyed.addEventListener(({ doc }) => {
-    const attachmentId = attachmentIds.get(doc)
-    if (attachmentId && documents.get(attachmentId) === doc)
-      documents.delete(attachmentId)
+    // History swaps move the attachment ID to another document.
+    for (const [id, cached] of documents)
+      if (cached === doc) documents.delete(id)
+    previews.delete(doc)
     attachmentIds.delete(doc)
     publishContext()
     confirmation?.hide()
@@ -329,83 +337,187 @@ async function sendSnapshot(manager: AcApDocManager, request: ContextRequest) {
     confirmation?.clearSelection()
 }
 
-/**
- * 顺序打开图纸。切换附件时取消旧下载,已经开始的 CAD 解析则等它结束,
- * 因为同一个文档管理器在解析期间会切换当前视图。
- */
-async function openPending() {
-  if (opening) return
-  opening = true
-  publishContext()
+// Only untouched previews are disposable. Editor and review sessions own their own lifetimes.
+const previews = new Set<AcApDocument>()
+const partialDrawing = ref(false)
+async function keepRecentPreviews(manager: AcApDocManager) {
+  const doc = manager.curDocument
+  if (previews.delete(doc)) previews.add(doc)
+  for (const parked of previews) {
+    if (previews.size <= 3 || manager.commandManager.activeCommand) break
+    if (parked === manager.curDocument || parked === manual?.state.draft?.doc)
+      continue
+    const session = manager.sessionFor(parked)
+    const state = session?.viewState
+    const history = parked.database.transactionManager
+    if (
+      !session ||
+      !state ||
+      parked.openMode !== AcEdOpenMode.Review ||
+      session.overlays.size ||
+      state.selectionIds.length ||
+      state.loadingLayouts.size ||
+      history.hasTransaction() ||
+      history.canUndo() ||
+      history.canRedo() ||
+      listMarkupsForSession(session.id).length ||
+      state.scene.htmlTransientManager.groupsOnLayer(MEASUREMENT_LAYER).length
+    )
+      continue
+    await manager.closeDocument(parked)
+  }
+}
+
+// Follow viewport changes only while the user is still looking at the
+// original full drawing. Never replace saved detail views or paper layouts.
+const fullViews = new WeakMap<
+  AcApDocument,
+  {
+    bounds: AcGeBox2d
+    zoom: number
+    x: number
+    y: number
+  }
+>()
+function rememberFullView(manager: AcApDocManager) {
+  const v = manager.curView
+  if (!v.isPlanView() || v.activeLayoutBtrId !== v.modelSpaceBtrId) return
+  const bounds = v.getDrawingExtents()
+  if (!bounds || !v.width || !v.height) return
+  const a = v.worldToScreen(bounds.min)
+  const b = v.worldToScreen(bounds.max)
+  const size = Math.max(
+    Math.abs(b.x - a.x) / v.width,
+    Math.abs(b.y - a.y) / v.height
+  )
+  if (
+    Math.abs(a.x + b.x - v.width) > 1 ||
+    Math.abs(a.y + b.y - v.height) > 1 ||
+    Math.abs(size - 1 / 1.1) > 0.001
+  )
+    return
+  fullViews.set(manager.curDocument, {
+    bounds,
+    zoom: v.internalCamera.zoom,
+    x: v.center.x,
+    y: v.center.y
+  })
+}
+
+function resizeFullView(manager: AcApDocManager) {
+  const doc = manager.curDocument
+  const saved = fullViews.get(doc)
+  if (!saved || !previews.has(doc)) return
+  const v = manager.curView
+  if (!v.width || !v.height) return
+  if (
+    doc.openMode !== AcEdOpenMode.Review ||
+    manual?.state.editing ||
+    manual?.state.reviewing ||
+    manager.commandManager.activeCommand ||
+    previewSession?.active ||
+    !v.isPlanView() ||
+    v.activeLayoutBtrId !== v.modelSpaceBtrId ||
+    v.internalCamera.zoom !== saved.zoom ||
+    Math.abs(v.center.x - saved.x) * saved.zoom > 0.5 ||
+    Math.abs(v.center.y - saved.y) * saved.zoom > 0.5
+  ) {
+    fullViews.delete(doc)
+    return
+  }
+  v.zoomTo(saved.bounds, 1.1)
+  saved.zoom = v.internalCamera.zoom
+  saved.x = v.center.x
+  saved.y = v.center.y
+}
+
+// Reactivation restores an existing scene without emitting initialSceneReady.
+// Wait until the restored view has painted before the host can capture it.
+async function waitForRestoredView(
+  manager: AcApDocManager,
+  doc: AcApDocument,
+  signal: AbortSignal
+) {
+  const view = manager.curView
+  const failures = view.sceneRenderFailureCount
+  const deadline = performance.now() + 5000
+  while (view.isDirty) {
+    signal.throwIfAborted()
+    if (performance.now() >= deadline) return false
+    await new Promise(resolve => setTimeout(resolve, 16))
+  }
+  return (
+    manager.curDocument === doc && view.sceneRenderFailureCount === failures
+  )
+}
+
+async function openDrawing(request: OpenDrawingRequest, signal: AbortSignal) {
+  const { attachmentId, name, requestId, manualEditing, path } = request
   const manager = AcApDocManager.instance
+  opening = true
+  const leaving = manual?.state.draft ? manual : undefined
+  if (leaving) leaving.state.busy = true
+  if (manual && manualEditing) manual.state.openingName = name
+  publishContext()
   try {
-    while (pending) {
-      const {
-        attachmentId,
-        name,
-        requestId,
-        bytes: suppliedBytes,
-        manualEditing,
-        path
-      } = pending
-      pending = undefined
-      const doc = documents.get(attachmentId)
-      try {
-        if (!doc || !(await manager.activateDocument(doc))) {
-          let bytes = suppliedBytes
-          if (!bytes) {
-            download = new AbortController()
-            const response = await fetch(
-              `../attachment/${encodeURIComponent(sessionId!)}/${encodeURIComponent(attachmentId)}`,
-              { signal: download.signal }
-            )
-            if (!response.ok) throw new Error(`HTTP ${response.status}`)
-            bytes = await response.arrayBuffer()
-            download = undefined
-          }
-          if (pending) continue
-          // 附件 URL 末段是 ID,格式识别需要原始文件名。
-          const options = await manager.resolveOpenDocumentDefaults()
-          const fingerprint = crypto.subtle
-            ? crypto.subtle
-                .digest('SHA-256', bytes)
-                .then(hash =>
-                  Array.from(new Uint8Array(hash), b =>
-                    b.toString(16).padStart(2, '0')
-                  ).join('')
-                )
-                .catch(() => undefined)
-            : undefined
-          if (
-            !(await manager.openDocument(name, bytes, { ...options, mode }))
-          ) {
-            throw new Error('CAD document could not be opened')
-          }
-          if (fingerprint) {
-            manual?.quoteSources.set(manager.curDocument, fingerprint)
-            if (manualEditing && path)
-              manual?.fingerprints.set(manager.curDocument, fingerprint)
-          }
-          documents.set(attachmentId, manager.curDocument)
-          attachmentIds.set(manager.curDocument, attachmentId)
-        }
-        if (manualEditing) manual?.remember(attachmentId, name, path)
-        manual?.render()
-        reply({ type: 'cad.opened', requestId })
-        if (manualEditing && manual) {
-          const editor = manual
-          await editor.run(() => editor.offerRecovery(attachmentId))
-        }
-      } catch (error) {
-        if ((error as Error).name !== 'AbortError') {
-          console.error('[et-dsh]', error)
-          reply({ type: 'cad.open-failed', requestId })
-        }
-      } finally {
-        download = undefined
+    const doc = documents.get(attachmentId)
+    if (!doc || !(await manager.activateDocument(doc))) {
+      let bytes = request.bytes
+      if (!bytes) {
+        const response = await fetch(
+          `../attachment/${encodeURIComponent(sessionId!)}/${encodeURIComponent(attachmentId)}`,
+          { signal }
+        )
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        bytes = await response.arrayBuffer()
       }
+      const options = await manager.resolveOpenDocumentDefaults()
+      signal.throwIfAborted()
+      const fingerprint = acapDrawingDigest(new Uint8Array(bytes)).catch(
+        () => undefined
+      )
+      if (
+        !(await acapOpenDrawing(manager, name, bytes, { ...options, mode }))
+      ) {
+        throw new Error('CAD document could not be opened')
+      }
+      manual?.quoteSources.set(manager.curDocument, fingerprint)
+      if (manualEditing && path)
+        manual?.fingerprints.set(manager.curDocument, fingerprint)
+      documents.set(attachmentId, manager.curDocument)
+      attachmentIds.set(manager.curDocument, attachmentId)
+      previews.add(manager.curDocument)
+      rememberFullView(manager)
+    } else if (!(await waitForRestoredView(manager, doc, signal))) {
+      throw new Error('Restored view was not rendered')
+    }
+    signal.throwIfAborted()
+    if (leaving) {
+      await leaving.finishNavigation()
+      leaving.state.busy = false
+    }
+    if (manualEditing) manual?.remember(attachmentId, name, path)
+    manual?.render()
+    if (manual) manual.state.openingName = ''
+    await keepRecentPreviews(manager)
+    signal.throwIfAborted()
+    reply({ type: 'cad.opened', requestId })
+    if (manualEditing && manual) {
+      const editor = manual
+      await editor.run(() => editor.offerRecovery(attachmentId))
+    }
+  } catch (error) {
+    const draft = leaving?.state.draft
+    if (draft && manager.curDocument !== draft.doc)
+      await manager.activateDocument(draft.doc)
+    if (signal.aborted) reply({ type: 'cad.open-cancelled', requestId })
+    else {
+      console.error('[et-dsh]', error)
+      reply({ type: 'cad.open-failed', requestId })
     }
   } finally {
+    if (leaving) leaving.state.busy = false
+    if (manual) manual.state.openingName = ''
     opening = false
     publishContext()
   }
@@ -443,7 +555,21 @@ function onCreate() {
         publishContext()
       }
     )
+  manager.curView.events.viewResize.addEventListener(() =>
+    resizeFullView(manager)
+  )
   controller.value = manual
+  if (manual)
+    watch(
+      () => manual?.state.draft?.doc,
+      (doc, previous) => {
+        if (doc) previews.delete(doc)
+        // A quote may temporarily turn a pure preview into a tracked draft.
+        // Return the surviving saved session to the normal eviction checks.
+        else if (previous && attachmentIds.has(previous)) previews.add(previous)
+      },
+      { flush: 'sync' }
+    )
   if (manual)
     quotes = acuiInstallQuotes(
       manager,
@@ -468,13 +594,23 @@ function onCreate() {
       ],
       publishContext
     )
+  const incomplete = new WeakSet<AcApDocument>()
+  manager.events.initialSceneReady.addEventListener(event => {
+    if (event.partialGeometry || event.recoveredPartialContent)
+      incomplete.add(event.doc)
+    else incomplete.delete(event.doc)
+    if (event.doc === manager.curDocument)
+      partialDrawing.value = incomplete.has(event.doc)
+  })
   manager.events.documentActivated.addEventListener(({ doc }) => {
+    partialDrawing.value = incomplete.has(doc)
+    resizeFullView(manager)
     const id = attachmentIds.get(doc)
     if (id) documents.set(id, doc)
     manual?.render()
   })
   let mutations = Promise.resolve()
-  async function handle(event: MessageEvent) {
+  async function handle(event: MessageEvent, signal?: AbortSignal) {
     if (event.origin !== origin || event.source !== window.parent) return
     const message: unknown = event.data
     if (event.data?.type === 'cad.quote-list') {
@@ -531,6 +667,10 @@ function onCreate() {
       return
     }
     if (!sessionId || !acapIsFrameRequest(message)) return
+    if (message.type === 'cad.open' && signal?.aborted) {
+      reply({ type: 'cad.open-cancelled', requestId: message.requestId })
+      return
+    }
     if (
       message.type === 'cad.open' ||
       message.type === 'cad.preview-close' ||
@@ -579,9 +719,7 @@ function onCreate() {
       return
     }
     if (message.type === 'cad.open') {
-      pending = message
-      download?.abort()
-      await openPending()
+      await openDrawing(message, signal!)
       return
     }
     if (
@@ -766,7 +904,14 @@ function onCreate() {
   // 所有会改变活动文档的消息按到达顺序执行，避免预览与导出跨候选交错。
   window.addEventListener('message', event => {
     if (event.origin !== origin || event.source !== window.parent) return
-    const run = () => handle(event)
+    // Cancel stale downloads on arrival, before they can block the serial mutation queue.
+    let signal: AbortSignal | undefined
+    if (event.data?.type === 'cad.open' && acapIsFrameRequest(event.data)) {
+      latestOpen?.abort()
+      latestOpen = new AbortController()
+      signal = latestOpen.signal
+    }
+    const run = () => handle(event, signal)
     mutations = mutations.then(run).catch(async error => {
       await closePreview()
       console.error('[et-dsh]', error)
@@ -780,6 +925,7 @@ function onCreate() {
       })
     })
   })
+  if (__ET_BROWSER_TEST__) Object.assign(window, { __etTestManager: manager })
   reply({ type: 'cad.ready' })
   observeContext(manager)
 }
@@ -803,7 +949,14 @@ createApp({
         onCreate
       },
       {
-        documentBar: () =>
+        documentBar: () => [
+          partialDrawing.value
+            ? h(
+                'div',
+                { role: 'alert', class: 'et-partial-drawing' },
+                manualText('incomplete')
+              )
+            : null,
           controller.value
             ? h(DocumentBar, {
                 editor: controller.value,
@@ -811,6 +964,7 @@ createApp({
                 onToggleQuote: () => quotes?.toggle()
               })
             : null
+        ]
       }
     )
 })

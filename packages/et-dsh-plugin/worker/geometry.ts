@@ -53,6 +53,13 @@ async function read() {
   return { doc, items }
 }
 type Point = { x: number; y: number; z?: number }
+function missingBounds(error: unknown) {
+  return (
+    error instanceof Error &&
+    (error.message === 'non-finite-geometry' ||
+      error.message === 'unmapped-bounds')
+  )
+}
 function intersects(e: AcDbEntity, box: number[]) {
   const b = acapGeometryBounds(e)
   if (!b) throw Error('unmapped-bounds')
@@ -129,6 +136,24 @@ async function calculate(name: string, a: Args) {
     if (!e) throw Error('unmapped-object')
     return e
   }
+  if (name === 'split_bounds') {
+    const bounds: Array<[string, number[]]> = []
+    for (const [id, entity] of items) {
+      if (
+        !['BlockReference', '3dSolid', 'Region', 'Surface'].includes(
+          entity.type
+        )
+      )
+        continue
+      try {
+        const box = acapGeometryBounds(entity)
+        if (box) bounds.push([id, box])
+      } catch (error) {
+        if (!missingBounds(error)) throw error
+      }
+    }
+    return { bounds }
+  }
   if (name === 'get_context')
     return {
       units,
@@ -166,18 +191,41 @@ async function calculate(name: string, a: Args) {
           box[1] > box[3]))
     )
       throw Error('invalid-range')
-    const rows = (a.objectIds?.map(get) ?? [...items.values()]).filter(
-      e =>
-        (!a.type || e.type.toLowerCase() === a.type.toLowerCase()) &&
-        (!a.layer || e.layer === a.layer) &&
-        (!box || intersects(e, box))
-    )
+    // A DWG can contain empty block definitions. Their references have no
+    // finite extents. Only a read-only query may return partial coverage.
+    let unlocatedCount = 0
+    const rows = (a.objectIds?.map(get) ?? [...items.values()]).filter(e => {
+      if (
+        (a.type && e.type.toLowerCase() !== a.type.toLowerCase()) ||
+        (a.layer && e.layer !== a.layer)
+      )
+        return false
+      if (!box) return true
+      try {
+        return intersects(e, box)
+      } catch (error) {
+        if (!missingBounds(error)) throw error
+        unlocatedCount++
+        return false
+      }
+    })
     return {
       units,
       total: rows.length,
-      items: rows
-        .slice(offset, offset + limit)
-        .map(e => info(e, a.detailOffset))
+      ...(unlocatedCount ? { partial: true, unlocatedCount } : {}),
+      items: rows.slice(offset, offset + limit).map(e => {
+        try {
+          return info(e, a.detailOffset)
+        } catch (error) {
+          if (!missingBounds(error)) throw error
+          return {
+            id: e.objectId,
+            type: e.type,
+            layer: e.layer,
+            boundsUnavailable: true
+          }
+        }
+      })
     }
   }
   if (name === 'measure') {

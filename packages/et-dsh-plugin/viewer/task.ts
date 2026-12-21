@@ -58,7 +58,8 @@ export function entityBounds(
   if (!box) return undefined
   const width = box.max.x - box.min.x,
     height = box.max.y - box.min.y
-  if (width < 0 || height < 0 || (!width && !height)) return undefined
+  // A point is valid geometry. referenceBounds pads it in both axes for zoom.
+  if (!width && !height) return box
   // A single horizontal or vertical line still needs a nonempty zoom window.
   if (!width) {
     box.min.x -= height * 0.025

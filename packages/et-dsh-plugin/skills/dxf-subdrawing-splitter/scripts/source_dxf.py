@@ -1,5 +1,9 @@
 """统一分析和切图使用的 DXF 解码方式。"""
 
+import io
+import json
+import os
+import re
 from pathlib import Path
 
 import ezdxf
@@ -31,9 +35,35 @@ def source_encoding(filename, explicit=None):
 
 
 def read_source(filename, explicit=None):
+    doc = _read_document(filename, explicit)
+    supplemental = os.environ.get("ET_CAD_SNAPSHOT_BOUNDS")
+    if supplemental:
+        with open(supplemental, encoding="utf-8") as source:
+            bounds = dict(json.load(source))
+        for entity in doc.modelspace():
+            if entity.dxf.handle in bounds:
+                entity.snapshot_bounds = bounds[entity.dxf.handle]
+    return doc
+
+
+def _read_document(filename, explicit=None):
     encoding = source_encoding(filename, explicit)
     try:
-        return ezdxf.readfile(filename, encoding=encoding, errors="strict")
+        try:
+            return ezdxf.readfile(filename, encoding=encoding, errors="strict")
+        except IndexError:
+            # Some viewer exports omit the values of optional UCS names.
+            # Repair only these empty HEADER groups in memory, never the signed snapshot.
+            if not encoding:
+                raise
+            text = Path(filename).read_text(encoding=encoding, errors="strict")
+            header, end, rest = text.partition("\n0\nENDSEC\n")
+            if not end or not header.startswith("0\nSECTION\n2\nHEADER\n"):
+                raise
+            cleaned = re.sub(r"(?m)^9\n\$UCS(?:BASE|NAME)\n(?=9\n)", "", header)
+            if cleaned == header:
+                raise
+            return ezdxf.read(io.StringIO(cleaned + end + rest))
     except UnicodeDecodeError as error:
         raise ValueError(
             f"DXF 无法用 {encoding} 解码，请核对实际编码后用 --input-encoding 指定"

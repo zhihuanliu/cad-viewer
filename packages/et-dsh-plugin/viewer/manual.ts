@@ -29,9 +29,15 @@ import {
   acuiManualText as t,
   acuiWorkspaceText as workspaceText
 } from './locale.ts'
+import { acapOpenDrawing } from './open.ts'
 import { toBase64 } from './preview.ts'
 
-async function digest(bytes: Uint8Array) {
+/** Hash the displayed source even on intranet HTTP hosts without SubtleCrypto. */
+export async function acapDrawingDigest(bytes: Uint8Array) {
+  const source =
+    bytes.buffer instanceof ArrayBuffer
+      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : new Uint8Array(bytes)
   if (!crypto.subtle)
     return new Promise<string>((resolve, reject) => {
       const worker = new Worker('./draft-file.js')
@@ -44,9 +50,9 @@ async function digest(bytes: Uint8Array) {
         worker.terminate()
         reject(Error(t('failed')))
       }
-      worker.postMessage(new Blob([new Uint8Array(bytes)]))
+      worker.postMessage(new Blob([source]))
     })
-  const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))
+  const hash = await crypto.subtle.digest('SHA-256', source)
   return Array.from(new Uint8Array(hash), b =>
     b.toString(16).padStart(2, '0')
   ).join('')
@@ -98,6 +104,8 @@ async function request(url: string, body?: unknown) {
     if (response.status === 409) {
       if (problem?.message === 'Filename already exists')
         throw Error(workspaceText('exists'))
+      if (problem?.message === 'Unknown workspace file version')
+        throw Error(t('sourceChanged'))
       const current = problem?.details?.currentVersion
       throw Error(
         t('conflict') + (Number.isInteger(current) ? ' (V' + current + ')' : '')
@@ -113,6 +121,7 @@ export class ManualEditor {
   readonly state = shallowReactive({
     draft: undefined as Draft | undefined,
     title: '',
+    openingName: '',
     version: 1,
     busy: false,
     backupFailed: false,
@@ -428,14 +437,17 @@ export class ManualEditor {
         this.syncing--
       })
   }
-  private quoteCache?: {
-    doc: AcApDocument
-    key: string
-    taskId: string
-    fingerprint: string
-    drawingId: string
-    version: number
-  }
+  private readonly quote = shallowReactive<{
+    cache?: {
+      doc: AcApDocument
+      key: string
+      readOnly: boolean
+      taskId: string
+      fingerprint: string
+      drawingId: string
+      version: number
+    }
+  }>({})
   /** A model mutation invalidates even unsaved quotes on the same baseline. */
   quoteKey() {
     const s = this.state
@@ -447,10 +459,29 @@ export class ManualEditor {
       s.dirty
     ])
   }
+  get readOnlyQuote() {
+    return (
+      !!this.quote.cache?.readOnly &&
+      this.quote.cache.doc === this.manager.curDocument &&
+      this.quote.cache.key === this.quoteKey()
+    )
+  }
   readonly quoteSources = new WeakMap<
     AcApDocument,
     Promise<string | undefined>
   >()
+  /** The current view already owns this verified snapshot. */
+  hasQuoteSnapshot(q: import('../host/quotes.ts').AcApQuote) {
+    const cached = this.quote.cache
+    return (
+      cached?.doc === this.manager.curDocument &&
+      cached.key === this.quoteKey() &&
+      cached.taskId === q.taskId &&
+      cached.fingerprint === q.fingerprint &&
+      cached.drawingId === q.source.drawingId &&
+      cached.version === q.source.version
+    )
+  }
   /** Verify task ownership before navigating to a quote from the transcript. */
   async matchesQuote(q: import('../host/quotes.ts').AcApQuote) {
     if (!/^t-[a-f0-9]{12}$/.test(q.taskId)) return false
@@ -472,10 +503,7 @@ export class ManualEditor {
       task.baselineVersion !== q.source.version
     )
       return false
-    const same =
-      this.quoteCache?.doc === doc &&
-      this.quoteCache.key === key &&
-      this.quoteCache.fingerprint === q.fingerprint
+    const same = this.hasQuoteSnapshot(q)
     const hash = await this.quoteSources.get(doc)
     const original =
       !this.state.dirty &&
@@ -484,17 +512,20 @@ export class ManualEditor {
     return Boolean(
       (same ||
         original ||
-        q.fingerprint === (await digest(this.exportBytes(doc)))) &&
+        q.fingerprint === (await acapDrawingDigest(this.exportBytes(doc)))) &&
       doc === this.manager.curDocument &&
       key === this.quoteKey()
     )
   }
   /** Track the live draft for proposals. Keep a read-only fallback for preview-only drawings. */
-  async prepareQuote() {
+  async prepareQuote(onSnapshot: (previousKey: string) => void) {
     const doc = this.manager.curDocument
-    if (this.quoteCache?.doc === doc && this.quoteCache.key === this.quoteKey())
+    if (
+      this.quote.cache?.doc === doc &&
+      this.quote.cache.key === this.quoteKey()
+    )
       return
-    const data = await this.share()
+    const data = await this.share('quote', onSnapshot)
     const key = this.quoteKey()
     const { task } = await (
       await request('../tasks', {
@@ -506,9 +537,10 @@ export class ManualEditor {
     ).json()
     if (doc !== this.manager.curDocument || key !== this.quoteKey())
       throw Error(t('stale'))
-    this.quoteCache = {
+    this.quote.cache = {
       doc,
       key,
+      readOnly: false,
       taskId: task.taskId,
       fingerprint: task.snapshotHash,
       drawingId: data.drawingId,
@@ -519,47 +551,7 @@ export class ManualEditor {
       window.location.origin
     )
   }
-  async conversationSnapshot() {
-    const doc = this.manager.curDocument,
-      key = this.quoteKey()
-    if (this.quoteCache?.doc === doc && this.quoteCache.key === key)
-      return this.quoteCache
-    const v = this.state.draft ?? (await this.resolveSource())
-    if (
-      doc !== this.manager.curDocument ||
-      key !== this.quoteKey() ||
-      doc.database.transactionManager.hasTransaction()
-    )
-      throw Error(t('stale'))
-    const bytes = this.exportBytes(doc),
-      snapshotId = newRevision()
-    const fingerprint = await digest(bytes)
-    const data = await (
-      await request('../tasks', {
-        sessionId: this.sessionId,
-        drawingId: v.drawingId,
-        baselineVersion: v.version,
-        readOnly: true,
-        snapshotId,
-        draftRevision: snapshotId,
-        snapshotBytes: toBase64(bytes),
-        refs: []
-      })
-    ).json()
-    if (doc !== this.manager.curDocument || key !== this.quoteKey())
-      throw Error(t('stale'))
-    return (this.quoteCache = {
-      doc,
-      key,
-      taskId: data.task.taskId as string,
-      fingerprint,
-      drawingId: v.drawingId,
-      version: v.version
-    })
-  }
-  async readReference(selection: unknown) {
-    this.quoteCache = undefined
-    const doc = this.manager.curDocument
+  private async referenceVersion(doc: AcApDocument) {
     const draft = this.state.draft
     const v = draft ?? (await this.resolveSource(true))
     const id = this.ids.get(doc)
@@ -570,6 +562,53 @@ export class ManualEditor {
           throw Error(t('stale'))
       } else version = 1
     }
+    return { drawingId: v.drawingId, version }
+  }
+  async conversationSnapshot() {
+    const doc = this.manager.curDocument,
+      key = this.quoteKey()
+    if (this.quote.cache?.doc === doc && this.quote.cache.key === key)
+      return this.quote.cache
+    const { drawingId, version } = await this.referenceVersion(doc)
+    if (
+      doc !== this.manager.curDocument ||
+      key !== this.quoteKey() ||
+      doc.database.transactionManager.hasTransaction()
+    )
+      throw Error(t('stale'))
+    const bytes = this.exportBytes(doc),
+      snapshotId = newRevision()
+    if (bytes.byteLength > acapMaxSnapshotBytes) throw Error(t('snapshotLimit'))
+    const fingerprint = await acapDrawingDigest(bytes)
+    const data = await (
+      await request('../tasks', {
+        sessionId: this.sessionId,
+        drawingId,
+        baselineVersion: version,
+        readOnly: true,
+        snapshotId,
+        draftRevision: snapshotId,
+        snapshotBytes: toBase64(bytes),
+        refs: []
+      })
+    ).json()
+    if (doc !== this.manager.curDocument || key !== this.quoteKey())
+      throw Error(t('stale'))
+    if (!this.state.draft) this.state.version = version
+    return (this.quote.cache = {
+      readOnly: true,
+      doc,
+      key,
+      taskId: data.task.taskId as string,
+      fingerprint,
+      drawingId,
+      version
+    })
+  }
+  async readReference(selection: unknown) {
+    this.quote.cache = undefined
+    const doc = this.manager.curDocument
+    const { drawingId, version } = await this.referenceVersion(doc)
     if (
       this.manager.curDocument !== doc ||
       this.state.command ||
@@ -582,7 +621,7 @@ export class ManualEditor {
     const data = await (
       await request('../tasks', {
         sessionId: this.sessionId,
-        drawingId: v.drawingId,
+        drawingId,
         baselineVersion: version,
         readOnly: true,
         snapshotId,
@@ -593,11 +632,14 @@ export class ManualEditor {
     ).json()
     return {
       taskId: data.task.taskId as string,
-      drawingId: v.drawingId,
+      drawingId,
       version
     }
   }
-  async share() {
+  async share(
+    scope: 'selection' | 'whole' | 'quote' = 'selection',
+    onQuoteSnapshot?: (previousKey: string) => void
+  ) {
     const s = this.state
     if (
       this.blocked ||
@@ -608,17 +650,20 @@ export class ManualEditor {
     )
       throw Error(t('stale'))
     const doc = this.manager.curDocument
-    const ids = [...this.manager.curView.selectionSet.ids]
+    const ids =
+      scope === 'quote' ? [] : [...this.manager.curView.selectionSet.ids]
     if (
-      ids.length > MAX_OBJECT_IDS ||
+      (scope === 'selection' && ids.length > MAX_OBJECT_IDS) ||
       this.manager.curView.activeLayoutBtrId !==
         this.manager.curView.modelSpaceBtrId
     )
       throw Error(t('stale'))
-    if (!s.draft) await this.enter(false)
-    const draft = s.draft!
+    if (!s.draft) await this.enter(false, true)
+    const draft = s.draft
     if (
+      !draft ||
       draft.doc !== doc ||
+      this.manager.curDocument !== doc ||
       this.blocked ||
       doc.database.transactionManager.hasTransaction()
     )
@@ -639,7 +684,7 @@ export class ManualEditor {
       const bytes = cached?.bytes ?? this.exportBytes(doc)
       if (bytes.byteLength > acapMaxSnapshotBytes)
         throw Error(t('snapshotLimit'))
-      const hash = cached?.hash ?? (await digest(bytes))
+      const hash = cached?.hash ?? (await acapDrawingDigest(bytes))
       const matches = () =>
         !this.blocked &&
         this.manager.curDocument === doc &&
@@ -660,7 +705,9 @@ export class ManualEditor {
       }
       if (!matches() || previous !== s.snapshotId) throw Error(t('stale'))
       s.backupFailed = false
+      const previousKey = this.quoteKey()
       s.snapshotId = rev
+      onQuoteSnapshot?.(previousKey)
       this.tracked = true
       this.backupId = rev
       this.cachedBackup = { doc: new WeakRef(doc), revision: rev, bytes, hash }
@@ -671,7 +718,9 @@ export class ManualEditor {
         throw Error(t('stale'))
       s.status = ''
       return {
-        ...(ids.length ? { kind: 'entities', objectIds: ids } : {}),
+        ...(scope === 'selection' && ids.length
+          ? { kind: 'entities', objectIds: ids }
+          : {}),
         snapshotBytes: toBase64(bytes),
         snapshotId: rev,
         draftRevision: rev,
@@ -707,7 +756,7 @@ export class ManualEditor {
       snapshotId === s.snapshotId
     try {
       const bytes = this.exportBytes(doc)
-      const hash = await digest(bytes)
+      const hash = await acapDrawingDigest(bytes)
       if (!current()) return false
       const receipt = s.pendingReceipt
       if (receipt) receipt.hash = hash
@@ -788,7 +837,7 @@ export class ManualEditor {
       return
     }
     if (
-      (point.hash && (await digest(point.bytes)) !== point.hash) ||
+      (point.hash && (await acapDrawingDigest(point.bytes)) !== point.hash) ||
       (point.receipt &&
         (point.receipt.hash !== point.hash ||
           point.receipt.revision !== point.snapshotId))
@@ -849,7 +898,10 @@ export class ManualEditor {
     const id = this.ids.get(this.manager.curDocument)
     if (!this.state.draft) {
       this.state.title = id ? (this.sources.get(id)?.name ?? '') : ''
-      this.state.version = Number(id?.match(/^version:[^:]+:(\d+)$/)?.[1] ?? 1)
+      this.state.version = Number(
+        id?.match(/^version:[^:]+:(\d+)$/)?.[1] ??
+          (id && this.sources.get(id)?.path ? 0 : 1)
+      )
     }
   }
   async run(fn: () => Promise<void> | void) {
@@ -865,7 +917,8 @@ export class ManualEditor {
     }
   }
   private async resolveSource(readOnly = false): Promise<Version> {
-    const id = this.ids.get(this.manager.curDocument)!
+    const doc = this.manager.curDocument
+    const id = this.ids.get(doc)!
     const source = this.sources.get(id)!
     const known = /^version:(d-[a-f0-9]{20}):(\d+)$/.exec(id)
     if (known)
@@ -874,16 +927,23 @@ export class ManualEditor {
         version: Number(known[2]),
         name: source.name
       }
+    const sourceHash =
+      readOnly && source.path ? await this.fingerprints.get(doc) : undefined
     const result = await (
       await request('../drawings/manual-start', {
         readOnly,
+        sourceHash,
         sessionId: this.sessionId,
         name: source.name,
-        verifyContent: this.fingerprints.has(this.manager.curDocument),
+        verifyContent: this.fingerprints.has(doc),
         source: source.path ? { path: source.path } : { attachmentId: id }
       })
     ).json()
-    if (result.currentVersion === result.version && result.version)
+    if (
+      result.version &&
+      (result.currentVersion === result.version ||
+        (sourceHash && result.sha256 === sourceHash))
+    )
       return result
     // 兼容仍固定返回 V1 的旧宿主，读取实际版本及其文件格式。
     const { drawing } = await (
@@ -964,7 +1024,7 @@ export class ManualEditor {
     this.setEditing(false)
     this.backup()
   }
-  async enter(editing = true) {
+  async enter(editing = true, keepView = false) {
     if (this.blocked && !this.recovering) throw Error(t('stale'))
     if (this.state.draft) {
       this.setEditing(editing)
@@ -972,9 +1032,10 @@ export class ManualEditor {
     }
     const original = this.manager.curDocument
     const v = await this.resolveSource()
+    if (this.manager.curDocument !== original) throw Error(t('stale'))
     const id = this.ids.get(original)!
     const source = this.sources.get(id)!
-    await this.manager.commandManager.cancelActive()
+    if (!keepView) await this.manager.commandManager.cancelActive()
     const tm = original.database.transactionManager
     const matches =
       id === 'version:' + v.drawingId + ':' + v.version ||
@@ -989,19 +1050,24 @@ export class ManualEditor {
       !tm.canUndo() &&
       !tm.canRedo()
     if (!reuse) {
+      if (keepView) throw Error(t('stale'))
       const bytes = await (await request(this.fileUrl(v))).arrayBuffer()
+      const fingerprint = acapDrawingDigest(new Uint8Array(bytes)).catch(
+        () => undefined
+      )
       const options = await this.manager.resolveOpenDocumentDefaults()
       if (this.manager.curDocument !== original) return
       if (
-        !(await this.manager.openDocument(v.name, bytes, {
+        !(await acapOpenDrawing(this.manager, v.name, bytes, {
           ...options,
           mode: editing ? AcEdOpenMode.Write : AcEdOpenMode.Review
         }))
       )
         throw Error(t('failed'))
+      this.quoteSources.set(this.manager.curDocument, fingerprint)
     }
     const doc = this.manager.curDocument
-    this.manager.curView.selectionSet.clear()
+    if (!keepView) this.manager.curView.selectionSet.clear()
     const draft = {
       ...v,
       doc,
@@ -1021,7 +1087,7 @@ export class ManualEditor {
     this.token = undefined
     this.bind(draft)
     await this.refreshLock()
-    this.setEditing(editing && !this.blocked)
+    if (!keepView) this.setEditing(editing && !this.blocked)
   }
   private bind(draft: Draft) {
     const { doc } = draft
@@ -1096,7 +1162,7 @@ export class ManualEditor {
         this.mutated
       )
         return
-      this.quoteCache = undefined
+      this.quote.cache = undefined
       this.mutated = true
     }
     // An outer undo mark can emit many entity events. Only publish once the
@@ -1198,7 +1264,7 @@ export class ManualEditor {
       throw Error(t('failed'))
     const options = await this.manager.resolveOpenDocumentDefaults()
     if (
-      !(await this.manager.openDocument(name, bytes, {
+      !(await acapOpenDrawing(this.manager, name, bytes, {
         ...options,
         mode: ai ? AcEdOpenMode.Write : AcEdOpenMode.Review
       }))
@@ -1422,9 +1488,8 @@ export class ManualEditor {
         this.state.draft.doc.database.transactionManager.hasTransaction()
       )
         return false
-      this.detach?.()
-      this.state.draft.doc.switchEditingMode(AcEdOpenMode.Review)
-      this.reset()
+      // Keep the backed-up draft intact until the destination has rendered.
+      // If navigation fails, the same document and history remain editable.
       return true
     }
     if (!this.state.draft) return true
@@ -1446,6 +1511,19 @@ export class ManualEditor {
     })
     return !this.state.draft
   }
+  async finishNavigation() {
+    const s = this.state
+    const draft = s.draft
+    if (!draft || this.manager.curDocument === draft.doc) return
+    this.detach?.()
+    this.detach = undefined
+    // The attachment ID belongs to the saved drawing. Reusing a mutable
+    // session under that ID would make "discard recovery" show its edits.
+    if (s.dirty || s.operations.length) this.retained.add(draft.doc)
+    else draft.doc.switchEditingMode(AcEdOpenMode.Review)
+    this.reset()
+    await this.releaseRetained()
+  }
   private async clearHistory() {
     this.state.draft!.doc.database.transactionManager.clearUndoStack()
     getSessionUndo().clear()
@@ -1457,10 +1535,16 @@ export class ManualEditor {
     this.mutated = false
     this.token = undefined
     acapNotifyUndoStackChanged()
+    await this.releaseRetained()
+  }
+  private async releaseRetained() {
     for (const old of this.retained) await this.manager.closeDocument(old)
     this.retained.clear()
   }
   private reset() {
+    this.cachedBackup = undefined
+    this.quote.cache = undefined
+    this.token = undefined
     this.tracked = false
     this.confirmed = undefined
     this.backupId = undefined
@@ -1495,16 +1579,19 @@ export class ManualEditor {
       if (doc.database.tables.layerTable.getAt(draft.baselineLayer))
         doc.database.clayer = draft.baselineLayer
     } else {
-      const response = await request(this.fileUrl(draft))
+      const bytes = await (await request(this.fileUrl(draft))).arrayBuffer()
+      const fingerprint = acapDrawingDigest(new Uint8Array(bytes)).catch(
+        () => undefined
+      )
       const options = await this.manager.resolveOpenDocumentDefaults()
       if (
-        !(await this.manager.openDocument(
-          draft.name,
-          await response.arrayBuffer(),
-          { ...options, mode: AcEdOpenMode.Review }
-        ))
+        !(await acapOpenDrawing(this.manager, draft.name, bytes, {
+          ...options,
+          mode: AcEdOpenMode.Review
+        }))
       )
         throw Error(t('failed'))
+      this.quoteSources.set(this.manager.curDocument, fingerprint)
       this.changed(this.manager.curDocument, draft, doc)
     }
     this.detach?.()
@@ -1549,7 +1636,7 @@ export class ManualEditor {
       d.version === version
     if (this.token?.key !== key) {
       const bytes = this.exportBytes(doc)
-      const hash = await digest(bytes)
+      const hash = await acapDrawingDigest(bytes)
       if (!sameDoc() || this.state.snapshotId !== revision || this.blocked)
         throw Error(t('stale'))
       this.token = { key, id: newRevision(), hash, bytes }
@@ -1589,6 +1676,7 @@ export class ManualEditor {
         this.state.version = data.version
         this.state.title = data.name
         this.savedPosition = position
+        this.quoteSources.set(doc, Promise.resolve(token.hash))
         this.changed(doc, data)
       }
       this.state.dirty = true
@@ -1603,7 +1691,8 @@ export class ManualEditor {
       const options = await this.manager.resolveOpenDocumentDefaults()
       if (!unchanged()) throw Error(t('stale'))
       if (
-        !(await this.manager.openDocument(
+        !(await acapOpenDrawing(
+          this.manager,
           data.name,
           new Uint8Array(bytes).buffer,
           {
@@ -1636,6 +1725,8 @@ export class ManualEditor {
     })
     this.tracked = false
     this.hash = undefined
+    // Saving in place keeps the same CAD document but replaces its source bytes.
+    this.quoteSources.set(d.doc, Promise.resolve(token.hash))
     this.changed(d.doc, data)
     await this.clearHistory()
     await this.recovery.clear(oldBase)

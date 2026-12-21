@@ -1,8 +1,10 @@
 /** 在 DSH 插槽与草稿接口的边界验证 CAD 引用的传递。 */
 import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers'
 import { runInNewContext } from 'node:vm'
 
 test('sidebar preserves attachment identity and reads workspace references without sending', async () => {
@@ -346,11 +348,17 @@ test('sidebar preserves attachment identity and reads workspace references witho
       type: 'cad.quote',
       attachmentId: contentId,
       quoteId: 'a',
+      version: 2,
+      readOnly: true,
+      fingerprint: 'one',
       taskId: 't-123456789abc',
       pointWcs: [12, 34],
       hit: { objectId: '1A', type: 'LINE', layer: '0' }
     }
     receive(point)
+    assert.match(quotes.at(-1).summary.label, /V2.*quoteReadOnly/)
+    receive({ ...point, quoteId: 'foreign', fingerprint: 'two' })
+    assert.equal(frameMessages.at(-1).type, 'cad.quote-conflict')
     const first = quotes.at(-1).text
     assert.equal(JSON.parse(first).hit.objectId, '1A')
     receive({

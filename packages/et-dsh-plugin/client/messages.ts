@@ -1,5 +1,6 @@
 export const acuiMessages: Record<string, Record<string, string>> = {
   zh: {
+    quoteReadOnly: '只读引用',
     wholeDrawing: '整张图纸',
     moveDelta: '位移',
     op_add: '新增',
@@ -85,6 +86,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '关闭预览'
   },
   en: {
+    quoteReadOnly: 'Read-only reference',
     wholeDrawing: 'Entire drawing',
     moveDelta: 'Displacement',
     op_add: 'Add',
@@ -174,6 +176,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Close preview'
   },
   ja: {
+    quoteReadOnly: '読み取り専用の参照',
     wholeDrawing: '図面全体',
     moveDelta: '移動量',
     op_add: '追加',
@@ -262,6 +265,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'プレビューを閉じる'
   },
   ko: {
+    quoteReadOnly: '읽기 전용 참조',
     wholeDrawing: '전체 도면',
     moveDelta: '변위',
     op_add: '추가',
@@ -349,6 +353,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '미리 보기 닫기'
   },
   tr: {
+    quoteReadOnly: 'Salt okunur referans',
     wholeDrawing: 'Çizimin tamamı',
     moveDelta: 'Yer değiştirme',
     op_add: 'Ekle',
@@ -438,6 +443,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Önizlemeyi kapat'
   },
   cs: {
+    quoteReadOnly: 'Odkaz jen pro čtení',
     wholeDrawing: 'Celý výkres',
     moveDelta: 'Posunutí',
     op_add: 'Přidat',
@@ -527,6 +533,7 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Zavřít náhled'
   },
   ar: {
+    quoteReadOnly: 'مرجع للقراءة فقط',
     wholeDrawing: 'الرسم بالكامل',
     moveDelta: 'الإزاحة',
     op_add: 'إضافة',

@@ -5,6 +5,7 @@ import { AcApWorker } from './compute.js'
 import { acapMaxSnapshotBytes } from './limits.js'
 import { acapQuotes } from './quotes.js'
 import { defineTool } from './sdk.js'
+import { acapSplitPlan, acapSplitSnapshot } from './split.js'
 import {
   conflict,
   dataDir,
@@ -74,7 +75,7 @@ const tools: Record<string, [string, Body]> = {
     {}
   ],
   query: [
-    'Page through CAD model space geometry. bboxWcs is [xmin,ymin,xmax,ymax].',
+    'Page through CAD model space geometry. bboxWcs is [xmin,ymin,xmax,ymax]. When partial is true, report unlocatedCount separately and do not claim complete counts. Never infer coordinates for boundsUnavailable items.',
     {
       objectIds,
       type: { type: 'string' },
@@ -100,6 +101,15 @@ const tools: Record<string, [string, Body]> = {
   validate: [
     'Simulate proposed changes on an isolated copy and inspect differences before proposing.',
     { changes, units }
+  ],
+  split: [
+    'Extract DXF from the current verified CAD snapshot with the bundled dxf-subdrawing-splitter skill. For a quoted area use mode rectangle and its quoteId. For whole drawing use analyze first, then keyword only after user confirmation. Never pass file paths. Returns workspace-relative outputs.',
+    {
+      mode: { type: 'string', required: true },
+      quoteId: { type: 'string' },
+      keyword: { type: 'string' },
+      maxDim: { type: 'number' }
+    }
   ],
   propose_changes: [
     'Main agent only. Request approval and submit a validated proposal for designer review. Report pending confirmation, never claim applied or saved.',
@@ -162,11 +172,12 @@ function references(content: unknown) {
         }
       }
     }
-  return { ids: [...(ids.size ? ids : reads)], readOnly: !ids.size }
+  return { ids: [...new Set([...ids, ...reads])], readOnly: !ids.size }
 }
 
 /** Coordinates turn ownership and short review leases within one Host. */
 export class AcApTurns {
+  private splitting = false
   private turns = new Map<string, Turn>()
   private locks = new Map<string, Turn>()
   private claims = new Map<string, { expires: number; digest: string }>()
@@ -232,6 +243,61 @@ export class AcApTurns {
           const workspace = await this.verifyAccess(t)
           if (child && (await workspaceOf(ctx, session.id)) !== t.workspace)
             throw forbidden()
+          if (name === 'split') {
+            if (child) throw forbidden()
+            const plan = acapSplitPlan(args, t.quotes ?? [])
+            const writing = plan.mode !== 'analyze'
+            const check = async () => {
+              const scope = await authorize(ctx, t.peer, session.id, writing)
+              if (scope.workspaceId !== workspace || !scope.workspaceRoot)
+                throw forbidden()
+              await this.check(t.taskId!, session.id)
+              return scope.workspaceRoot
+            }
+            return inWorkspace(workspace, async () => {
+              const task = await this.check(t.taskId!, session.id)
+              const root = await check()
+              if (
+                writing &&
+                (await ctx.get?.('approval')?.request({
+                  agent,
+                  toolName: 'et_cad_split',
+                  callId: exec.callId,
+                  signal,
+                  reason: JSON.stringify({
+                    drawing: task.name,
+                    version: task.baselineVersion,
+                    mode: plan.mode,
+                    bbox: plan.box,
+                    keyword: args.keyword,
+                    output: 'cad-split-*/'
+                  })
+                })) !== 'allowed-once'
+              )
+                throw forbidden()
+              if ((await check()) !== root) throw forbidden()
+              signal.throwIfAborted()
+              if (this.splitting) throw Error('A CAD split is already running')
+              this.splitting = true
+              try {
+                return await acapSplitSnapshot(
+                  plan,
+                  {
+                    taskId: task.taskId,
+                    drawingId: task.drawingId,
+                    baselineVersion: task.baselineVersion,
+                    fingerprint: task.snapshotHash!
+                  },
+                  await acapTaskSnapshot(task.taskId, session.id),
+                  signal,
+                  check,
+                  t.worker
+                )
+              } finally {
+                this.splitting = false
+              }
+            })
+          }
           if (name === 'propose_changes') {
             if (t.readOnly) {
               await this.verifyAccess(t, true)
@@ -298,6 +364,16 @@ export class AcApTurns {
             if (name === 'get_context')
               return {
                 ...(result as object),
+                drawingId: task.drawingId,
+                baselineVersion: task.baselineVersion,
+                fingerprint: task.snapshotHash,
+                rectangles: t.quotes
+                  ?.filter(q => q.bboxWcs)
+                  .map(q => ({
+                    quoteId: q.quoteId,
+                    number: q.number,
+                    bboxWcs: q.bboxWcs
+                  })),
                 canPropose:
                   !child &&
                   !task.readOnly &&

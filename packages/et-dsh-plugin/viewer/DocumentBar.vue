@@ -3,6 +3,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
+import { openMissingResourcesPalette } from '../../cad-editor/src/composable/openMissingResourcesPalette'
+import { useMissedData } from '../../cad-editor/src/composable/useMissedData'
 import { acapValidDrawingName } from '../host/drawing-name.ts'
 import HistoryDrawer from './HistoryDrawer.vue'
 import { acuiManualText as t, acuiWorkspaceText as w } from './locale.ts'
@@ -15,6 +17,10 @@ const { editor, quoting } = defineProps<{
 const emit = defineEmits<{ toggleQuote: [] }>()
 const s = editor.state
 const { locale } = useI18n()
+const { fonts } = useMissedData()
+const missingHint = computed(() =>
+  [t('fontCheck'), ...Array.from(fonts.keys()).slice(0, 8)].join(' ')
+)
 const root = ref<HTMLElement>()
 const field = ref<{ focus(): void; select(): void }>()
 const width = ref(innerWidth)
@@ -89,14 +95,17 @@ function save(finish = false) {
 async function panel(name: string) {
   if (document.fullscreenElement) await document.exitFullscreen()
   window.parent.postMessage(
-    { type: 'cad.panel', name, ...(name === 'ai' ? await editor.share() : {}) },
+    {
+      type: 'cad.panel',
+      name,
+      ...(name === 'ai' ? await editor.share('whole') : {})
+    },
     location.origin
   )
 }
 const resize = new ResizeObserver(entries => {
   const rect = entries[0].contentRect
   if (width.value !== rect.width) width.value = rect.width
-  window.dispatchEvent(new Event('resize'))
 })
 function resized() {
   full.value = !!document.fullscreenElement
@@ -223,25 +232,22 @@ function extra(key: string) {
 <template>
   <section
     ref="root"
-    v-show="s.title && !s.reviewing"
+    v-show="(s.title || s.openingName) && !s.reviewing"
+    :inert="!!s.openingName"
     class="manual-toolbar"
     :lang="locale"
     :dir="locale === 'ar' ? 'rtl' : 'ltr'"
   >
-    <div class="et-doc-row">
+    <div v-if="s.openingName" class="et-doc-row">
+      <strong>{{ s.openingName }}</strong>
+    </div>
+    <div v-else class="et-doc-row">
       <template v-if="s.locked || s.sending">
         <strong>{{ t('working') }}</strong>
         <el-button v-if="s.own" @click="panel('stop')">{{
           t('stop')
         }}</el-button>
       </template>
-      <el-button
-        v-else-if="!showActions"
-        data-action="share"
-        :disabled="blocked"
-        @click="extra('ai')"
-        >{{ t('modify') }}</el-button
-      >
       <button
         v-if="!editing || s.locked"
         class="et-file-switch"
@@ -253,7 +259,39 @@ function extra(key: string) {
           <path d="M2 4l4 4 4-4" fill="currentColor" />
         </svg></button
       ><strong v-else :title="s.title">{{ s.title }}</strong
-      ><span class="et-version">{{ version(s.version) }}</span>
+      ><span v-if="s.version" class="et-version">{{ version(s.version) }}</span>
+      <el-button
+        v-if="fonts.size"
+        type="warning"
+        plain
+        data-action="missing-fonts"
+        :title="missingHint"
+        :aria-label="missingHint"
+        @click="openMissingResourcesPalette('font')"
+      >
+        <span v-if="width >= 680">{{
+          t('missingFonts') + ' · ' + fonts.size
+        }}</span>
+        <svg
+          v-else
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+        >
+          <path d="M8 1.5L15 14H1Z M8 6v4 m0 1v1.5" />
+        </svg>
+      </el-button>
+      <span
+        v-if="editor.readOnlyQuote && !editing"
+        class="et-state"
+        data-quote-readonly
+        :title="t('quoteReadOnlyHint')"
+        >{{ t('quoteReadOnly') }}</span
+      >
       <span
         v-if="editing || s.dirty"
         class="et-state"
@@ -297,47 +335,58 @@ function extra(key: string) {
             <path d="M2 2h9l3 3v9H2zM5 2v4h6V2M5 14V9h6v5" /></svg
           ><template v-else>{{ t('save') }}</template></el-button
         >
-        <el-dropdown trigger="click" :disabled="blocked" @command="extra">
-          <button class="et-icon" data-action="more" :aria-label="w('more')">
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-              <path d="M2 4h8L6 9z" fill="currentColor" />
-            </svg>
-          </button>
-          <template #dropdown
-            ><el-dropdown-menu>
-              <el-dropdown-item command="save" :disabled="!s.dirty">{{
-                t('save') + ' · Ctrl+S'
-              }}</el-dropdown-item>
-              <el-dropdown-item
-                v-if="editing"
-                data-action="save-finish"
-                command="save-finish"
-                :disabled="!s.dirty"
-                >{{ t('saveFinish') }}</el-dropdown-item
-              >
-              <el-dropdown-item command="copy" data-action="copy">{{
-                t('copy') + ' · Ctrl+Shift+S'
-              }}</el-dropdown-item>
-              <el-dropdown-item command="operations">{{
-                t('operations')
-              }}</el-dropdown-item
-              ><el-dropdown-item command="history">{{
-                w('history')
-              }}</el-dropdown-item>
-              <el-dropdown-item command="ai" data-action="share">{{
-                t('modify')
-              }}</el-dropdown-item>
-              <el-dropdown-item
-                v-if="s.dirty"
-                divided
-                command="discard"
-                data-action="discard"
-                >{{ t('discard') }}</el-dropdown-item
-              >
-            </el-dropdown-menu></template
-          ></el-dropdown
-        >
       </template>
+      <el-dropdown
+        v-if="showActions || (!s.locked && !s.sending)"
+        trigger="click"
+        :disabled="blocked"
+        @command="extra"
+      >
+        <button class="et-icon" data-action="more" :aria-label="w('more')">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M2 4h8L6 9z" fill="currentColor" />
+          </svg>
+        </button>
+        <template #dropdown
+          ><el-dropdown-menu>
+            <el-dropdown-item
+              v-if="showActions"
+              command="save"
+              :disabled="!s.dirty"
+              >{{ t('save') + ' · Ctrl+S' }}</el-dropdown-item
+            >
+            <el-dropdown-item
+              v-if="editing"
+              data-action="save-finish"
+              command="save-finish"
+              :disabled="!s.dirty"
+              >{{ t('saveFinish') }}</el-dropdown-item
+            >
+            <el-dropdown-item
+              v-if="showActions"
+              command="copy"
+              data-action="copy"
+              >{{ t('copy') + ' · Ctrl+Shift+S' }}</el-dropdown-item
+            >
+            <el-dropdown-item v-if="showActions" command="operations">{{
+              t('operations')
+            }}</el-dropdown-item
+            ><el-dropdown-item v-if="showActions" command="history">{{
+              w('history')
+            }}</el-dropdown-item>
+            <el-dropdown-item command="ai" data-action="share">{{
+              t('modifyWhole')
+            }}</el-dropdown-item>
+            <el-dropdown-item
+              v-if="s.dirty"
+              divided
+              command="discard"
+              data-action="discard"
+              >{{ t('discard') }}</el-dropdown-item
+            >
+          </el-dropdown-menu></template
+        ></el-dropdown
+      >
       <el-button
         v-if="editing"
         type="primary"
@@ -353,7 +402,9 @@ function extra(key: string) {
         :disabled="blocked"
         :loading="s.busy"
         @click="editor.run(() => editor.enter())"
-        >{{ t('edit') }}</el-button
+        >{{
+          editor.readOnlyQuote && !s.draft ? t('editLatest') : t('edit')
+        }}</el-button
       >
       <el-button
         data-action="quote"
@@ -623,6 +674,10 @@ function extra(key: string) {
   border-radius: 50%;
   background: currentColor;
   margin-inline-end: 5px;
+}
+[data-quote-readonly] {
+  white-space: nowrap;
+  color: var(--el-color-primary);
 }
 .et-state.dirty {
   color: #cf7813;

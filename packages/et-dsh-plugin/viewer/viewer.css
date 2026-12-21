@@ -15,6 +15,65 @@ body,
   flex: 1;
   min-height: 0;
 }
+/* Reserve a command row outside the drawing so bottom labels stay visible. */
+@media (min-height: 420px) {
+  #app
+    .ml-cad-container:has(> .ml-cli-container:not([style*='display: none'])) {
+    bottom: 40px;
+  }
+  #app .ml-cad-main {
+    background: var(--ml-ui-bg, var(--el-bg-color));
+  }
+  #app .ml-cli-container {
+    position: fixed !important;
+    bottom: 4px;
+  }
+  #app .ml-cad-layout:has(.ml-status-bar) .ml-cli-container {
+    bottom: calc(var(--ml-status-bar-height, 30px) + 4px);
+  }
+}
+/* Keep the floating controls out of the drawable viewport. */
+#app
+  .ml-cad-main:has(.ml-vertical-toolbar-host:not([hidden]))
+  .ml-cad-container {
+  right: 60px;
+}
+@media (max-width: 680px) {
+  #app .ml-ribbon__head-left {
+    min-width: 0;
+    gap: 2px;
+  }
+  #app .ml-ribbon-tabs {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #app .ml-ribbon-tab {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding-inline: 4px;
+  }
+  #app .ml-ribbon-language-switch {
+    display: none;
+  }
+  #app .ml-status-bar-right {
+    max-width: 70vw;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #app .ml-status-bar-current-pos {
+    min-width: 0;
+  }
+}
+.et-partial-drawing {
+  flex: none;
+  padding: 4px 12px;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+  color: #713800;
+  background: #fff0c2;
+}
 .et-confirm {
   max-width: calc(100vw - 24px);
   border-radius: 10px;

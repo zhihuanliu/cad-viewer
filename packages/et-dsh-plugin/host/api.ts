@@ -355,20 +355,46 @@ function apiRoutes(
             const head = current?.versions.find(
               v => v.version === current.currentVersion
             )
-            if (!head)
+            if (!current || !head)
               throw new VaultError('not-found', 'Drawing version not found')
             // A workspace path can be overwritten without changing its identity.
-            const file =
-              source?.path && body.verifyContent === true
-                ? await getVersionFile(drawing.drawingId, head.version)
-                : null
+            let version = head
+            let sha256: string | undefined
+            if (source?.path && body.verifyContent === true) {
+              // A vault save advances the head without overwriting the workspace
+              // file. Only read-only references may use an earlier matching version.
+              const expected =
+                body.readOnly === true ? decodeField(body.sourceHash) : ''
+              if (expected && !/^[a-f0-9]{64}$/.test(expected))
+                throw new VaultError('invalid', 'Invalid workspace file hash')
+              const candidates = expected
+                ? [head, ...current.versions.filter(v => v !== head)]
+                : [head]
+              for (const candidate of candidates) {
+                const file = await getVersionFile(
+                  drawing.drawingId,
+                  candidate.version
+                )
+                if (!file) continue
+                const hash = createHash('sha256')
+                  .update(file.bytes)
+                  .digest('hex')
+                if (expected && hash !== expected) continue
+                version = candidate
+                sha256 = hash
+                break
+              }
+              if (expected && !sha256)
+                throw new VaultError(
+                  'conflict',
+                  'Unknown workspace file version'
+                )
+            }
             return json(200, {
-              sha256: file
-                ? createHash('sha256').update(file.bytes).digest('hex')
-                : undefined,
+              sha256,
               drawingId: drawing.drawingId,
-              version: head.version,
-              name: head.fileName,
+              version: version.version,
+              name: version.fileName,
               currentVersion: head.version
             })
           }

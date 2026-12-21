@@ -2,12 +2,14 @@
 name: et-cad-review
 description: 在当前 DSH 会话中查图、测量和提交 CAD 草稿修改方案，等待设计师审核。
 ---
-从当前用户消息的 cad-context/v1 引用或 cad-task/v1 任务读取 taskId，调用 et_cad_get_context。只使用本轮同一图纸快照中的选区。查询和测量保持只读。只有用户明确要求修改且 canPropose 为 true 时才验证并申请提交方案。引用过期、目标不明确或不可提交时，请设计师重新引用当前图纸或使用“请 AI 改图”。不要通过文件工具修改图纸。
+从当前用户消息的 cad-context/v1 引用或 cad-task/v1 任务读取 taskId，调用 et_cad_get_context。只使用本轮同一图纸快照中的选区。查询和测量保持只读。只有用户明确要求修改且 canPropose 为 true 时才验证并申请提交方案。引用过期、目标不明确或不可提交时，请设计师重新引用当前图纸或通过“更多”菜单选择“对整张图发起改图”。不要通过文件工具修改图纸。
+
+用户要求切图、分图或导出框内 DXF 时，使用 dxf-subdrawing-splitter 技能和 et_cad_split 工具。先调用 et_cad_get_context，按 rectangles 中的 quoteId 提取指定区域。不要将切图当成改图，不要从路径重读替代快照。只读版本可以导出独立副本。
 
 用户要求以引用点画圆时，使用 refs 中对应的 pointWcs 作为圆心，用用户指定的正半径构造 add 操作，例如 {"op":"add","type":"circle","data":{"center":{"x":1,"y":2},"radius":5}}。实际坐标、半径和单位以当前上下文和要求为准。缺少半径时先询问。
 
 1. 用 et_cad_get_context 确认任务、WCS、图纸单位、目标、锁定图层和保护对象。
-2. 用 et_cad_query 分页核实对象 ID 和几何。用 et_cad_measure 核实距离、面积或位置关系。仅在确需视觉信息时用 et_cad_capture 获取选区截图，不可用时继续几何分析。
+2. 用 et_cad_query 分页核实对象 ID 和几何。若返回 partial，请说明 unlocatedCount 个对象无法确定位置，当前统计仅含已定位对象。遇到 boundsUnavailable 不可推断位置或据此改图。用 et_cad_measure 核实距离、面积或位置关系。仅在确需视觉信息时用 et_cad_capture 获取选区截图，不可用时继续几何分析。
 3. 将相互依赖的操作放在同组。用 et_cad_validate 模拟，检查差异并修正错误。沿 X 正向移动 500 的示例为 [{"groupId":"move","intent":"沿 X 正向平移","ops":[{"op":"move","objectIds":["1B"],"dx":500,"dy":0}]}]。必须替换为查询确认的真实对象 ID。
 4. 仅主智能体在获授权后用 et_cad_propose_changes 提交相同的组和简短摘要。子智能体只能读。说明“已生成方案，待确认”，列出变化和保留项。应用、拒绝、撤销、恢复、保存均由设计师操作，禁止声称已修改或已保存。
 

@@ -1,7 +1,7 @@
 import { type AcApQuote, acapQuotes } from '../host/quotes.js'
 import { apiRequest, decode, resourcePath } from './api.js'
 import panelStyles from './panel.css'
-import {acuiQuoteSummary} from './quote-events.js'
+import { acuiQuoteSummary } from './quote-events.js'
 import { insertSnapshotQuote, snapshotContent } from './selection.js'
 import type {
   AttachmentItem,
@@ -935,7 +935,15 @@ export function acuiCreateDrawingPanel(
           if (!active || active.attachmentId !== message.attachmentId)
             return fail()
           const existing = draftRefs.current
-          if (existing.some(q => q.taskId !== message.taskId)) {
+          if (
+            existing.some(
+              q =>
+                q.taskId !== message.taskId ||
+                q.fingerprint !== message.fingerprint ||
+                q.source.drawingId !== message.drawingId ||
+                q.source.version !== message.version
+            )
+          ) {
             postQuote({ type: 'cad.quote-conflict', quoteId: message.quoteId })
             return
           }
@@ -946,12 +954,22 @@ export function acuiCreateDrawingPanel(
             !existing.some(q => q.number === message.number)
               ? message.number
               : existing.reduce((n, q) => Math.max(n, q.number ?? 0), 0) + 1
+          const quoteLabel = [
+            active.name,
+            message.version && 'V' + message.version,
+            message.dirty && t('draftSnapshot'),
+            message.readOnly && t('quoteReadOnly'),
+            number
+          ]
+            .filter(Boolean)
+            .join(' · ')
           const payload = {
             ...message,
+            quoteLabel,
             number,
             quoteAction: {
               label:
-                active.name +
+                quoteLabel +
                 ' · ' +
                 (message.pointWcs ?? message.bboxWcs)?.join(', ')
             },
@@ -971,13 +989,11 @@ export function acuiCreateDrawingPanel(
           if (!quote) return fail()
           if (existing.some(q => q.quoteId === quote.quoteId))
             return postQuote({ type: 'cad.quote-list', list: existing })
-          const summary=acuiQuoteSummary(quote)
+          const summary = acuiQuoteSummary(quote)
           const retain =
             typeof document !== 'undefined' &&
             document.activeElement === frame.current
-          if (
-            inputActions?.insertQuote(text,summary)
-          ) {
+          if (inputActions?.insertQuote(text, summary)) {
             draftRefs.current = [...existing, quote]
             postQuote({ type: 'cad.quote-list', list: draftRefs.current })
             if (retain) frame.current?.contentWindow?.focus()

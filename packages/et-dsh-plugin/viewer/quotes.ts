@@ -1,6 +1,6 @@
 import type { AcApDocManager } from '@mlightcad/cad-simple-viewer'
 import { AcGeBox2d, AcGePoint2d } from '@mlightcad/data-model'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 import { acapBox, type AcApQuote } from '../host/quotes.ts'
 import { selectedObjectIds } from './context.ts'
@@ -29,6 +29,7 @@ export function acuiInstallQuotes(
   const overlay = document.createElement('canvas')
   overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:15'
   overlay.dataset.quoteOverlay = ''
+  overlay.hidden = true
   const actions = document.createElement('div')
   actions.className = 'et-quote-actions'
   actions.setAttribute('role', 'status')
@@ -42,7 +43,6 @@ export function acuiInstallQuotes(
     fadeEnd = 0,
     flashEnd = 0
   function refresh() {
-    lastPaint = ''
     actions.replaceChildren()
     for (const { pick, number, error } of pending.values()) {
       if (!error) continue
@@ -65,11 +65,20 @@ export function acuiInstallQuotes(
     }
     draw()
   }
-  function fail(id: string, conflict = false) {
+  function fail(id: string, conflict = false, reason?: unknown) {
     const item = pending.get(id)
     if (!item) return
     clearTimeout(item.timeout)
-    item.error = t(conflict ? 'quoteConflict' : 'failed')
+    item.error =
+      reason instanceof Error &&
+      [
+        t('sourceChanged'),
+        t('snapshotLimit'),
+        t('forbidden'),
+        t('stale')
+      ].includes(reason.message)
+        ? reason.message
+        : t(conflict ? 'quoteConflict' : 'failed')
     refresh()
   }
   const ctx = overlay.getContext('2d')!
@@ -77,13 +86,16 @@ export function acuiInstallQuotes(
     flash: AcApQuote | undefined,
     timer = 0,
     animation = 0
-  let start: Point | undefined,
+  let anchorWcs: Point | undefined,
+    start: Point | undefined,
     end: Point | undefined,
     pointer = -1
+  let capturedCanvas: HTMLCanvasElement | undefined
   let queue = Promise.resolve()
   let generation = 0
-  let lastPaint = ''
+  let listRevision = 0
   let owner = manager.curDocument
+  let preparing: typeof owner | undefined
   let key = editor.quoteKey()
   const mode = acuiQuoting
   function ready() {
@@ -94,15 +106,17 @@ export function acuiInstallQuotes(
       view.activeLayoutBtrId === view.modelSpaceBtrId &&
       !manager.commandManager.activeCommand &&
       !editor.blocked &&
-      !editor.state.busy &&
+      (!editor.state.busy || preparing === manager.curDocument) &&
       !editor.state.command
     )
   }
   function reset() {
-    start = end = undefined
-    if (pointer >= 0 && manager.curView.canvas.hasPointerCapture(pointer))
-      manager.curView.canvas.releasePointerCapture(pointer)
+    anchorWcs = start = end = undefined
+    if (capturedCanvas?.hasPointerCapture(pointer))
+      capturedCanvas.releasePointerCapture(pointer)
+    capturedCanvas = undefined
     pointer = -1
+    draw()
   }
   function exit() {
     reset()
@@ -124,22 +138,26 @@ export function acuiInstallQuotes(
       exit()
     }
   }
-  manager.events.documentActivated.addEventListener(changed)
-  async function toggle() {
+  let observedView = manager.curView
+  observedView.events.viewChanged.addEventListener(draw)
+  manager.events.documentActivated.addEventListener(() => {
+    if (observedView !== manager.curView) {
+      observedView.events.viewChanged.removeEventListener(draw)
+      observedView = manager.curView
+      observedView.events.viewChanged.addEventListener(draw)
+    }
+    changed()
+    draw()
+  })
+  watch([() => editor.quoteKey(), ready, () => t('quoteHint')], draw)
+  window.addEventListener('scroll', draw, true)
+  function toggle() {
     changed()
     if (mode.value) return exit()
     if (!ready()) {
       editor.state.status = t('stale')
       return
     }
-    const doc = manager.curDocument
-    try {
-      await editor.prepareQuote()
-    } catch {
-      // Preview-only sessions can still send a read-only reference.
-    }
-    changed()
-    if (doc !== manager.curDocument || !ready()) return
     mode.value = true
     sync()
     window.focus()
@@ -151,13 +169,9 @@ export function acuiInstallQuotes(
       animation = 0
       changed()
       if (mode.value && !ready()) exit()
-      const v = manager.curView,
-        r = v.canvas.getBoundingClientRect()
-      const a = v.worldToScreen({ x: 0, y: 0 }),
-        b = v.worldToScreen({ x: 1, y: 0 })
       const now = performance.now()
       if (now >= fadeEnd) fading = []
-      const fadingOut = fading.length > 0 || (!!flash && now > flashEnd - 300)
+      if (now >= flashEnd) flash = undefined
       const visible =
         mode.value ||
         marks.length ||
@@ -165,35 +179,13 @@ export function acuiInstallQuotes(
         hovered ||
         pending.size ||
         fading.length
-      const signature = [
-        hovered?.quoteId,
-        fading.length,
-        pending.size,
-        fadingOut ? now : 0,
-        r.x,
-        r.y,
-        r.width,
-        r.height,
-        a.x,
-        a.y,
-        b.x,
-        b.y,
-        mode.value,
-        flash?.quoteId,
-        start?.x,
-        end?.x,
-        end?.y,
-        v.activeLayoutBtrId,
-        t('quoteHint')
-      ].join('|')
-      if (signature === lastPaint && visible) {
-        animation = requestAnimationFrame(tick)
-        return
-      }
-      lastPaint = signature
+      if (!visible && overlay.hidden) return
+      overlay.hidden = !visible
       ctx.clearRect(0, 0, overlay.width, overlay.height)
       if (!visible) return
-      animation = requestAnimationFrame(tick)
+      if (fading.length || (flash && now >= flashEnd - 300)) draw()
+      const v = manager.curView
+      const r = v.canvas.getBoundingClientRect()
       if (v.activeLayoutBtrId !== v.modelSpaceBtrId) return
       actions.style.left = r.left + 12 + 'px'
       actions.style.bottom = innerHeight - r.bottom + 12 + 'px'
@@ -279,9 +271,9 @@ export function acuiInstallQuotes(
         paint(flash, '', '#ff8200')
         ctx.globalAlpha = 1
       }
-      if (start && end) {
+      if (anchorWcs && end) {
         ctx.setLineDash([6, 4])
-        paint({ bboxWcs: box(start, end) }, '', '#16865e')
+        paint({ bboxWcs: box(anchorWcs, end) }, '', '#16865e')
         ctx.setLineDash([])
       }
       if (mode.value) {
@@ -293,7 +285,8 @@ export function acuiInstallQuotes(
     }
     animation = requestAnimationFrame(tick)
   }
-  function box(a: Point, b: Point) {
+  function box(anchor: Point, b: Point) {
+    const a = manager.curView.worldToScreen(anchor)
     return acapBox(
       [a, b, { x: a.x, y: b.y }, { x: b.x, y: a.y }].map(p =>
         manager.curView.screenToWorld(p)
@@ -318,7 +311,21 @@ export function acuiInstallQuotes(
       .then(async () => {
         changed()
         if (epoch !== generation || !ready()) return fail(id)
-        const { taskId, fingerprint, drawingId, version } =
+        preparing = manager.curDocument
+        try {
+          await editor.prepareQuote(previousKey => {
+            // Recording this snapshot changes its ID without changing geometry.
+            if (owner === preparing && key === previousKey)
+              key = editor.quoteKey()
+          })
+        } catch {
+          // An older displayed version can still be quoted as a read-only snapshot.
+        } finally {
+          preparing = undefined
+        }
+        changed()
+        if (epoch !== generation || !ready()) return fail(id)
+        const { taskId, fingerprint, drawingId, version, readOnly } =
           await editor.conversationSnapshot()
         const sourceHash = editor.state.dirty
           ? undefined
@@ -335,6 +342,8 @@ export function acuiInstallQuotes(
           number,
           attachmentId,
           taskId,
+          readOnly,
+          dirty: editor.state.dirty,
           fingerprint,
           sourceHash,
           drawingId,
@@ -342,15 +351,21 @@ export function acuiInstallQuotes(
           units: manager.curDocument.database.insunits
         })
       })
-      .catch(() => fail(id))
+      .catch(error => fail(id, false, error))
   }
   function gesture(e: PointerEvent) {
     const view = manager.curView
     if (!mode.value || !e.isPrimary) return
     if (e.type === 'pointerdown') {
-      if (e.button !== 0 || e.target !== view.canvas || !ready()) return
+      if (
+        !view.isMouseSelectionGesture(e) ||
+        e.target !== view.canvas ||
+        !ready()
+      )
+        return
       pointer = e.pointerId
-      view.canvas.setPointerCapture(pointer)
+      capturedCanvas = view.canvas
+      capturedCanvas.setPointerCapture(pointer)
     }
     if (e.pointerId !== pointer) return
     e.stopImmediatePropagation()
@@ -358,15 +373,19 @@ export function acuiInstallQuotes(
     const pt = view.viewportToCanvas({ x: e.clientX, y: e.clientY })
     if (e.type === 'pointerdown') {
       start = pt
+      anchorWcs = view.screenToWorld(pt)
       return
     }
-    if (e.type === 'pointercancel' || !start) {
+    if (e.type === 'pointercancel' || !start || !anchorWcs) {
       reset()
       return
     }
     if (end || Math.hypot(pt.x - start.x, pt.y - start.y) > 5) end = pt
-    if (e.type !== 'pointerup') return
-    const a = start,
+    if (e.type !== 'pointerup') {
+      draw()
+      return
+    }
+    const a = anchorWcs,
       b = end
     reset()
     const quoteId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b =>
@@ -397,12 +416,25 @@ export function acuiInstallQuotes(
     'pointercancel'
   ] as const)
     window.addEventListener(name, gesture, true)
-  for (const name of ['mousedown', 'mouseup', 'click', 'dblclick'] as const)
+  for (const name of [
+    'mousedown',
+    'mouseup',
+    'click',
+    'auxclick',
+    'contextmenu',
+    'dblclick'
+  ] as const)
     window.addEventListener(
       name,
       e => {
-        if (mode.value && e.button === 0 && e.target === manager.curView.canvas)
+        if (
+          mode.value &&
+          manager.curView.isMouseSelectionGesture(e) &&
+          e.target === manager.curView.canvas
+        ) {
+          e.preventDefault()
           e.stopImmediatePropagation()
+        }
       },
       true
     )
@@ -417,7 +449,18 @@ export function acuiInstallQuotes(
     },
     true
   )
-  window.addEventListener('blur', reset)
+  // The host focuses the composer when accepting a previous quote, then
+  // immediately restores this frame. Preserve a captured drag across that hop.
+  window.addEventListener('blur', () => {
+    const anchor = start
+    if (!anchor) return
+    queueMicrotask(() => {
+      if (start === anchor && !document.hasFocus()) reset()
+    })
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) reset()
+  })
   window.addEventListener(
     'lostpointercapture',
     event => {
@@ -473,14 +516,13 @@ export function acuiInstallQuotes(
     flash = q
     flashEnd = performance.now() + 3000
     clearTimeout(timer)
-    timer = window.setTimeout(() => {
-      flash = undefined
-    }, 3000)
+    timer = window.setTimeout(draw, 2701)
     draw()
     return true
   }
   return {
     toggle,
+    invalidate: draw,
     locate,
     fail,
     async hover(q?: AcApQuote) {
@@ -495,8 +537,32 @@ export function acuiInstallQuotes(
         draw()
       }
     },
-    update(list: AcApQuote[], sent: boolean) {
+    async update(quotes: AcApQuote[], sent: boolean) {
       changed()
+      const revision = ++listRevision
+      const epoch = generation
+      const attachmentId = source()
+      let list = quotes.filter(
+        q => attachmentId && q.source?.attachmentId === attachmentId
+      )
+      const first = list[0]
+      if (first) {
+        list = list.filter(
+          q => q.taskId === first.taskId && q.fingerprint === first.fingerprint
+        )
+        if (
+          !editor.hasQuoteSnapshot(first) &&
+          !(await editor.matchesQuote(first).catch(() => false))
+        )
+          list = []
+        changed()
+        if (
+          revision !== listRevision ||
+          epoch !== generation ||
+          attachmentId !== source()
+        )
+          return
+      }
       for (const m of list) {
         clearTimeout(pending.get(m.quoteId)?.timeout)
         pending.delete(m.quoteId)

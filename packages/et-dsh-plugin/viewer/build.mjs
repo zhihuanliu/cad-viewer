@@ -3,10 +3,8 @@ import {
   copyFile,
   cp,
   glob,
-  lstat,
   mkdir,
   readFile,
-  rm,
   stat,
   writeFile
 } from 'node:fs/promises'
@@ -14,6 +12,8 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 
 import { build } from 'vite'
 
@@ -22,7 +22,6 @@ import {
   LIBREDWG_PARSER_WORKER_FILE,
   MTEXT_RENDERER_WORKER_FILE
 } from '../../../tools/worker-assets.mjs'
-import { readBundledSkills } from '../dist/package/host/skills.js'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const pluginRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -37,6 +36,7 @@ if (testBuild) {
   for (const file of [
     'index.js',
     'host',
+    'skills',
     'client.js',
     'viewer/draft-file.js'
   ]) {
@@ -139,11 +139,36 @@ const aliases = [
 
 await build({
   configFile: false,
+  define: { __ET_BROWSER_TEST__: testBuild },
   root,
   base: './',
   plugins: [
     vue(),
     svgLoader(),
+    {
+      name: 'et-dsh-text-pool',
+      enforce: 'pre',
+      buildEnd(error) {
+        if (
+          !error &&
+          ![...this.getModuleIds()].some(id =>
+            id
+              .replaceAll('\\', '/')
+              .endsWith('/viewer/AcTrPreviewTextRenderer.ts')
+          )
+        )
+          this.error('Preview text pool adapter was not resolved')
+      },
+      resolveId(id, importer) {
+        if (
+          id === '@mlightcad/mtext-renderer' &&
+          importer
+            ?.replaceAll('\\', '/')
+            .endsWith('/three-renderer/src/renderer/AcTrMTextRenderer.ts')
+        )
+          return join(root, 'AcTrPreviewTextRenderer.ts')
+      }
+    },
     {
       name: 'et-dsh-core-locale',
       transform(code, id) {
@@ -202,6 +227,14 @@ await Promise.all([
   )
 ])
 
+// The native DSH HTTP server has compression disabled by default.
+const compress = promisify(gzip)
+for await (const asset of glob('*.{wasm,js,css}', { cwd: assets })) {
+  const file = join(assets, asset)
+  if ((await stat(file)).size < 128 * 1024) continue
+  await writeFile(file + '.gz', await compress(await readFile(file)))
+}
+
 const manifest = JSON.parse(
   await readFile(join(pluginRoot, 'package.json'), 'utf8')
 )
@@ -215,15 +248,12 @@ for (const [name, file] of Object.entries(manifest.exports)) {
 // 安装目录与归档共享同一布局。Flash 看到 build 脚本会尝试重编译预构建包。
 delete manifest.scripts
 delete manifest.devDependencies
-readBundledSkills(join(pluginRoot, 'skills'))
-await rm(join(installRoot, 'skills'), { recursive: true, force: true })
 for await (const file of glob(
   [
     'cordis.patch.yml',
     'static/cad-data/**',
     'locale/*.json',
     'docs/*.md',
-    ...manifest.files.filter(file => file.startsWith('skills/')),
     'icon.svg'
   ],
   { cwd: pluginRoot }
@@ -234,12 +264,6 @@ for await (const file of glob(
   )
     continue
   const sourceFile = join(pluginRoot, file)
-  if (file.split(/[\\/]/)[0] === 'skills') {
-    for (const path of [dirname(sourceFile), sourceFile]) {
-      if ((await lstat(path)).isSymbolicLink())
-        throw new Error('Unsupported skill link: ' + path)
-    }
-  }
   if (!(await stat(sourceFile)).isFile()) continue
   const destination = join(installRoot, file)
   await mkdir(dirname(destination), { recursive: true })

@@ -9,6 +9,7 @@
  *    - /et-dsh/attachment/<sessionId>/<attachmentId> :附件字节流(经 ctx.attachments)。
  *    - /et-dsh/attachments/<sessionId>   :会话附件引用列表(供客户端侧栏渲染)。
  */
+import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { authorize, readScopedFile } from './host/access.js'
 import { registerApiRoutes } from './host/api.js'
 import { observeAttachments, readAttachmentIndex } from './host/attachments.js'
+import { acapSiteFonts } from './host/fonts.js'
 import { registerBundledSkills } from './host/skills.js'
 import { AcApTurns } from './host/turns.js'
 import type {
@@ -77,8 +79,15 @@ function methodOf(request: Request) {
   return (request.method ?? 'GET').toUpperCase()
 }
 
+// Keep validators only. Large WASM and font files need not stay in Host memory.
+const validators = new Map<string, { stamp: string; tag: string }>()
+
 /** 从查看器构建目录或 CAD 数据目录返回资源。 */
-async function serveStatic(request: Request, urlPath: string) {
+async function serveStatic(
+  request: Request,
+  urlPath: string,
+  siteFonts: ReturnType<typeof acapSiteFonts>
+) {
   const method = methodOf(request)
   if (method !== 'GET' && method !== 'HEAD') {
     return new Response('method not allowed', { status: 405 })
@@ -99,26 +108,93 @@ async function serveStatic(request: Request, urlPath: string) {
   if (decodedRel.includes('..') || decodedRel.includes('\\')) {
     return new Response('forbidden', { status: 403 })
   }
+  const local = await siteFonts(decodedRel)
+  if (local) {
+    return new Response(method === 'HEAD' ? null : new Uint8Array(local), {
+      headers: {
+        'Content-Type': contentTypeFor(decodedRel),
+        'Content-Length': String(local.length),
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff'
+      }
+    })
+  }
   const isCadData = decodedRel.startsWith('cad-data/')
   const filePath = isCadData
     ? join(CAD_DATA_ROOT, decodedRel.slice('cad-data/'.length))
     : join(VIEWER_ROOT, decodedRel)
   let info
+  let path = filePath
+  const compressible = /^assets\/[\w.-]+\.(?:js|css|wasm)$/.test(decodedRel)
+  const gzip =
+    compressible &&
+    request.headers
+      .get('accept-encoding')
+      ?.split(',')
+      .some(item => {
+        const [name, quality] = item
+          .trim()
+          .toLowerCase()
+          .split(/\s*;\s*q=/)
+        return name === 'gzip' && (quality === undefined || Number(quality) > 0)
+      })
   try {
-    info = await stat(filePath)
+    if (gzip && (await stat(filePath + '.gz').catch(() => null))?.isFile())
+      path += '.gz'
+    info = await stat(path)
     if (!info.isFile()) return new Response('not found', { status: 404 })
   } catch {
     return new Response('not found', { status: 404 })
   }
-  const body = method === 'HEAD' ? null : await readFile(filePath)
-  return new Response(body as unknown as BodyInit, {
-    status: 200,
-    headers: {
-      'Content-Type': contentTypeFor(filePath),
-      'Content-Length': String(info.size),
-      'Cache-Control': 'no-cache'
+  const hashed = /^assets\/[\w-]+-[\w-]{8}\.(?:js|css)$/.test(decodedRel)
+  const stamp = [
+    info.dev,
+    info.ino,
+    info.size,
+    info.mtimeMs,
+    info.ctimeMs
+  ].join(':')
+  let record = validators.get(path)
+  let body: Buffer | undefined
+  if (!record || record.stamp !== stamp) {
+    body = await readFile(path)
+    record = {
+      stamp,
+      tag: '"' + createHash('sha256').update(body).digest('hex') + '"'
     }
-  })
+    validators.set(path, record)
+  }
+  const headers = {
+    ETag: record.tag,
+    ...(compressible && { Vary: 'Accept-Encoding' }),
+    ...(path !== filePath && { 'Content-Encoding': 'gzip' }),
+    'Cache-Control': hashed
+      ? 'private, max-age=31536000, immutable'
+      : 'private, no-cache'
+  }
+  const match = request.headers.get('if-none-match')
+  if (
+    match
+      ?.split(',')
+      .some(
+        item =>
+          item.trim().replace(/^W\//, '') === record.tag || item.trim() === '*'
+      )
+  ) {
+    return new Response(null, { status: 304, headers })
+  }
+  if (method !== 'HEAD') body ??= await readFile(path)
+  return new Response(
+    method === 'HEAD' ? null : (body as unknown as BodyInit),
+    {
+      status: 200,
+      headers: {
+        ...headers,
+        'Content-Type': contentTypeFor(filePath),
+        'Content-Length': String(info.size)
+      }
+    }
+  )
 }
 
 function registerRoute(ctx: DshHostContext, route: ServerRouteRegistration) {
@@ -139,6 +215,7 @@ export function apply(ctx: DshHostContext) {
   const matchesPrefixSegment = (pathname: string, prefix: string) =>
     pathname === prefix || pathname.startsWith(prefix + '/')
 
+  const siteFonts = acapSiteFonts(CAD_DATA_ROOT)
   registerRoute(ctx, {
     kind: 'prefix',
     path: VIEWER_PREFIX,
@@ -147,7 +224,7 @@ export function apply(ctx: DshHostContext) {
       if (!matchesPrefixSegment(pathname, VIEWER_PREFIX)) {
         return new Response('not found', { status: 404 })
       }
-      return serveStatic(request, pathname)
+      return serveStatic(request, pathname, siteFonts)
     }
   })
 
@@ -204,8 +281,9 @@ export function apply(ctx: DshHostContext) {
           {
             status: 200,
             headers: {
+              'Cache-Control': 'no-store',
               'Content-Type': contentTypeFor(ref.name),
-              'Content-Length': String(ref.bytes ?? body.byteLength),
+              'Content-Length': String(body.byteLength),
               'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(ref.name)}`
             }
           }
@@ -241,7 +319,10 @@ export function apply(ctx: DshHostContext) {
         const list: FileAttachmentRef[] = await readAttachmentIndex(sessionId)
         return new Response(JSON.stringify(list), {
           status: 200,
-          headers: { 'Content-Type': 'application/json; charset=utf-8' }
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store'
+          }
         })
       } catch (error) {
         console.warn('[et-dsh] attachment index read failed', error)

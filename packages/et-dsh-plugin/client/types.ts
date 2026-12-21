@@ -45,6 +45,9 @@ export interface AttachmentItem extends Drawing {
 export interface CadMessage {
   task?: TaskRecord
   quoteId?: string
+  readOnly?: boolean
+  dirty?: boolean
+  fingerprint?: string
   number?: number
   reviewReady?: boolean
   taskId?: string

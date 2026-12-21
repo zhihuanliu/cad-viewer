@@ -8,6 +8,7 @@ import json
 import math
 import os
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from types import ModuleType
@@ -252,6 +253,13 @@ def _finish_manifest(manifest, output_files, output_directory, bounds=None):
     return manifest
 
 
+def _create_run_root(output_root: Path) -> Path:
+    # Concurrent CLI invocations may read exactly the same system clock tick.
+    output_root.mkdir(parents=True, exist_ok=True)
+    prefix = datetime.now().strftime("%Y%m%d_%H%M%S_%f_")
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=output_root))
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     input_dxf, separate_py, output_root = _normalize_inputs(args)
     encoding = source_encoding(input_dxf, args.input_encoding)
@@ -294,16 +302,13 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     if args.max_dim is not None:
         max_dim = float(args.max_dim)
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    run_root = output_root / timestamp
-    expected_output_dir = run_root / input_dxf.stem
-
     # ── BBOX 模式：局部切分 ─────────────────────────────────────
     if bbox is not None:
         xmin, ymin, xmax, ymax = bbox
         print(f"局部切分模式: bbox=({xmin}, {ymin}) ~ ({xmax}, {ymax})")
 
-        run_root.mkdir(parents=True, exist_ok=False)
+        run_root = _create_run_root(output_root)
+        expected_output_dir = run_root / input_dxf.stem
         kw = keyword_list if keyword_list else "Drawing Number"
         result = execution_module.separate_by_bbox(
             str(input_dxf), str(run_root),
@@ -351,7 +356,8 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         )
     print(f"全文检索找到 {text_match_count} 处关键字: {keyword!r}")
 
-    run_root.mkdir(parents=True, exist_ok=False)
+    run_root = _create_run_root(output_root)
+    expected_output_dir = run_root / input_dxf.stem
     execution_module.separate_design(
         str(input_dxf), str(run_root), max_dim=max_dim,
         keyword=keyword, input_encoding=encoding,

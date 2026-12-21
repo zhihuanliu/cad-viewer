@@ -1,6 +1,6 @@
 {
   "name": "@local/et-dsh-plugin",
-  "version": "1.8.9",
+  "version": "1.9.2",
   "private": true,
   "type": "module",
   "description": "Preview and edit CAD drawings, review agent proposals and manage versions in DSH.",
@@ -10,6 +10,7 @@
     "typecheck": "vue-tsc -p tsconfig.json",
     "pack:universal": "pnpm build && node scripts/pack-universal.mjs",
     "test": "pnpm build:host && node --test tests/*.test.mjs",
+    "test:preview": "pnpm build:host && node viewer/build.mjs --test && node tests/probe-dwg.mjs",
     "test:browser": "pnpm build:host && node viewer/build.mjs --test && node tests/preview.browser.mjs"
   },
   "exports": {
@@ -23,7 +24,8 @@
     "dist/package/client.js",
     "cordis.patch.yml",
     "dist/package/viewer/dist/**",
-    "dist/package/static/cad-data/**",
+    "dist/package/static/cad-data/fonts/**",
+    "dist/package/static/cad-data/templates/**",
     "locale/*.json",
     "docs/*.md",
     "dist/package/skills/*/SKILL.md",
@@ -51,7 +53,63 @@
   },
   "wanwu": {
     "runtime": "host",
-    "clientKind": "chat-sidebar"
+    "clientKind": "chat-sidebar",
+    "title": {
+      "zh": "二维 CAD 图纸智能体"
+    },
+    "capabilities": {
+      "tools": [
+        {
+          "name": "et_cad_get_context",
+          "access": "read",
+          "title": {
+            "zh": "读取图纸引用"
+          }
+        },
+        {
+          "name": "et_cad_query",
+          "access": "read",
+          "title": {
+            "zh": "查询图元"
+          }
+        },
+        {
+          "name": "et_cad_measure",
+          "access": "read",
+          "title": {
+            "zh": "测量几何"
+          }
+        },
+        {
+          "name": "et_cad_capture",
+          "access": "read",
+          "title": {
+            "zh": "查看选区"
+          }
+        },
+        {
+          "name": "et_cad_validate",
+          "access": "read",
+          "title": {
+            "zh": "校验改图方案"
+          }
+        },
+        {
+          "name": "et_cad_propose_changes",
+          "access": "write",
+          "title": {
+            "zh": "提交改图方案"
+          }
+        },
+        {
+          "name": "et_cad_split",
+          "access": "write",
+          "title": {
+            "zh": "切分图纸并保存子图"
+          }
+        }
+      ]
+    }
   },
   "devDependencies": {
     "@mlightcad/cad-editor": "workspace:*",

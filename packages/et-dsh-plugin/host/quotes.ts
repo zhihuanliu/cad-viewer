@@ -2,6 +2,7 @@
 export interface AcApQuote {
   type: 'cad-context/v1'
   quoteId: string
+  quoteLabel?: string
   number?: number
   taskId: string
   source: {
@@ -79,27 +80,34 @@ export function acapQuotes(text: string, session: string) {
  * Extract only complete JSON objects without treating braces in layer names as delimiters.
  * The sent-message parser stays line-oriented.
  */
-export function acapDraftText(input?:{draft?:string;quotes?:readonly {text:string}[]}){
- if(input?.quotes)return input.quotes.map(q=>q.text).join('\n')
- const raw=input?.draft??''
- if(!raw.includes('cad-context/v1'))return ''
- const objects:string[]=[]
- let at=0
- while((at=raw.indexOf('> {',at))!==-1){
- const start=at+2
- let depth=0,quoted=false
- for(at=start;at<raw.length;at++){
- const c=raw[at]
- if(c==='\n')break
- if(quoted&&c==='\\'){at++;continue}
- if(c==='"')quoted=!quoted
- if(quoted)continue
- if(c==='{')depth++
- if(c==='}'&&--depth===0){
- objects.push(raw.slice(start,++at))
- break
- }
- }
- }
- return objects.join('\n')
+export function acapDraftText(input?: {
+  draft?: string
+  quotes?: readonly { text: string }[]
+}) {
+  if (input?.quotes) return input.quotes.map(q => q.text).join('\n')
+  const raw = input?.draft ?? ''
+  if (!raw.includes('cad-context/v1')) return ''
+  const objects: string[] = []
+  let at = 0
+  while ((at = raw.indexOf('> {', at)) !== -1) {
+    const start = at + 2
+    let depth = 0,
+      quoted = false
+    for (at = start; at < raw.length; at++) {
+      const c = raw[at]
+      if (c === '\n') break
+      if (quoted && c === '\\') {
+        at++
+        continue
+      }
+      if (c === '"') quoted = !quoted
+      if (quoted) continue
+      if (c === '{') depth++
+      if (c === '}' && --depth === 0) {
+        objects.push(raw.slice(start, ++at))
+        break
+      }
+    }
+  }
+  return objects.join('\n')
 }

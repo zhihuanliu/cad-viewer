@@ -2,7 +2,7 @@ import time
 from collections import Counter
 
 import ezdxf
-from ezdxf import bbox
+from ezdxf import bbox, xref
 from ezdxf.addons.importer import Importer
 import os
 from typing import Optional, List, Tuple
@@ -30,12 +30,13 @@ def get_entity_bbox(entity: ezdxf.entities.DXFEntity) -> Optional[List[float]]:
     返回：
     bbox_array：实体的轴对齐外接矩形 (min_x, min_y, max_x, max_y) 或 None
     """
+    fallback = getattr(entity, "snapshot_bounds", None)
     try:
         ext = bbox.extents([entity])
     except Exception:
-        return None
+        return fallback
     if not ext.has_data:
-        return None
+        return fallback
     return [ext.extmin.x, ext.extmin.y, ext.extmax.x, ext.extmax.y]
 
 
@@ -654,7 +655,12 @@ def import_entities_in_bbox(
     entities_imported_count: 写入新文件的实体数
     is_register: 是否是注册表
     """
-    importer = Importer(source_doc, target_doc)
+    # Importer silently skips 3DSOLID and REGION, including members of
+    # equipment blocks. Load the selected dependency graph for ACIS drawings.
+    binary_bodies = source_doc.acdsdata.has_records
+    handles = set()
+    importer = None if binary_bodies else Importer(source_doc, target_doc)
+    target_doc.units = source_doc.units
     target_msp = target_doc.modelspace()
     is_register = False
 
@@ -672,6 +678,12 @@ def import_entities_in_bbox(
                     is_register = True
                 elif kind == 'INSERT' and has_full_text_in_block(entity, REGISTER_KEYWORDS):
                     is_register = True
+
+                if binary_bodies:
+                    handles.add(entity.dxf.handle)
+                    if crosses:
+                        diagnostics["retained_crossing"][kind] += 1
+                    continue
 
                 # Importer 只登记尺寸样式与箭头，尺寸自身的匿名几何块要显式复制。
                 dim_block = None
@@ -692,7 +704,14 @@ def import_entities_in_bbox(
         elif crosses:
             diagnostics["omitted_crossing"][kind] += 1
 
-    importer.finalize()
+    if binary_bodies:
+        loader = xref.Loader(source_doc, target_doc)
+        loader.load_modelspace(filter_fn=lambda entity: entity.dxf.handle in handles)
+        loader.execute()
+        if len(target_msp) != len(handles):
+            raise ValueError("Incomplete model-space copy")
+    else:
+        importer.finalize()
     return len(target_msp), is_register
 
 

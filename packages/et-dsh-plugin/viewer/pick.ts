@@ -88,6 +88,7 @@ export class CadPickConfirmation {
   private onCommandEnd: () => void
   private boundSync: () => void
   private refreshFrame = 0
+  private positionFrame = 0
   private anchor: { x: number; y: number } | undefined
   private dismissedKey: string | undefined
   /** 确认后宿主正在请求的上下文类型(宿主发回快照后清空选择)。 */
@@ -202,7 +203,19 @@ export class CadPickConfirmation {
     }
     view.editor.events.commandWillStart.addEventListener(this.onCommandStart)
     view.editor.events.commandEnded.addEventListener(this.onCommandEnd)
-    this.boundSync = () => this.sync()
+    // Pan/zoom changes coordinates, not the selection or translated labels.
+    this.boundSync = () => {
+      if (this.root.hidden || this.positionFrame) return
+      this.positionFrame = requestAnimationFrame(() => {
+        this.positionFrame = 0
+        if (this.root.hidden) return
+        const store = getMarkupStore()
+        const record = store.selectedId
+          ? store.get(store.selectedId)
+          : undefined
+        this.position(markupScreenBox(record, view))
+      })
+    }
     view.events.viewChanged.addEventListener(this.boundSync)
   }
 
@@ -228,6 +241,7 @@ export class CadPickConfirmation {
     )
     this.view.editor.events.commandEnded.removeEventListener(this.onCommandEnd)
     cancelAnimationFrame(this.refreshFrame)
+    cancelAnimationFrame(this.positionFrame)
     this.view.events.viewChanged.removeEventListener(this.boundSync)
     this.view.container.removeChild(this.root)
   }
@@ -384,7 +398,7 @@ export class CadPickConfirmation {
   }
 
   hide() {
-    this.root.hidden = true
+    if (!this.root.hidden) this.root.hidden = true
   }
 
   /**

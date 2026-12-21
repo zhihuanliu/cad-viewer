@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers'
+import { pathToFileURL } from 'node:url'
 
 import { AcDbDatabase, AcDbLine, AcDbText } from '@mlightcad/data-model'
 
-import { AcApWorker } from '../dist/package/host/compute.js'
-import { inWorkspace, registerDrawing } from '../dist/package/host/vault.js'
-import { apply } from '../dist/package/index.js'
 import { acapCommitProposal, exportDxfBytes } from '../viewer/changes.ts'
 import { callRoute, services } from './host-fixture.mjs'
+const installed = process.env.ET_TEST_PLUGIN_ROOT
+  ? pathToFileURL(join(process.env.ET_TEST_PLUGIN_ROOT, 'index.js'))
+  : new URL('../dist/package/index.js', import.meta.url)
+const { AcApWorker } = await import(new URL('./host/compute.js', installed))
+const { inWorkspace, registerDrawing } = await import(
+  new URL('./host/vault.js', installed)
+)
+const { apply } = await import(installed)
 const db = new AcDbDatabase()
 function line(y) {
   const e = new AcDbLine({ x: 0, y, z: 0 }, { x: 100, y, z: 0 })
@@ -93,7 +99,8 @@ async function trackedDrawing(t) {
       .reverse()
       .forEach(dispose => dispose())
   )
-  assert.equal(tools.size, 6)
+  assert.equal(tools.size, 7)
+  assert.ok(tools.has('et_cad_split'))
   const sessionId = session.id
   const { drawingId } = await inWorkspace(root, () =>
     registerDrawing({
@@ -127,6 +134,7 @@ async function trackedDrawing(t) {
     200
   )
   return {
+    root,
     routes,
     tools,
     handlers,
@@ -144,8 +152,87 @@ async function trackedDrawing(t) {
     }
   }
 }
+// An opt-in test for a loopback-only server. Only synthetic entities leave this process.
+async function askLocalModel(run, context) {
+  async function chat(body) {
+    const response = await fetch('http://127.0.0.1:49184/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(90000),
+      body: JSON.stringify({
+        model: 'cad-test',
+        temperature: 0,
+        max_tokens: 180,
+        ...body
+      })
+    })
+    assert.equal(response.status, 200)
+    return (await response.json()).choices[0].message
+  }
+  const measure = await run('measure', {
+    objectIds: [context.refs[0].selection.hit.id]
+  })
+  assert.equal(measure.length, 100)
+  const answer = await chat({
+    messages: [
+      {
+        role: 'user',
+        content:
+          '根据测量工具返回值 ' +
+          JSON.stringify({ length: measure.length }) +
+          '，所选线段的长度是多少？只输出数字，保留图纸单位，不转换。/no_think'
+      }
+    ]
+  })
+  assert.equal(Number(answer.content.trim()), measure.length)
+  const plan = await chat({
+    messages: [
+      {
+        role: 'user',
+        content:
+          '图纸有点引用 a。可切图的矩形范围如下 ' +
+          JSON.stringify(context.rectangles) +
+          '。请用工具把这个矩形框单独导出为 DXF，保留原图。/no_think'
+      }
+    ],
+    tools: [
+      {
+        type: 'function',
+        function: {
+          name: 'et_cad_split',
+          description: '把图纸中的指定矩形单独导出为 DXF',
+          parameters: {
+            type: 'object',
+            properties: {
+              mode: { type: 'string', enum: ['rectangle'] },
+              quoteId: { type: 'string', description: '矩形的引用 ID' }
+            },
+            required: ['mode', 'quoteId'],
+            additionalProperties: false
+          }
+        }
+      }
+    ]
+  })
+  assert.equal(plan.tool_calls?.length, 1, JSON.stringify(plan))
+  const call = plan.tool_calls[0].function
+  assert.equal(call.name, 'et_cad_split')
+  const args = JSON.parse(call.arguments)
+  assert.deepEqual(args, { mode: 'rectangle', quoteId: 'c' })
+  console.log(
+    'Local model measured',
+    answer.content.trim(),
+    'and requested',
+    call.name,
+    JSON.stringify(args)
+  )
+  return args
+}
 test('read-only CAD turn uses only the point and region still present at submit', async t => {
   const {
+    root,
+    setGrant,
     sessionId,
     session,
     handlers,
@@ -173,7 +260,7 @@ test('read-only CAD turn uses only the point and region still present at submit'
   }
   const text = [
     { quoteId: 'a', pointWcs: [1, 0], hit: { objectId: id } },
-    { quoteId: 'c', bboxWcs: [0, -1, 5, 2] }
+    { quoteId: 'c', bboxWcs: [-1, -1, 105, 2] }
   ]
     .map(q => '> ' + JSON.stringify({ ...base, ...q }))
     .join('\n\n')
@@ -195,6 +282,38 @@ test('read-only CAD turn uses only the point and region still present at submit'
     )
   const context = await run('get_context')
   assert.equal(context.refs.length, 2)
+  assert.equal(context.baselineVersion, 1)
+  assert.equal(context.canPropose, false)
+  const split =
+    process.env.ET_CAD_LOCAL_MODEL === '1'
+      ? await askLocalModel(run, context)
+      : { mode: 'rectangle', quoteId: 'c' }
+  await assert.rejects(run('split', { ...split, quoteId: 'a' }), /rectangle/)
+  await assert.rejects(run('split', { ...split, path: '/another/file' }))
+  setGrant('denied')
+  await assert.rejects(run('split', split))
+  setGrant('allowed-once')
+  if (process.env.ET_CAD_PYTHON) {
+    const runs = await Promise.allSettled([
+      run('split', split),
+      run('split', split)
+    ])
+    const success = runs.find(r => r.status === 'fulfilled')
+    const failure = runs.find(r => r.status === 'rejected')
+    assert.ok(success && failure)
+    assert.match(failure.reason.message, /already running/)
+    const result = success.value
+    assert.equal(result.output_count, 1)
+    assert.equal(result.preview_status, 'ok')
+    const manifest = JSON.parse(
+      await readFile(join(root, result.manifest), 'utf8')
+    )
+    assert.equal(manifest.fingerprint, task.snapshotHash)
+    assert.deepEqual(manifest.bbox, [-1, -1, 105, 2])
+    assert.ok((await readFile(join(root, result.files[0]))).length)
+    assert.ok((await readFile(join(root, result.previews[0]))).length)
+    assert.equal((await run('get_context')).canPropose, false)
+  }
   assert.equal(context.refs[0].selection.hit.id, id)
   assert.equal(
     (await run('query', { bboxWcs: context.refs[1].selection.bboxWcs })).total,

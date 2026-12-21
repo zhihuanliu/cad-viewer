@@ -794,7 +794,12 @@ try {
     'Preview must not edit the layer table'
   )
   await viewer.locator('.ml-tool-palette-action-close:visible').first().click()
-  assert.equal(await manualButton('ai').count(), 0)
+  assert.equal(await manualButton('share').count(), 0)
+  await manualButton('more').click()
+  await viewer
+    .getByText('Request edits to the whole drawing', { exact: true })
+    .waitFor()
+  await page.keyboard.press('Escape')
   await manualButton('edit').click()
   await native('line').waitFor()
   for (const label of [
@@ -1327,12 +1332,8 @@ try {
     const ctx = window.messages.findLast(
       m => m.type === 'cad.context-state' && m.drawingId
     )
-    if (
-      snapshot.kind !== 'entities' ||
-      !snapshot.objectIds?.length ||
-      snapshot.objectIds.length !== ctx.entityCount
-    )
-      throw Error('Shared task lost the selected entities')
+    if (snapshot.kind || snapshot.objectIds)
+      throw Error('Whole-drawing task unexpectedly included a selection')
     async function post(path, body) {
       const response = await fetch('/et-dsh/tasks' + path, {
         method: 'POST',
@@ -1610,8 +1611,19 @@ try {
   )
   await page.unroute('**/drawings/manual-start')
   // Use a separate drawing so the tracked quote draft cannot affect legacy candidates.
+  const densePath = join(root, 'quote.dxf')
+  const template = (await readFile(drawings[0].path, 'utf8')).replaceAll(
+    '\r\n',
+    '\n'
+  )
+  const lineEntity = /0\nLINE\n[\s\S]*?(?=\n0\nENDSEC)/.exec(template)[0]
+  await writeFile(
+    densePath,
+    template.replace(lineEntity, Array(201).fill(lineEntity).join('\n'))
+  )
   drawings.push({
     ...drawings[0],
+    path: densePath,
     attachmentId: 'quote-fixture',
     name: 'quote.dxf'
   })
@@ -1642,14 +1654,25 @@ try {
     const box = await canvas.boundingBox()
     assert.ok(box)
     const quoteButton = viewer.locator('[data-action=quote]')
+    await selectAllVisible()
+    await confirmBar.getByText('Select 200 objects or fewer.').waitFor()
+    const preparations = []
+    const trackPreparation = req => {
+      if (req.url().endsWith('/drawings/manual-start')) preparations.push(req)
+    }
+    page.on('request', trackPreparation)
     await quoteButton.click()
     await viewer.locator('[data-action=quote][aria-pressed=true]').waitFor()
+    assert.equal(
+      preparations.length,
+      0,
+      'entering quote mode must not start a draft'
+    )
+    page.off('request', trackPreparation)
+    assert.equal(await confirmBar.isVisible(), false)
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.click(box.x + 120, box.y + 96)
-    await page.mouse.move(box.x + 150, box.y + 160)
-    await page.mouse.down()
-    await page.mouse.move(box.x + 80, box.y + 90, { steps: 4 })
-    await page.mouse.up()
+    await selectAllVisible()
     await page.waitForFunction(
       () => window.messages.filter(m => m.type === 'cad.quote').length === 3,
       undefined,
@@ -1668,6 +1691,8 @@ try {
     assert.equal(quotes[1].hit, undefined)
     assert.equal(quotes[1].pointWcs.length, 2)
     assert.equal(quotes[2].bboxWcs.length, 4)
+    assert.equal(quotes[2].hit, undefined)
+    assert.equal(quotes[2].objectIds, undefined)
     assert.equal(quotes[0].taskId, quotes[2].taskId)
     assert.equal(quotes[0].taskId, quotes[1].taskId)
     await page.keyboard.press('Escape')
@@ -1697,7 +1722,15 @@ try {
     await page.waitForFunction(
       () => window.messages.filter(m => m.type === 'cad.quote').length === 4
     )
-    const list = quotes.map((q, i) => ({ ...q, number: i + 1 }))
+    const list = quotes.map((q, i) => ({
+      ...q,
+      number: i + 1,
+      source: {
+        attachmentId: q.attachmentId,
+        drawingId: q.drawingId,
+        version: q.version
+      }
+    }))
     await sendQuote({ type: 'cad.quote-list', list })
     const current = await opacity()
     assert.ok(current > 0)
@@ -1707,6 +1740,18 @@ try {
     assert.equal(await opacity(), current)
     await sendQuote({ type: 'cad.quote-list', list: list.slice(0, 2) })
     assert.equal(await opacity(), 0, 'explicit removal clears the rectangle')
+    await sendQuote({
+      type: 'cad.quote-list',
+      list: list.map(q => ({
+        ...q,
+        source: { ...q.source, attachmentId: 'other-drawing' }
+      }))
+    })
+    assert.equal(
+      await opacity(),
+      0,
+      'late draft updates cannot paint a different drawing'
+    )
     await sendQuote({ type: 'cad.quote-list', list })
     assert.ok((await opacity()) > 0)
     await sendQuote({ type: 'cad.quote-list', list: [], sent: true })
@@ -1718,6 +1763,52 @@ try {
           .getContext('2d')
           .getImageData(110, 130, 1, 1).data[3] === 0
     )
+    // Zoom at the opposite corner while dragging; the first corner stays on the drawing.
+    await quoteButton.click()
+    await page.mouse.move(box.x + 120, box.y + 96)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 320, box.y + 240, { steps: 4 })
+    // DSH focuses its composer on insertQuote, then the panel restores the
+    // frame. The previous point may finish uploading during this drag.
+    const blurred = await page.evaluate(() => {
+      const frame = document.querySelector('iframe')
+      const composer = document.createElement('textarea')
+      document.body.append(composer)
+      let lost = false
+      frame.contentWindow.addEventListener('blur', () => (lost = true), {
+        once: true
+      })
+      composer.focus()
+      frame.contentWindow.focus()
+      composer.remove()
+      return lost
+    })
+    assert.equal(blurred, true, 'the host must exercise a real frame blur')
+    await page.mouse.wheel(0, -240)
+    await canvas.evaluate(
+      () =>
+        new Promise(resolve =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))
+        )
+    )
+    await page.mouse.up()
+    await page.mouse.click(box.x + 120, box.y + 96)
+    await page.waitForFunction(
+      () => window.messages.filter(m => m.type === 'cad.quote').length === 6
+    )
+    const [zoomedBox, zoomedPoint] = await page.evaluate(() =>
+      window.messages.filter(m => m.type === 'cad.quote').slice(-2)
+    )
+    const [anchorX, anchorY] = quotes[1].pointWcs
+    assert.notDeepEqual(zoomedPoint.pointWcs, quotes[1].pointWcs)
+    assert.ok(Math.abs(zoomedBox.bboxWcs[0] - anchorX) < 1e-7)
+    assert.ok(Math.abs(zoomedBox.bboxWcs[3] - anchorY) < 1e-7)
+    await page.mouse.move(box.x + 80, box.y + 84)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 200, box.y + 144)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    assert.equal(await quoteButton.getAttribute('aria-pressed'), 'false')
     for (const [index, selected] of quotes.entries()) {
       await page.evaluate(
         q =>
@@ -1740,7 +1831,219 @@ try {
         index + 1
       )
     }
+    assert.equal(
+      await page.evaluate(
+        () => window.messages.filter(m => m.type === 'cad.quote').length
+      ),
+      6
+    )
   }
+  // A quoted, unsaved line must never become part of the saved preview.
+  const modelSize = () =>
+    canvas.evaluate(el => {
+      const db =
+        el.ownerDocument.defaultView.__etTestManager.curDocument.database
+      return [...db.tables.blockTable.modelSpace.newIterator()].length
+    })
+  const initialSize = await modelSize()
+  await manualButton('edit').click()
+  await line()
+  await manualButton('finish').click()
+  assert.equal(await modelSize(), initialSize + 1)
+  await viewer.locator('[data-action=quote]').click()
+  await selectAllVisible()
+  await page.waitForFunction(
+    () => window.messages.filter(m => m.type === 'cad.quote').length === 7
+  )
+  const navigate = async (
+    requestId,
+    attachmentId,
+    name,
+    expected = 'cad.opened'
+  ) => {
+    await page.evaluate(
+      message =>
+        document
+          .querySelector('iframe')
+          .contentWindow.postMessage(message, location.origin),
+      {
+        type: 'cad.open',
+        manualEditing: true,
+        requestId,
+        attachmentId,
+        name
+      }
+    )
+    await page.waitForFunction(
+      ([id, outcome]) =>
+        window.messages.some(m => m.requestId === id && m.type === outcome),
+      [requestId, expected]
+    )
+  }
+  await page.route('**/attachment/preview/unavailable', route =>
+    route.fulfill({ status: 503 })
+  )
+  await navigate(193, 'unavailable', 'missing.dxf', 'cad.open-failed')
+  assert.equal(await modelSize(), initialSize + 1)
+  assert.ok(await manualButton('save').isEnabled())
+  await navigate(194, 'dwg', 'patient-chairs.dwg')
+  await navigate(195, 'quote-fixture', 'quote.dxf')
+  await viewer.locator('.et-recover .el-button--primary').click()
+  await viewer.locator('.manual-toolbar [data-action=save]:enabled').waitFor()
+  assert.equal(
+    await modelSize(),
+    initialSize + 1,
+    'Recovery lost the quoted edit'
+  )
+  await navigate(196, 'dwg', 'patient-chairs.dwg')
+  await navigate(197, 'quote-fixture', 'quote.dxf')
+  await viewer
+    .locator('.et-recover .el-button:not(.el-button--primary)')
+    .click()
+  await viewer.locator('.et-recover').waitFor({ state: 'hidden' })
+  assert.equal(
+    await modelSize(),
+    initialSize,
+    'Discarded draft leaked into the original preview'
+  )
+  await manualButton('edit').click()
+  await line()
+  await manualButton('finish').click()
+  await manualButton('save').click()
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.manual-saved' && m.version === 2)
+  )
+  const saved = await page.evaluate(() =>
+    window.messages.findLast(m => m.type === 'cad.manual-saved')
+  )
+  const savedFile = await page.request.get(
+    origin +
+      '/et-dsh/drawings/' +
+      saved.drawingId +
+      '/versions/2?session=' +
+      sessionId
+  )
+  assert.equal(savedFile.status(), 200)
+  await viewer.locator('[data-action=quote]').click()
+  await selectAllVisible()
+  await page.waitForFunction(
+    () => window.messages.filter(m => m.type === 'cad.quote').length === 8
+  )
+  const persistedQuote = await page.evaluate(() =>
+    window.messages.findLast(m => m.type === 'cad.quote')
+  )
+  assert.equal(persistedQuote.version, 2)
+  assert.equal(persistedQuote.dirty, false)
+  assert.equal(
+    persistedQuote.sourceHash,
+    createHash('sha256')
+      .update(await savedFile.body())
+      .digest('hex'),
+    'A V2 quote must identify the saved V2 bytes'
+  )
+  // Quoting alone must not pin each saved viewer session in memory.
+  for (let index = 0; index < 3; index++) {
+    drawings.push({
+      ...drawings[0],
+      attachmentId: 'clean-' + index,
+      name: 'clean-' + index + '.dxf'
+    })
+  }
+  await writeFile(
+    join(root, sessionId + '.json'),
+    JSON.stringify(
+      drawings.map(({ attachmentId, name }) => ({ attachmentId, name }))
+    )
+  )
+  for (let index = 0; index < 3; index++)
+    await navigate(198 + index, 'clean-' + index, 'clean-' + index + '.dxf')
+  const parked = await canvas.evaluate(el =>
+    el.ownerDocument.defaultView.__etTestManager.documents.map(
+      doc => doc.fileName
+    )
+  )
+  assert.deepEqual(
+    parked.sort(),
+    ['clean-0.dxf', 'clean-1.dxf', 'clean-2.dxf'],
+    'A saved drawing stayed resident after quoting'
+  )
+  // Saving a new vault version leaves the workspace file at its original bytes.
+  const { inWorkspace, registerDrawing, saveManualVersion, getTask } =
+    await import('../dist/browser-test/host/vault.js')
+  const path = join(home, 'workspace.dxf')
+  const drawingId = await inWorkspace(home, async () => {
+    const { drawingId } = await registerDrawing({
+      sessionId,
+      name: 'workspace.dxf',
+      source: { path },
+      readBytes: async () => localBytes
+    })
+    await saveManualVersion(
+      drawingId,
+      1,
+      sessionId,
+      'advance',
+      await readFile(densePath)
+    )
+    return drawingId
+  })
+  await page.evaluate(
+    ({ path, data }) => {
+      window.messages = []
+      document.querySelector('iframe').contentWindow.postMessage(
+        {
+          type: 'cad.open',
+          requestId: 192,
+          manualEditing: true,
+          attachmentId: 'workspace:original',
+          name: 'workspace.dxf',
+          path,
+          bytes: Uint8Array.from(data).buffer
+        },
+        location.origin
+      )
+    },
+    { path, data: [...localBytes] }
+  )
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.requestId === 192 && m.type === 'cad.opened')
+  )
+  await viewer.locator('[data-action=quote]').click()
+  await selectAllVisible()
+  await page.waitForFunction(
+    () =>
+      window.messages.some(m => m.type === 'cad.quote') ||
+      document
+        .querySelector('iframe')
+        .contentDocument.querySelector('.et-quote-actions button')
+  )
+  const original = await page.evaluate(() =>
+    window.messages.find(m => m.type === 'cad.quote')
+  )
+  assert.ok(original, await viewer.locator('.et-quote-actions').innerText())
+  assert.equal(original.bboxWcs.length, 4)
+  assert.equal(original.drawingId, drawingId)
+  assert.equal(original.version, 1)
+  assert.equal(original.readOnly, true)
+  assert.equal(original.sourceHash, expectedId.slice(7))
+  assert.equal(await viewer.locator('.et-version').innerText(), 'V1')
+  await viewer.locator('[data-quote-readonly]').waitFor()
+  assert.equal(await manualButton('edit').innerText(), 'Edit latest')
+  const readOnly = await inWorkspace(home, () => getTask(original.taskId))
+  assert.equal(readOnly.readOnly, true)
+  assert.equal(readOnly.baselineVersion, 1)
+  const lookup = readOnly =>
+    page.request.post(origin + '/et-dsh/drawings/manual-start', {
+      data: {
+        sessionId,
+        source: { path },
+        readOnly,
+        verifyContent: true,
+        sourceHash: readOnly ? '0'.repeat(64) : original.sourceHash
+      }
+    })
+  assert.equal((await lookup(true)).status(), 409)
+  assert.equal((await (await lookup(false)).json()).version, 2)
 } finally {
   await browser?.close()
   await new Promise(resolve => server.close(resolve))
