@@ -79,15 +79,49 @@ export class AcApDraftRecovery {
     })
   }
 
-  async find(id: string): Promise<RecoveryPoint | undefined> {
+  /** A chat attachment can have a saved local draft on an older workspace version. */
+  async find(
+    id: string,
+    drawingId?: string,
+    latest?: number
+  ): Promise<RecoveryPoint | undefined> {
     await this.pending
     const key = this.key(id)
-    const points = await this.transaction<RecoveryPoint[]>('readonly', store =>
-      id.startsWith('version:')
-        ? store.getAll(IDBKeyRange.bound(key, key + '\uffff'))
-        : store.index('source').getAll(key)
-    )
-    return points.sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0))[0]
+    const specific = id.startsWith('version:')
+    const prefix = 'version:' + drawingId + ':'
+    let best: RecoveryPoint | undefined
+    // Scan a single drawing without materializing every large DXF at once.
+    await this.transaction('readonly', store => {
+      const request = specific
+        ? store.openCursor(IDBKeyRange.bound(key, key + '\uffff'))
+        : drawingId
+          ? store.openCursor(
+              IDBKeyRange.bound(
+                this.key(prefix + '0'),
+                this.key(prefix + '\uffff')
+              )
+            )
+          : store.index('source').openCursor(key)
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const point = cursor.value as RecoveryPoint
+        const changed = point.dirty !== false || !!point.receipt
+        const bestChanged = best && (best.dirty !== false || !!best.receipt)
+        if (
+          (!drawingId || point.drawingId === drawingId) &&
+          (changed || !latest || point.version === latest) &&
+          (!best ||
+            (changed && !bestChanged) ||
+            (changed === bestChanged &&
+              (point.updated ?? 0) > (best.updated ?? 0)))
+        )
+          best = point
+        cursor.continue()
+      }
+      return request
+    })
+    return best
   }
 
   /** Only remove an adopted recovery point if another tab has not advanced it. */

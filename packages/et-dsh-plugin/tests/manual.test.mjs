@@ -24,6 +24,7 @@ function load(path, imports) {
   return mod.exports
 }
 let committed
+let applied
 const noop = () => {}
 const { ManualEditor } = load('../viewer/manual.ts', {
   '../host/limits.js': limits,
@@ -31,8 +32,9 @@ const { ManualEditor } = load('../viewer/manual.ts', {
   '@mlightcad/cad-simple-viewer': {
     AcEdOpenMode: { Review: 0 },
     eventBus: {
-      on: (_name, fn) => {
-        committed = fn
+      on: (name, fn) => {
+        if (name === 'session-db-edit-committed') committed = fn
+        if (name === 'session-db-history-applied') applied = fn
       },
       off: noop
     },
@@ -80,6 +82,18 @@ function fixture() {
   editor.recovery.transaction = async () => {}
   return editor
 }
+
+test('late state responses cannot lock another drawing at the same version', async t => {
+  const editor = fixture()
+  t.mock.method(globalThis, 'fetch', async () => {
+    editor.state.draft.drawingId = 'copy'
+    return Response.json({ version: 3, locked: true })
+  })
+  await editor.refreshLock()
+  assert.equal(editor.state.locked, false)
+  assert.equal(editor.conflict, false)
+})
+
 test('lock permits registered measurement commands and rejects drawing commands', () => {
   const e = fixture()
   for (const name of [
@@ -186,6 +200,33 @@ test('a synchronized quote retains the editable task for approved proposals', as
   assert.equal(quote.taskId, posted[0].task.taskId)
   assert.equal(quote.fingerprint, posted[0].task.snapshotHash)
   assert.equal(calls.mock.callCount(), 2)
+})
+
+test('an advanced head invalidates a cached writable quote without relabelling the old snapshot', async t => {
+  const e = fixture()
+  e.quote.cache = {
+    doc: e.state.draft.doc,
+    key: e.quoteKey(),
+    taskId: 't-123456789abc',
+    readOnly: false,
+    drawingId: 'd',
+    version: 1
+  }
+  assert.equal((await e.conversationSnapshot()).readOnly, false)
+  e.state.latestVersion = 2
+  const calls = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body)
+    assert.equal(body.readOnly, true)
+    assert.equal(body.baselineVersion, 1)
+    return Response.json({ task: { taskId: 't-deadbeef1234' } })
+  })
+  await e.prepareQuote(noop)
+  const quote = await e.conversationSnapshot()
+  assert.equal(quote.readOnly, true)
+  assert.equal(quote.version, 1)
+  assert.equal(quote.taskId, 't-deadbeef1234')
+  assert.equal(await e.conversationSnapshot(), quote)
+  assert.equal(calls.mock.callCount(), 1)
 })
 
 test('a stale editable revision still permits a read-only conversation quote', async t => {
@@ -334,10 +375,17 @@ test('failed storage prevents share and navigation and allows retry', async t =>
   await assert.rejects(e.share())
   assert.equal(calls.mock.callCount(), 0)
   e.state.offline = true
-  assert.equal(await e.leave(), false)
+  const tryKeep = () => {
+    const leaving = e.leave()
+    assert.equal(typeof e.state.confirmExit, 'function')
+    e.state.confirmExit('keep')
+    return leaving
+  }
+  assert.equal(await tryKeep(), false)
   assert.ok(e.state.draft)
+  assert.equal(e.state.dirty, true)
   e.recovery.transaction = async () => {}
-  assert.equal(await e.leave(), true)
+  assert.equal(await tryKeep(), true)
 })
 test('late save response cannot clear newer edits', async t => {
   const e = fixture()
@@ -412,6 +460,17 @@ test('two commits in one turn create two steps, backup creates none', async () =
   assert.ok(await e.backup())
   assert.equal(e.state.position, 2)
   assert.equal(e.state.snapshotId, rev)
+  applied({ database: new AcDbDatabase(), direction: 'undo' })
+  assert.equal(e.state.position, 2)
+  for (const direction of ['undo', 'undo', 'redo']) {
+    assert.ok(db.transactionManager[direction]())
+    applied({ database: db, direction })
+    assert.equal(
+      e.state.position,
+      [...db.tables.blockTable.modelSpace.newIterator()].length
+    )
+    assert.equal(e.state.dirty, e.state.position !== 0)
+  }
 })
 test('a lost receipt is retried without applying the move twice', async t => {
   const e = fixture()

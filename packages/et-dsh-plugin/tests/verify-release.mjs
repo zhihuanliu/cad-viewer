@@ -207,6 +207,21 @@ try {
     [{ capabilityId: extension.id }],
     join(root, 'members')
   )
+  // Exercise the actual member files even on runners that cannot create Host links.
+  await verify(artifact.directory, expected, true)
+  const entry = join(installed.directory, 'index.js')
+  const original = readFileSync(entry)
+  try {
+    writeFileSync(entry, 'changed')
+    assert.throws(() =>
+      inspectNative(archive, join(root, 'catalog'), undefined, review)
+    )
+  } finally {
+    writeFileSync(entry, original)
+  }
+  console.log(
+    'Verified native and staged member packages, tools, skills and tamper rejection.'
+  )
   const memberTools = [
     {
       packageName: review.name,
@@ -237,11 +252,6 @@ try {
   )
   const linked = join(home, 'profiles/cad-check/node_modules', review.name)
   assert.equal(realpathSync(linked), realpathSync(artifact.directory))
-  await verify(realpathSync(linked), expected, true)
-  writeFileSync(join(installed.directory, 'index.js'), 'changed')
-  assert.throws(() =>
-    inspectNative(archive, join(root, 'catalog'), undefined, review)
-  )
   console.log(
     JSON.stringify({
       version: review.version,

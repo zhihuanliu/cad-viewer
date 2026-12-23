@@ -219,6 +219,13 @@ export class AcApSessionUndo {
     getMarkupHistory().clearRedo()
   }
 
+  private applied(database: AcDbDatabase, direction: 'undo' | 'redo') {
+    if (direction === 'undo') this.redoKinds.push('db')
+    else this.undoKinds.push('db')
+    eventBus.emit('session-db-history-applied', { database, direction })
+    return 'db' as const
+  }
+
   /**
    * Whether any session op (DB, markup, or overlay) can be undone.
    * @param db - Database whose transaction manager is consulted for DB undo.
@@ -270,10 +277,7 @@ export class AcApSessionUndo {
         continue
       }
       if (kind === 'db') {
-        if (db.transactionManager.undo()) {
-          this.redoKinds.push('db')
-          return 'db'
-        }
+        if (db.transactionManager.undo()) return this.applied(db, 'undo')
         continue
       }
       if (getMarkupHistory().undo()) {
@@ -284,10 +288,7 @@ export class AcApSessionUndo {
         this.redoKinds.push('overlay')
         return 'overlay'
       }
-      if (db.transactionManager?.undo()) {
-        this.redoKinds.push('db')
-        return 'db'
-      }
+      if (db.transactionManager?.undo()) return this.applied(db, 'undo')
       return false
     }
   }
@@ -317,10 +318,7 @@ export class AcApSessionUndo {
         continue
       }
       if (kind === 'db') {
-        if (db.transactionManager.redo()) {
-          this.undoKinds.push('db')
-          return 'db'
-        }
+        if (db.transactionManager.redo()) return this.applied(db, 'redo')
         continue
       }
       if (getMarkupHistory().redo()) {
@@ -331,10 +329,7 @@ export class AcApSessionUndo {
         this.undoKinds.push('overlay')
         return 'overlay'
       }
-      if (db.transactionManager?.redo()) {
-        this.undoKinds.push('db')
-        return 'db'
-      }
+      if (db.transactionManager?.redo()) return this.applied(db, 'redo')
       return false
     }
   }

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { workspaceOf } from './access.js'
+import { authorize } from './access.js'
 import { acapMaxDrawingBytes } from './limits.js'
 import { homeDir, VaultError, writeJsonAtomically } from './storage.js'
 import type {
@@ -19,6 +19,7 @@ const indexRoot = () => join(homeDir(), 'et-cad')
 
 /** 诊断记录只含事件类型、会话与索引统计,写日志失败不影响读图。 */
 async function debugLog(message: string) {
+  if (process.env.ET_DSH_DEBUG !== '1') return
   try {
     const dataDir = indexRoot()
     await mkdir(dataDir, { recursive: true })
@@ -148,32 +149,45 @@ async function mergeAttachments(sessionId: string, refs: FileAttachmentRef[]) {
 /** 同会话的写入按消息到达顺序执行,不同会话可独立更新。 */
 export function observeAttachments(ctx: DshHostContext) {
   const attachmentWrites = new Map<string, Promise<void>>()
+  const lifetime = new AbortController()
+  const { signal } = lifetime
+  ctx.effect(() => () => lifetime.abort())
   ctx.on('session/event', (session: HostSession, event: HostSessionEvent) => {
-    void debugLog(`session/event type=${event?.type} session=${session?.id}`)
-    if (!event || event.type !== 'user/message') return
+    if (signal.aborted || event?.type !== 'user/message') return
     const message = event.data
     if (message?.source?.kind !== 'user') return
     const content = message?.content
     if (!Array.isArray(content)) return
     const refs = drawingRefs(content as MessageBlock[])
     if (refs.length === 0) return
+    void debugLog(`session/event type=${event.type} session=${session.id}`)
+    // DSH user-rpc omits the principal only for the owner.
+    const peer = { principal: message.source.principal ?? { kind: 'owner' } }
     // 同一个会话连续上传时,串行合并索引,避免后一次写入抹掉前一次。
     const previous = attachmentWrites.get(session.id) ?? Promise.resolve()
     const write = previous
       .then(async () => {
+        if (signal.aborted) return
         await mergeAttachments(session.id, refs)
         const uploads = new Map<string, FileAttachmentRef>()
         for (const ref of refs)
           if (!ref.path && ref.attachmentId && !uploads.has(ref.attachmentId))
             uploads.set(ref.attachmentId, ref)
         if (!uploads.size) return
-        const scope = await ctx.workspaceFiles.scopeOf(session.id)
-        const workspaceId = await workspaceOf(ctx, session.id)
-        if (!scope || !workspaceId) return
+        // The session index enables preview. Publishing a copy additionally
+        // requires workspace write access, even for an automatic upload.
+        const scope = await authorize(ctx, peer, session.id, true)
         for (const ref of uploads.values()) {
           try {
-            const bytes = await acapReadAttachment(ctx, ref)
-            await inWorkspace(workspaceId, () =>
+            const bytes = await acapReadAttachment(ctx, ref, signal)
+            const current = await authorize(ctx, peer, session.id, true)
+            if (
+              signal.aborted ||
+              current.workspaceId !== scope.workspaceId ||
+              current.workspaceRoot !== scope.workspaceRoot
+            )
+              return
+            await inWorkspace(scope.workspaceId, () =>
               publishWorkspaceDrawing({
                 root: scope.workspaceRoot,
                 sessionId: session.id,
@@ -184,11 +198,21 @@ export function observeAttachments(ctx: DshHostContext) {
               })
             )
           } catch (error) {
+            if (
+              signal.aborted ||
+              (error instanceof VaultError && error.code === 'forbidden')
+            )
+              return
             console.warn('[et-dsh] attachment archive:', error)
           }
         }
       })
       .catch(error => {
+        if (
+          signal.aborted ||
+          (error instanceof VaultError && error.code === 'forbidden')
+        )
+          return
         console.warn('[et-dsh] attachment index write failed', error)
         void debugLog(
           `attachment index write failed: ${error?.message ?? error}`

@@ -6,6 +6,12 @@ title: 'Poznámky k upgradu podle verzí'
 
 Tato stránka zaznamenává změny veřejného API a modulů pro `@mlightcad/cad-simple-viewer`, `@mlightcad/cad-editor` a související balíčky, uspořádané podle vydání. Postup, jak upgradovat celou sadu balíčků na cílovou verzi, najdete v [průvodci synchronizovaným upgradem](./upgrade-guide).
 
+## Latest — Modul DSH 1.9.6
+
+Při přímém volání `POST /et-dsh/drawings/<id>/restore` zadejte číslo aktuální verze jako kladné celé číslo v poli `baseVersion`. Po odpovědi HTTP 409 obnovte historii a nechte uživatele znovu vybrat verzi. Nová událost `session-db-history-applied` oznamuje databázi a směr operace pouze po úspěšném kroku zpět nebo vpřed. Stávající posluchače není třeba měnit.
+
+Dokud `et_cad_get_context` vrací `nextOffset`, předejte tuto hodnotu v dalším požadavku jako `offset`. Před úpravami slučte odkazy, obdélníky, uzamčené objekty a hladiny ze všech stránek. Zadejte pouze jeden zdroj výkresu. Historii načtěte z podrobností výkresu a verze i návrhy stahujte podle ID. Odpovědi při předání již neobsahují interní cesty k úložišti.
+
 ## Latest — Úpravy ve vloženém editoru CAD
 
 Nastavením `AcApEditPolicy.allowDirectEditing` na `true` povolíte nativní uzly, místní nabídky a ovládání USS při použití zásad příkazů. Stávající omezení zůstanou ve výchozím nastavení zachována. DSH používá aktuální hladinu. Po změně výchozí verze vyberte odkazy znovu.

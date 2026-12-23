@@ -7,6 +7,7 @@ import {
 } from '../src/command/markup/AcApMarkupHistory'
 import { acapSetMarkupBagFactory } from '../src/command/markup/AcApMarkupSession'
 import { AcApMarkupStore } from '../src/command/markup/AcApMarkupStore'
+import { eventBus } from '../src/editor/global/eventBus'
 import { acapRunDatabaseEdit } from '../src/util/AcApDatabaseEdit'
 
 acapSetMarkupBagFactory(() => ({
@@ -31,6 +32,30 @@ function createShape(db: AcDbDatabase, label: string, y: number) {
 }
 
 describe('AcApSessionUndo database redo', () => {
+  it('reports the affected database exactly once per successful history step', () => {
+    const db = new AcDbDatabase()
+    const history = getSessionUndo()
+    history.clear()
+    const applied = jest.fn()
+    eventBus.on('session-db-history-applied', applied)
+    try {
+      createShape(db, 'A', 0)
+      expect(history.undo(db)).toBe('db')
+      expect(history.undo(db)).toBe(false)
+      expect(history.redo(db)).toBe('db')
+      expect(history.redo(db)).toBe(false)
+      expect(applied).toHaveBeenCalledTimes(2)
+      expect(applied.mock.calls.map(([step]) => step.direction)).toEqual([
+        'undo',
+        'redo'
+      ])
+      for (const [step] of applied.mock.calls) expect(step.database).toBe(db)
+    } finally {
+      eventBus.off('session-db-history-applied', applied)
+      history.clear()
+    }
+  })
+
   it('restores both shapes across two consecutive redo operations', () => {
     const db = new AcDbDatabase()
     getSessionUndo().clear()

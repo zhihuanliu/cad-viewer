@@ -30,6 +30,11 @@ const hasHistory = computed(() => s.operations.length > 0)
 const showActions = computed(() => editing.value || hasHistory.value)
 const confirmDiscard = ref(false)
 const blocked = computed(() => editor.blocked || s.busy || !!s.command)
+const canSave = computed(() => s.dirty && !editor.conflict && !blocked.value)
+const showLatest = computed(
+  () => editor.behind || (!s.version && s.latestVersion > 0)
+)
+const nextVersion = computed(() => 'V' + (s.version + 1))
 const extension = '.dxf'
 const copyName = (value: string) =>
   value.trim().replace(/\.dxf$/i, '') + extension
@@ -84,8 +89,7 @@ function shortcut(event: KeyboardEvent) {
   else save()
 }
 function save(finish = false) {
-  if (s.dirty && !blocked.value)
-    void editor.run(() => editor.save(undefined, finish))
+  if (canSave.value) void editor.run(() => editor.save(undefined, finish))
 }
 async function panel(name: string) {
   if (document.fullscreenElement) await document.exitFullscreen()
@@ -189,6 +193,10 @@ function discard() {
   confirmDiscard.value = false
   void editor.run(() => editor.discard())
 }
+function copyOnConflict() {
+  s.confirmExit?.('cancel')
+  open('copy')
+}
 function restore(version: number) {
   drawer.value = ''
   void editor.run(() => editor.restore(version))
@@ -244,21 +252,13 @@ function extra(key: string) {
         }}</el-button>
       </template>
       <DrawingSwitcher v-if="!editing || s.locked" :title="s.title" />
-      <strong v-else :title="s.title">{{ s.title }}</strong
-      ><span v-if="s.version" class="et-version">{{ version(s.version) }}</span>
+      <strong v-else :title="s.title">{{ s.title }}</strong>
       <span
         v-if="editor.readOnlyQuote && !editing"
         class="et-state"
         data-quote-readonly
         :title="t('quoteReadOnlyHint')"
         >{{ t('quoteReadOnly') }}</span
-      >
-      <span
-        v-if="editing || s.dirty"
-        class="et-state"
-        :class="{ dirty: s.dirty }"
-        :title="s.dirty ? w('dirty') : w('saved')"
-        ><span>{{ s.dirty ? w('dirty') : w('saved') }}</span></span
       >
       <el-button
         v-if="!showActions || width >= 900"
@@ -280,8 +280,8 @@ function extra(key: string) {
         <el-button
           v-if="editing || s.dirty"
           data-action="save"
-          :disabled="blocked || !s.dirty"
-          :title="t('save')"
+          :disabled="!canSave"
+          :title="canSave ? t('save') + ' · ' + nextVersion : t('save')"
           :aria-label="t('save')"
           @click="save()"
           ><svg
@@ -313,14 +313,14 @@ function extra(key: string) {
             <el-dropdown-item
               v-if="showActions"
               command="save"
-              :disabled="!s.dirty"
+              :disabled="!canSave"
               >{{ t('save') + ' · Ctrl+S' }}</el-dropdown-item
             >
             <el-dropdown-item
               v-if="editing"
               data-action="save-finish"
               command="save-finish"
-              :disabled="!s.dirty"
+              :disabled="!canSave"
               >{{ t('saveFinish') }}</el-dropdown-item
             >
             <el-dropdown-item
@@ -335,9 +335,12 @@ function extra(key: string) {
             ><el-dropdown-item v-if="showActions" command="history">{{
               w('history')
             }}</el-dropdown-item>
-            <el-dropdown-item command="ai" data-action="share">{{
-              t('modifyWhole')
-            }}</el-dropdown-item>
+            <el-dropdown-item
+              command="ai"
+              data-action="share"
+              :disabled="editor.behind"
+              >{{ t('modifyWhole') }}</el-dropdown-item
+            >
             <el-dropdown-item
               v-if="s.dirty"
               divided
@@ -360,11 +363,13 @@ function extra(key: string) {
         v-else
         type="primary"
         data-action="edit"
-        :disabled="blocked"
+        :disabled="blocked || (editor.conflict && s.dirty)"
         :loading="s.busy"
         @click="editor.run(() => editor.enter())"
         >{{
-          editor.readOnlyQuote && !s.draft ? t('editLatest') : t('edit')
+          showLatest || (editor.readOnlyQuote && !s.draft)
+            ? t('editLatest')
+            : t('edit')
         }}</el-button
       >
       <el-button
@@ -400,6 +405,53 @@ function extra(key: string) {
           />
         </svg>
       </button>
+    </div>
+    <div
+      v-if="!s.openingName && (s.version || showLatest)"
+      class="et-version-row"
+      aria-live="polite"
+    >
+      <bdi v-if="s.version" class="et-version">{{ version(s.version) }}</bdi>
+      <span v-else>{{ w('source') }}</span>
+      <span v-if="showLatest" data-latest-version
+        >{{ t('latest') }} <bdi>{{ version(s.latestVersion) }}</bdi></span
+      >
+      <span
+        v-if="s.draft"
+        class="et-state"
+        :class="{ dirty: s.dirty }"
+        data-save-state
+        :data-position="s.position"
+        >{{ s.dirty ? w('dirty') : w('saved') }}</span
+      >
+      <span v-if="hasHistory" class="et-step-position"
+        >{{ t('operations') }}
+        <bdi>{{ s.position + ' / ' + s.operations.length }}</bdi></span
+      >
+      <span v-if="s.dirty && !editor.conflict" class="et-save-target"
+        >{{ t('save') + ' → ' }}<bdi>{{ nextVersion }}</bdi></span
+      >
+    </div>
+    <div
+      v-if="editor.conflict && s.dirty && !dialog"
+      role="status"
+      class="et-feedback"
+    >
+      {{
+        t('conflict') +
+        ' (' +
+        t('latest') +
+        ' ' +
+        version(s.latestVersion) +
+        ')'
+      }}
+      <el-button
+        data-action="conflict-copy"
+        size="small"
+        :disabled="blocked"
+        @click="open('copy')"
+        >{{ t('copy') }}</el-button
+      >
     </div>
     <div
       v-if="
@@ -456,7 +508,20 @@ function extra(key: string) {
       :show-close="false"
     >
       {{ t('recoverPrompt') }}
+      <p v-if="s.recoveryVersion">
+        {{ s.title + ' · ' + version(s.recoveryVersion) }}
+        <span v-if="s.latestVersion > s.recoveryVersion" data-recovery-conflict>
+          {{
+            t('latest') + ' ' + version(s.latestVersion) + ' · ' + t('conflict')
+          }}
+        </span>
+      </p>
       <template #footer>
+        <el-button
+          v-if="s.latestVersion > s.recoveryVersion"
+          @click="s.confirmRecovery?.(undefined)"
+          >{{ w('cancel') }}</el-button
+        >
         <el-button @click="s.confirmRecovery?.(false)">{{
           t('discard')
         }}</el-button>
@@ -489,17 +554,38 @@ function extra(key: string) {
       :close-on-click-modal="false"
       @close="s.confirmExit?.('cancel')"
     >
-      {{ t('savePrompt') }}
+      {{ editor.conflict ? t('conflict') : t('savePrompt') }}
+      <p>
+        {{ s.title + ' · ' + version(s.version) }}
+        <span v-if="!editor.conflict">{{ ' → ' + nextVersion }}</span>
+      </p>
       <template #footer>
         <el-button data-action="cancel" @click="s.confirmExit?.('cancel')">{{
           w('cancel')
         }}</el-button>
-        <el-button data-action="discard" @click="s.confirmExit?.('discard')">{{
-          t('discard')
+        <el-button data-action="keep" @click="s.confirmExit?.('keep')">{{
+          t('keepDraft')
         }}</el-button>
-        <el-button type="primary" @click="s.confirmExit?.('save')">{{
-          t('save')
-        }}</el-button>
+        <el-button
+          data-action="discard"
+          :disabled="editor.blocked"
+          @click="s.confirmExit?.('discard')"
+          >{{ t('discard') }}</el-button
+        >
+        <el-button
+          v-if="editor.conflict"
+          type="primary"
+          :disabled="editor.blocked"
+          @click="copyOnConflict"
+          >{{ t('copy') }}</el-button
+        >
+        <el-button
+          v-else
+          type="primary"
+          :disabled="editor.blocked"
+          @click="s.confirmExit?.('save')"
+          >{{ t('save') }}</el-button
+        >
       </template>
     </el-dialog>
     <el-dialog
@@ -623,7 +709,28 @@ function extra(key: string) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.et-doc-row .et-version,
+.et-version-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--et-edge);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-secondary, var(--el-text-color-secondary));
+}
+.et-version-row .et-version {
+  color: var(--dsw-alias-label-primary, var(--el-text-color-primary));
+  font-weight: 600;
+}
+.et-version-row [data-latest-version],
+.et-save-target {
+  color: var(--el-color-primary);
+}
+.et-save-target {
+  margin-inline-start: auto;
+}
 .et-state,
 .et-doc-dialog small {
   font-size: 12px;
@@ -682,11 +789,6 @@ function extra(key: string) {
   font-size: 12px;
   padding: 4px 12px;
 }
-@container (max-width:1199px) {
-  .et-state span {
-    display: none;
-  }
-}
 @container (max-width:767px) {
   .et-doc-row {
     gap: 4px;
@@ -703,9 +805,9 @@ function extra(key: string) {
     max-width: 34%;
   }
 
-  .et-doc-row .et-version {
-    max-width: 36px;
-    overflow: hidden;
+  .et-version-row {
+    gap: 2px 8px;
+    padding-inline: 6px;
   }
 }
 </style>

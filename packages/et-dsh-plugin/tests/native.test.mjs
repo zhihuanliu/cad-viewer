@@ -162,6 +162,19 @@ async function trackedDrawing(t) {
     }
   }
 }
+
+test('revision ignores a second baseline field when checking the draft version', async t => {
+  const { path, request, state, draftRevision } = await trackedDrawing(t)
+  const response = await request(path + '/revision', {
+    baseVersion: 2,
+    baselineVersion: 1,
+    previousRevision: draftRevision,
+    draftRevision: null
+  })
+  assert.equal(response.status, 409)
+  assert.equal((await state()).revision, draftRevision)
+})
+
 // An opt-in test for a loopback-only server. Only synthetic entities leave this process.
 async function askLocalModel(run, context) {
   async function chat(body) {
@@ -403,6 +416,48 @@ async function scopedDrawing(
   return { ...f, run, end, taskId, taskUrl, approval }
 }
 const proposal = { changes, units: 4, summary: 'Move' }
+test('get_context pages large selections without losing protections or submitted rectangles', async t => {
+  const selection = { bboxWcs: [-1, -1, 110, 4] }
+  const taskRefs = Array.from({ length: 350 }, (_, i) => ({
+    purpose: i === 349 ? 'preserve' : 'reference',
+    selection: { objectIds: [other] },
+    label: '图纸中的引用对象-' + i
+  }))
+  const { run } = await scopedDrawing(t, { selection, taskRefs })
+  const refs = [],
+    rectangles = [],
+    layers = [],
+    sizes = []
+  let offset = 0
+  for (;;) {
+    const result = await run('get_context', offset ? { offset } : {})
+    sizes.push(Buffer.byteLength(JSON.stringify(result)))
+    assert.ok(sizes.at(-1) <= 32768, 'unbounded tool response: ' + sizes.at(-1))
+    assert.equal(result.canPropose, true)
+    assert.equal(result.count, 2)
+    refs.push(...result.refs)
+    rectangles.push(...result.rectangles)
+    layers.push(...result.layers)
+    if (result.nextOffset === undefined) break
+    assert.ok(result.nextOffset > offset)
+    offset = result.nextOffset
+  }
+  assert.ok(sizes.length > 1)
+  assert.equal(refs[0].source, 'quote')
+  assert.deepEqual(
+    refs.slice(1).map(ref => ref.label),
+    taskRefs.map(ref => ref.label)
+  )
+  assert.deepEqual(
+    rectangles.map(rect => rect.quoteId),
+    ['a']
+  )
+  assert.equal(layers.filter(l => l.name === '0').length, 1)
+  assert.equal(refs.at(-1).purpose, 'preserve')
+  await assert.rejects(run('validate', erase(other)), /protected/)
+  await assert.rejects(run('get_context', { offset: -1 }), /invalid-range/)
+  t.diagnostic('context page bytes ' + sizes.join(','))
+})
 const erase = target => ({
   units: 4,
   changes: [{ ...changes[0], ops: [{ op: 'erase', objectIds: [target] }] }]

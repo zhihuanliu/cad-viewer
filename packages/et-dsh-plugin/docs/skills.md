@@ -1,14 +1,15 @@
 # ET 内置技能
 
-启动后在新会话加载 dxf-subdrawing-splitter。核对技能来源为 bundled，资源目录应指向安装目录的 skills/dxf-subdrawing-splitter。同名个人技能可能影响选择，先核对路径，不删除或改写个人技能。没有 skills 服务时查看和编辑仍可用。
+新会话中核对 `et-cad-review` 和 `dxf-subdrawing-splitter` 的来源为 `bundled`，资源目录应指向安装目录下的对应技能。若有同名个人技能，先核对路径。没有技能服务时查看和手工编辑仍可用。
 
-桌面端使用 DSH 已配置的 Python、用户指定的 ET_CAD_PYTHON 或可用的 python/python3。Web 端需在 Host 执行环境中能读取技能和工作区，并具备命令授权。用同一解释器检查 ezdxf 和 matplotlib，缺失时由用户在插件之外安装 requirements.txt 中的版本。插件不授予命令权限。
+切图脚本在 DSH Host 中执行。归档含脚本和依赖清单。Host 需另行提供 Python 3.12、ezdxf 1.4.5 和 matplotlib 3.11.2。可通过 `ET_CAD_PYTHON` 指定解释器绝对路径，Linux 镜像默认优先使用 `/opt/et-cad-python/bin/python`，随后才查找系统解释器。应在实际 Host 中核对解释器和依赖，尤其要确认容器是否转发自定义环境变量。
 
 ## 操作流程
 
-1. 原图需要可访问的 DXF。人工修改先保存新版本。历史版本和 AI 候选需核对目标并另存为工作区 DXF。DWG 先导出 DXF。仅有附件或版本 ID 时暂停确认。
-2. 打开导出文件，框选并加入聊天。确认模型空间坐标属于这份文件。普通框选用 --bbox，沿图框提取需明确指定 --follow-frames。整图先 --analyze，确认关键字、匹配数和尺寸后传 --keyword 和必要的 --max-dim。
-3. 使用 python -B 和资源目录下的 scripts/run_dxf_split.py，显式指定 --output-root 为授权工作区的 dxf_split_results。检查时间戳目录中的 split_manifest.json、跨边界统计和 PNG。预览失败时说明原因。遇到 HEADER 解析错误时保留原件，另行导出有效 DXF 后重试。
+1. 通过侧栏发送本轮引用，调用 `et_cad_get_context` 核对任务、版本、快照指纹和矩形编号。若有 `nextOffset`，用其作为 `offset` 读取下一页，合并所有页的矩形后再选择。切图基于当前 DXF 快照，可包含尚未另存的编辑。
+2. 提取选框时，调用 `et_cad_split` 并传入 `taskId`、`mode: "rectangle"` 和该框的 `quoteId`。整图按关键字提取时先用 `mode: "analyze"` 分析，核对关键字、匹配数和尺寸后再用 `mode: "keyword"`。分析不写出文件，实际导出需要工作区写权限和本次批准。
+3. 按工具返回的工作区相对路径检查 `cad-split-*/split_manifest.json`、跨边界统计、输出 DXF 和 PNG。零输出、预览失败、权限不足或引用失效时如实报告，禁止改用路径重读其他版本。
+4. 改图先调用 `et_cad_validate`，再由主智能体申请 `et_cad_propose_changes`。设计师在侧栏确认后才应用到草稿，另行保存才会产生新版本。
 
 ## 新增技能
 

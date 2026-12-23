@@ -6,6 +6,12 @@ title: '版本升级变更记录'
 
 本文按发布版本记录 `@mlightcad/cad-simple-viewer`、`@mlightcad/cad-editor` 及相关包的公开 API 与模块升级变更。如何把整组包一起升级到目标版本，见[同步升级指南](./upgrade-guide)。
 
+## Latest — DSH 插件 1.9.6
+
+直接调用 `POST /et-dsh/drawings/<id>/restore` 时须传当前版本号 `baseVersion`，类型为正整数。收到 HTTP 409 后刷新历史，让用户重新选择。新增 `session-db-history-applied` 事件，仅在数据库撤销或重做成功时返回数据库对象和方向。原有监听器无需调整。
+
+调用 `et_cad_get_context` 时，将返回的 `nextOffset` 作为下次请求的 `offset`，直到没有下一页。改图前合并各页的引用、矩形、锁定对象和图层。每次请求只指定一个图纸来源。历史记录改从图纸详情读取，版本和候选按 ID 下载，交付响应已移除内部存储路径。
+
 ## Latest — 嵌入式 CAD 编辑
 
 使用命令策略时，可将 `AcApEditPolicy.allowDirectEditing` 设为 `true`，启用原生夹点、右键菜单和 UCS 控件。已有策略默认保留原有限制。DSH 现在沿用当前图层，切换任务底稿后请重新选取引用。

@@ -7,7 +7,7 @@ description: 按 CAD 矩形坐标从 DXF 模型空间提取子图，或按关键
 
 ## 从 CAD 侧栏引用切分
 
-原生 DSH 和万悟 Flash 使用同一套工具。收到 cad-context/v1 或 cad-task/v1 时，必须从本轮消息取 taskId，先调用 et_cad_get_context，核对 drawingId、baselineVersion、fingerprint 和 rectangles。不同图纸或快照请分轮处理。只读引用允许提取副本，不能修改原图。切图使用画布导出的 DXF 快照，包括已完成的未保存编辑，DWG 转换可能有损。需要原始 DWG 保真时先说明限制。
+原生 DSH 和万悟 Flash 使用同一套工具。收到 cad-context/v1 或 cad-task/v1 时，必须从本轮消息取 taskId，先调用 et_cad_get_context，核对 drawingId、baselineVersion、fingerprint 和 rectangles。若返回 nextOffset，作为同一工具的 offset 继续读取，直到没有 nextOffset，合并各页的 rectangles 后再选择框。不同图纸或快照请分轮处理。只读引用允许提取副本，不能修改原图。切图使用画布导出的 DXF 快照，包括已完成的未保存编辑，DWG 转换可能有损。需要原始 DWG 保真时先说明限制。
 
 - 设计师要导出框内子图时，调用 et_cad_split，参数为 {"taskId":"当前任务ID","mode":"rectangle","quoteId":"该框的引用ID"}。从 rectangles 按编号选取。多个框且要求不明时询问。按要求逐框处理。只有点或图元 ID 时请设计师拖框引用。不要把框选切图扩大为整图。
 - 明确要求整图分析时，调用 et_cad_split，使用 mode 为 analyze，可附 keyword。确认关键字、外框数量和尺寸后，使用 mode 为 keyword，传 keyword 和可选的正数 maxDim。切分需要主智能体申请写入授权。

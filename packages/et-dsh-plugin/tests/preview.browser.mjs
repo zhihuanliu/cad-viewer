@@ -668,9 +668,47 @@ try {
   )
   assert.equal(adopted.version, undefined)
   const save = viewer.locator('.manual-toolbar [data-action=save]')
+  const native = key =>
+    viewer.locator('[data-ribbon-button-id="cmd-' + key + '"]:visible').first()
+  const line = async () => {
+    await native('line').click()
+    await canvas.click({ position: { x: 80, y: 110 } })
+    await canvas.click({ position: { x: 145, y: 170 } })
+    await page.keyboard.press('Escape')
+    await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').waitFor()
+  }
+  const modelSize = () =>
+    canvas.evaluate(el => {
+      const db =
+        el.ownerDocument.defaultView.__etTestManager.curDocument.database
+      return [...db.tables.blockTable.modelSpace.newIterator()].length
+    })
+  const saveState = viewer.locator('[data-save-state]')
+  const checkStep = async (position, size) => {
+    await viewer
+      .locator('[data-save-state][data-position="' + position + '"]')
+      .waitFor()
+    assert.equal(await modelSize(), size)
+    assert.equal(await saveState.innerText(), position ? 'Unsaved' : 'Saved')
+    assert.equal(await save.isEnabled(), position !== 0)
+    assert.equal(await viewer.locator('.et-version').innerText(), 'V1')
+  }
+  const afterAI = await modelSize()
+  await checkStep(1, afterAI)
+  await viewer.getByText('Home', { exact: true }).first().click()
+  await line()
+  await checkStep(2, afterAI + 1)
+  await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').click()
+  await checkStep(1, afterAI)
   await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').click()
   await viewer.locator('.manual-toolbar [data-action=save]:disabled').waitFor()
+  await checkStep(0, afterAI - 3)
   await viewer.locator('.ml-ribbon-tabs-after [data-action=redo]').click()
+  await checkStep(1, afterAI)
+  await viewer.locator('.ml-ribbon-tabs-after [data-action=redo]').click()
+  await checkStep(2, afterAI + 1)
+  await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').click()
+  await checkStep(1, afterAI)
   await save.click()
   await page.waitForFunction(() =>
     window.messages.some(m => m.type === 'cad.manual-saved' && m.version === 2)
@@ -718,7 +756,7 @@ try {
       const response = await fetch(`/et-dsh/drawings/${drawingId}/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId, version: 1 })
+        body: JSON.stringify({ sessionId, version: 1, baseVersion: 2 })
       })
       return response.json()
     },
@@ -780,8 +818,6 @@ try {
   }
   const manualButton = key =>
     viewer.locator('.manual-toolbar [data-action="' + key + '"]')
-  const native = key =>
-    viewer.locator('[data-ribbon-button-id="cmd-' + key + '"]:visible').first()
   const setWidth = async width => {
     await page
       .locator('iframe')
@@ -791,6 +827,14 @@ try {
   await setWidth(1200)
   const title = viewer.locator('.et-file-switch')
   await viewer.locator('[data-action=edit]:enabled').first().waitFor()
+  // Wait for the CAD resize observer before comparing the menu's layout effect.
+  await page.waitForFunction(() => {
+    const frame = document.querySelector('iframe').contentWindow
+    const view = frame.document.querySelector('.ml-cad-container canvas')
+    return (
+      frame.innerWidth === 1200 && view?.getBoundingClientRect().width > 1000
+    )
+  })
   const beforeCanvas = await canvas.boundingBox()
   const beforeMenu = await title.boundingBox()
   await viewer.locator('.et-file-switch').click()
@@ -884,13 +928,6 @@ try {
       .first()
       .click()
   }
-  const line = async () => {
-    await native('line').click()
-    await canvas.click({ position: { x: 80, y: 110 } })
-    await canvas.click({ position: { x: 145, y: 170 } })
-    await page.keyboard.press('Escape')
-    await viewer.locator('.ml-ribbon-tabs-after [data-action=undo]').waitFor()
-  }
   const saveCopy = async name => {
     await manualButton('more').click()
     await viewer.locator('[data-action=copy]:visible').click()
@@ -933,6 +970,7 @@ try {
   await saveCopy('result.dxf')
   await page.unroute('**/drawings/check-name')
   await manualButton('edit').click()
+  await manualButton('finish').waitFor()
   await page.keyboard.press('Control+Shift+s')
   await viewer.locator('.et-doc-dialog input').fill('result')
   await viewer
@@ -978,6 +1016,10 @@ try {
       assert.ok(
         overflow <= 1,
         theme + ' ' + width + ' toolbar overflow ' + overflow
+      )
+      assert.equal(
+        await viewer.locator('[data-save-state]').innerText(),
+        'Saved'
       )
       if (process.env.ET_CAD_SCREENSHOTS)
         await page.locator('iframe').screenshot({
@@ -1102,21 +1144,31 @@ try {
       json: { drawingId: task.drawingId, version: 1, name: 'minimal-line.dxf' }
     })
   )
-  await page.evaluate(() =>
-    document.querySelector('iframe').contentWindow.postMessage(
-      {
-        type: 'cad.open',
-        manualEditing: true,
-        name: 'minimal-line.dxf',
-        attachmentId: 'dxf',
-        requestId: 76
-      },
-      location.origin
+  const openChatSource = async (
+    requestId,
+    attachmentId = 'dxf',
+    name = 'minimal-line.dxf'
+  ) => {
+    await page.evaluate(
+      message =>
+        document
+          .querySelector('iframe')
+          .contentWindow.postMessage(message, location.origin),
+      { type: 'cad.open', manualEditing: true, name, attachmentId, requestId }
     )
-  )
-  await page.waitForFunction(() =>
-    window.messages.some(m => m.type === 'cad.opened' && m.requestId === 76)
-  )
+    await page.waitForFunction(
+      id =>
+        window.messages.some(
+          m => m.type === 'cad.opened' && m.requestId === id
+        ),
+      requestId
+    )
+  }
+  await openChatSource(76)
+  await viewer.locator('.manual-toolbar [data-action=edit]:enabled').waitFor()
+  assert.equal(await viewer.locator('.et-version').innerText(), 'V1')
+  assert.equal(await manualButton('edit').innerText(), 'Edit latest')
+  assert.match(await viewer.locator('[data-latest-version]').innerText(), /V4/)
   await manualButton('edit').click()
   await viewer.locator('.et-version').filter({ hasText: 'V4' }).waitFor()
   await line()
@@ -1134,7 +1186,7 @@ try {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId, version: 1 })
+          body: JSON.stringify({ sessionId, version: 1, baseVersion: 5 })
         }
       )
       return response.json()
@@ -1142,14 +1194,44 @@ try {
     { drawingId: task.drawingId, sessionId }
   )
   assert.equal(concurrent.version.version, 6)
-  await submitVersion()
+  await viewer.locator('[data-action=conflict-copy]').waitFor()
+  assert.ok(await manualButton('save').isDisabled())
+  await page.keyboard.press('Control+s')
+  assert.equal(await viewer.locator('.et-version').innerText(), 'V5')
+  assert.equal(await viewer.locator('[data-save-state]').innerText(), 'Unsaved')
   await viewer
     .locator('.manual-toolbar [role=status]')
     .filter({ hasText: 'V6' })
     .waitFor()
   await page.keyboard.press('Escape')
   await viewer.locator('.et-doc-dialog').waitFor({ state: 'hidden' })
-  await saveCopy('recovered')
+  const previousSize = await modelSize()
+  const leavingConflict = openChatSource(7601, 'layers', 'layers.dxf')
+  await viewer.locator('.et-confirm [data-action=keep]').click()
+  await leavingConflict
+  await viewer.locator('.manual-toolbar [data-action=edit]:enabled').waitFor()
+  await openChatSource(7602)
+  await viewer
+    .locator('[data-recovery-conflict]')
+    .filter({ hasText: 'V6' })
+    .waitFor()
+  assert.match(await viewer.locator('.et-recover').innerText(), /V5/)
+  await viewer.locator('.et-recover .el-button--primary').click()
+  await viewer.locator('[data-action=conflict-copy]:enabled').waitFor()
+  assert.equal(await modelSize(), previousSize)
+  assert.equal(await viewer.locator('.et-version').innerText(), 'V5')
+  assert.match(await viewer.locator('[data-latest-version]').innerText(), /V6/)
+  assert.ok(await manualButton('save').isDisabled())
+  await manualButton('conflict-copy').click()
+  await viewer.locator('.et-doc-dialog input').fill('recovered')
+  await viewer.locator('.et-doc-dialog [data-action=submit]').click()
+  await viewer.locator('.et-doc-dialog').waitFor({ state: 'hidden' })
+  await manualButton('edit').waitFor()
+  assert.equal(await viewer.locator('.et-version').innerText(), 'V1')
+  const afterCopy = await page.request.get(
+    origin + '/et-dsh/drawings/' + task.drawingId + '?session=preview'
+  )
+  assert.equal((await afterCopy.json()).drawing.currentVersion, 6)
   assert.match(
     await readFile(join(home, 'drawings', 'recovered.dxf'), 'utf8'),
     /\bLINE\b/i
@@ -1195,11 +1277,15 @@ try {
     .locator('.et-operations li:first-child [aria-current=step]')
     .waitFor()
   assert.ok(await historyUndo.isDisabled())
+  assert.equal(await saveState.innerText(), 'Saved')
+  assert.equal(await saveState.getAttribute('data-position'), '0')
   await historyRedo.click()
   await viewer
     .locator('.et-operations li:last-child [aria-current=step]')
     .waitFor()
   assert.ok(await historyRedo.isDisabled())
+  assert.equal(await saveState.innerText(), 'Unsaved')
+  assert.equal(await saveState.getAttribute('data-position'), '1')
   await steps.first().click()
   await viewer
     .locator('.et-operations li:first-child [aria-current=step]')
@@ -1598,7 +1684,16 @@ try {
       requestId
     )
   }
+  // A chat link to an older saved file is a preview, never a new edit branch.
+  await reopenVersion({ ...lastSave, version: 3 }, 8901)
+  await viewer.locator('.manual-toolbar [data-action=edit]:enabled').waitFor()
+  assert.equal(await viewer.locator('.et-version').innerText(), 'V3')
+  assert.equal(await manualButton('edit').innerText(), 'Edit latest')
+  assert.match(await viewer.locator('[data-latest-version]').innerText(), /V4/)
   await manualButton('edit').click()
+  await viewer.locator('.et-version').filter({ hasText: 'V4' }).waitFor()
+  assert.equal(await saveState.innerText(), 'Saved')
+  assert.equal(await viewer.locator('[data-latest-version]').count(), 0)
   await line()
   await manualButton('finish').click()
   await manualButton('edit').waitFor()
@@ -1705,6 +1800,10 @@ try {
     window.messages.some(m => m.requestId === 191 && m.type === 'cad.opened')
   )
   {
+    // The replacement iframe has just resized. Measure only after the canvas
+    // can receive pointer events and its bounds are stable across frames.
+    await canvas.hover({ trial: true })
+    assert.equal(await modelSize(), 201)
     const box = await canvas.boundingBox()
     assert.ok(box)
     const quoteButton = viewer.locator('[data-action=quote]')
@@ -1899,12 +1998,6 @@ try {
     )
   }
   // A quoted, unsaved line must never become part of the saved preview.
-  const modelSize = () =>
-    canvas.evaluate(el => {
-      const db =
-        el.ownerDocument.defaultView.__etTestManager.curDocument.database
-      return [...db.tables.blockTable.modelSpace.newIterator()].length
-    })
   const initialSize = await modelSize()
   await manualButton('edit').click()
   await line()
@@ -1934,6 +2027,9 @@ try {
         name
       }
     )
+    if ([193, 194, 196].includes(requestId)) {
+      await viewer.locator('.et-confirm [data-action=keep]').click()
+    }
     await page.waitForFunction(
       ([id, outcome]) =>
         window.messages.some(m => m.requestId === id && m.type === outcome),
@@ -2068,6 +2164,13 @@ try {
   await page.waitForFunction(() =>
     window.messages.some(m => m.requestId === 192 && m.type === 'cad.opened')
   )
+  // A workspace path alone identifies the drawing but not the displayed bytes.
+  await viewer
+    .locator('[data-latest-version]')
+    .filter({ hasText: 'V2' })
+    .waitFor()
+  assert.equal(await viewer.locator('.et-version').count(), 0)
+  assert.equal(await manualButton('edit').innerText(), 'Edit latest')
   await viewer.locator('[data-action=quote]').click()
   await selectAllVisible()
   await page.waitForFunction(

@@ -6,6 +6,12 @@ title: 'Sürüme Göre Yükseltme Değişiklikleri'
 
 Bu sayfa `@mlightcad/cad-simple-viewer`, `@mlightcad/cad-editor` ve ilgili paketlerin genel API ve modül yükseltme değişikliklerini sürümlere göre kaydeder. Paket grubunun tamamını hedef sürüme yükseltme adımları için [Senkron Yükseltme Kılavuzu](./upgrade-guide) sayfasına bakın.
 
+## Latest — DSH eklentisi 1.9.6
+
+`POST /et-dsh/drawings/<id>/restore` doğrudan çağrıldığında güncel sürüm numarasını `baseVersion` alanında pozitif tam sayı olarak gönderin. HTTP 409 yanıtında geçmişi yenileyin ve kullanıcıdan yeniden seçim yapmasını isteyin. Yeni `session-db-history-applied` olayı yalnızca başarılı geri alma ve yineleme işlemlerinde veritabanını ve işlem yönünü bildirir. Mevcut dinleyicileri değiştirmeniz gerekmez.
+
+`et_cad_get_context` çağrısı `nextOffset` döndürdüğü sürece bu değeri sonraki isteğin `offset` alanına yazın. Düzenlemeden önce tüm sayfalardaki referansları, dikdörtgenleri, kilitli nesneleri ve katmanları birleştirin. Tek bir çizim kaynağı belirtin. Geçmişi çizim ayrıntılarından okuyun ve sürümlerle adayları kimliğe göre indirin. Teslim yanıtları artık dahili depolama yollarını içermez.
+
 ## Latest — Gömülü CAD düzenleme
 
 Komut ilkesiyle yerel tutamaçları, bağlam menülerini ve UCS denetimlerini kullanmak için `AcApEditPolicy.allowDirectEditing` değerini `true` yapın. Mevcut kısıtlamalar varsayılan olarak korunur. DSH geçerli katmanı kullanır. Temel sürümü değiştirdiğinizde referansları yeniden seçin.

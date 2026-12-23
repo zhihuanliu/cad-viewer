@@ -5,6 +5,14 @@ export * from '@mlightcad/mtext-renderer'
 /** Share preset font downloads without changing the size of the text pool. */
 class AcTrPreviewTextRenderer extends UnifiedRenderer {
   private warming?: Promise<void>
+  private catalog?: Promise<void>
+
+  override setFontUrl(url: string) {
+    // The viewer starts opening files without awaiting setFontUrl. The renderer
+    // first reads the main catalog, then tells workers to use this same URL.
+    this.catalog = super.setFontUrl(url)
+    return this.catalog
+  }
 
   override async loadFonts(
     fonts: readonly string[],
@@ -16,8 +24,10 @@ class AcTrPreviewTextRenderer extends UnifiedRenderer {
       this.getDefaultMode() !== 'worker' ||
       !FontManager.instance.enableFontCache ||
       navigator.hardwareConcurrency === 1
-    )
+    ) {
+      await this.catalog
       return super.loadFonts(fonts, options)
+    }
 
     // Flash forwards no-store. Let one worker populate the renderer's own
     // IndexedDB cache before asking the rest of the pool to parse these faces.
@@ -40,6 +50,9 @@ class AcTrPreviewTextRenderer extends UnifiedRenderer {
   }
 
   private async loadPool(fonts: readonly string[]) {
+    // Querying a worker before configuration caches a failed CDN lookup for
+    // the lifetime of the pool, even after the local catalog becomes available.
+    await this.catalog
     await super.loadFonts(fonts, { scope: 'one' }).catch(() => undefined)
     return super.loadFonts(fonts, { scope: 'all' })
   }

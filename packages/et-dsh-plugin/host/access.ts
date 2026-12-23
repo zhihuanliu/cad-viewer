@@ -4,16 +4,20 @@ import type { DshHostContext, Peer } from './types.js'
 import { VaultError } from './vault.js'
 
 /** 通过宿主工作区注册表确定会话归属,兼容工作目录已切换的会话。 */
-export async function workspaceOf(ctx: DshHostContext, sessionId: string) {
+export async function workspaceOf(
+  ctx: DshHostContext,
+  sessionId: string,
+  knownRoot?: string
+) {
   const workspace = ctx.workspaceRegistry
     .list()
     .find(item => item.sessionIds.includes(sessionId))
   if (workspace) return workspace.id
-  const scope = await ctx.workspaceFiles.scopeOf(sessionId)
-  if (!scope) return null
-  return (
-    (await ctx.workspaceRegistry.resolveByPath(scope.workspaceRoot))?.id ?? null
-  )
+  const root =
+    knownRoot ?? (await ctx.workspaceFiles.scopeOf(sessionId))?.workspaceRoot
+  return root
+    ? ((await ctx.workspaceRegistry.resolveByPath(root))?.id ?? null)
+    : null
 }
 
 export async function authorize(
@@ -22,7 +26,13 @@ export async function authorize(
   sessionId: string | null | undefined,
   write = false
 ) {
-  if (!peer?.principal || !sessionId || /[\\/]/.test(sessionId))
+  if (
+    !peer?.principal ||
+    typeof sessionId !== 'string' ||
+    !sessionId ||
+    sessionId.trim() !== sessionId ||
+    /[\\/\0]/.test(sessionId)
+  )
     throw new VaultError('forbidden', 'Session access required')
   const allowed = (action: string, resources: unknown[]) =>
     ctx.remoteAccess.decide({
@@ -37,8 +47,9 @@ export async function authorize(
   )
     throw new VaultError('forbidden', 'Session access denied')
   const scope = await ctx.workspaceFiles.scopeOf(sessionId)
-  if (!scope) throw new VaultError('forbidden', 'Unknown session')
-  const workspaceId = await workspaceOf(ctx, sessionId)
+  if (!scope?.workspaceRoot || scope.sessionId !== sessionId)
+    throw new VaultError('forbidden', 'Unknown session')
+  const workspaceId = await workspaceOf(ctx, sessionId, scope.workspaceRoot)
   if (
     !workspaceId ||
     !allowed(write ? 'etCad/write' : 'etCad/read', [

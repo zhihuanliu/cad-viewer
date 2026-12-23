@@ -194,6 +194,13 @@ await build({
     emptyOutDir: true,
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
+      output: {
+        // Keep the geometry barrel and its cyclic math re-exports in one chunk
+        // when the editor loads the STRETCH preview lazily.
+        manualChunks(id) {
+          if (id.includes('/@mlightcad/geometry-engine/')) return 'geometry'
+        }
+      },
       // 上游会捕获可选插件的动态导入失败。预览包只带内建的 CAD 工具，
       // 因而无需另行构建云盘、导出、OCR 或 Agent 等插件。
       external:
@@ -232,7 +239,10 @@ const compress = promisify(gzip)
 for await (const asset of glob('*.{wasm,js,css}', { cwd: assets })) {
   const file = join(assets, asset)
   if ((await stat(file)).size < 128 * 1024) continue
-  await writeFile(file + '.gz', await compress(await readFile(file)))
+  await writeFile(
+    file + '.gz',
+    await compress(await readFile(file), { level: 9 })
+  )
 }
 
 const manifest = JSON.parse(

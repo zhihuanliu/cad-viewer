@@ -1,4 +1,5 @@
 import {
+  type AcDbDatabase,
   AcDbOpenDatabaseErrorCode,
   AcDbProgressdEventArgs
 } from '@mlightcad/data-model'
@@ -114,6 +115,11 @@ export type AcEdEvents = {
    * undo can interleave DB edits with Design Review markup history.
    */
   'session-db-edit-committed': {}
+  /** A successful database undo or redo, excluding markup, measurements and empty stacks. */
+  'session-db-history-applied': {
+    database: AcDbDatabase
+    direction: 'undo' | 'redo'
+  }
   /** Emitted when the application busy indicator is shown or hidden */
   'busy-indicator': AcEdBusyIndicatorEventArgs
 }

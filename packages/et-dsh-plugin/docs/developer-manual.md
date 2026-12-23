@@ -82,7 +82,7 @@ iframe 是嵌在侧栏里的独立网页，有自己的窗口、DOM 和样式。
 
 示例中的 ID 需要换成当前会话的真实值。单数 `attachment` 取一张图，复数 `attachments` 列图。静态资源与单个附件也接受 HEAD，只返回响应头。Viewer 根路径缺少末尾斜杠时返回 308，让浏览器以正确的目录解析 `./assets/…`。HTTP 面板能看到资源和字节请求；iframe 消息可在对应窗口的 message 事件断点查看。
 
-仅有待发送附件时，列表可以为空。已发送图纸仍未进入列表时，查看 `$DSH_HOME/et-cad/debug.log`，先找对应会话的用户消息事件，再找索引写入记录。
+仅有待发送附件时，列表可以为空。已发送图纸仍未进入列表时，可临时给 Host 设置 `ET_DSH_DEBUG=1` 并重启，复现后查看 `$DSH_HOME/et-cad/debug.log` 中的图纸消息及索引写入记录。排查后移除该变量，默认不记录会话事件。自动归档在读取附件前及发布副本前检查发送人的工作区写权限。只读用户可通过会话索引预览附件，不会自动生成工作区副本。
 
 ## 4. 字节怎样变成可以切换的 CAD 文档
 
@@ -205,12 +205,12 @@ sequenceDiagram
 不变的规则：
 
 - 图纸身份 = 附件 ID 或归一化绝对路径；同名上传（不同附件 ID）是不同图纸。
-- 上传附件时自动归档并登记 V1，本地路径图纸首次登记时创建 V1；重复登记不覆盖历史版本，原路径随后被覆盖也不影响按版本重开。
+- 有工作区写权限时，上传附件会自动归档并登记 V1。本地路径图纸首次登记时创建 V1。重复登记保留历史，原路径随后被覆盖也不影响按版本重开。
 - 版本号从 1 递增；候选和失败的交付不占用版本号。版本文件写入后一次性登记版本并推进当前指针。
 - 旧版交付 API 的采用是条件更新：候选的 `baseVersion` 必须等于图纸当前版本，否则返回 409 `conflict`，调用方可以基于新版本重做；同一候选重复提交返回已经生成的版本（幂等）。
 - 任务记录按来源会话可见（`sessionId` 鉴权）；已采用版本与恢复属于工作区层面。采用结构化改动时，宿主会核对操作声明的图元 ID 与保留、锁定 ID。整图 DXF 需要人工审阅，当前没有几何等价性校验。
 
-图纸大小受 `host/vault.ts` 的 `MAX_DRAWING_BYTES`（128 MB）与轻量可读性校验约束：DXF 检查首段包含 `SECTION`/`ENTITIES`，DWG 检查 `AC1` 魔数；深度校验由查看器重新打开完成。
+`host/limits.ts` 将原图及手工存档限制为 128 MiB，将 AI 快照限制为 64 MiB。DXF 先检查首段是否包含 `SECTION` 或 `ENTITIES`，DWG 先检查 `AC1` 魔数。深度校验由查看器重新打开完成。几何计算最多处理 100,000 个模型空间对象。
 
 **编辑与保存**
 
@@ -222,15 +222,19 @@ sequenceDiagram
 
 读取请求通过 `?session=<sessionId>` 指定会话，写入请求在 JSON 中提供 `sessionId`。宿主结合已认证的调用方核对会话和工作区权限。
 
+从插件 1.9.6 起，提供 `source` 时只指定一个来源，侧栏使用 `attachmentId` 或 `path`。创建任务返回的 `task.drawing` 只含摘要，历史使用图纸详情接口查询。候选的 `fileRef` 为空，采用和恢复操作的 HTTP 响应省略 `deliveryPath`。请按下表中的 ID 下载文件。图纸和任务接口统一禁止缓存。静态资源的缓存策略独立。
+
 | 路由 | 说明 |
 | --- | --- |
 | `GET /et-dsh/drawings` | 工作区图纸列表（当前版本与摘要） |
 | `GET /et-dsh/drawings/<id>` | 图纸详情 + 版本历史 |
-| `GET /et-dsh/drawings/<id>/versions/<n>` | 不可变版本内容（历史重开 / 工作副本） |
+| `GET /et-dsh/drawings/<id>/versions/<n>` | 流式返回不可变版本内容，HEAD 只取元数据 |
+| `GET /et-dsh/tasks/<id>/candidates/<candidateId>/file` | 来源会话下载整图候选 |
 | `GET /et-dsh/drawings/<id>/compare?from=n&to=m` | 两版对比；有结构化变更才有对象级 diff |
 | `POST /et-dsh/drawings/manual-start` | 登记或查询图纸，取得当前版本基线 |
+| `POST /et-dsh/drawings/source-state` | 读取图纸身份、最新已保存版本和会话可见的锁状态。未登记时没有版本号。读取本身不创建 V1 |
 | `POST /et-dsh/drawings/<id>/manual-save` | 校验基线并保存下一版。携带 `copyName` 时新建独立图纸 |
-| `POST /et-dsh/drawings/<id>/restore` | 兼容旧客户端的直接升版接口。当前查看器通过读取版本内容恢复草稿 |
+| `POST /et-dsh/drawings/<id>/restore` | 直接发布历史内容时，`version` 为来源版本，`baseVersion` 为操作时所见的最新版本。后者缺失或类型错误返回 400，过期返回 409。常规查看器先恢复到草稿，明确保存后才升版 |
 | `GET/POST /et-dsh/tasks` | 会话任务列表 / 创建任务（未登记图纸自动登记 V1） |
 | `GET /et-dsh/tasks/<id>?session=…` | 任务详情（仅来源会话） |
 | `GET /et-dsh/tasks/<id>/brief?session=…` | 扩展任务简报（任务与轮次、底稿、要求、带用途引用） |

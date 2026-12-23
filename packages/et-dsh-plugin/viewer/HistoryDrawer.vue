@@ -21,7 +21,9 @@ const title = computed(() =>
 )
 const list = ref<HTMLElement>()
 const jumping = ref(false)
-const blocked = computed(() => state.busy || !!state.command || jumping.value)
+const blocked = computed(
+  () => props.editor.blocked || state.busy || !!state.command || jumping.value
+)
 const clock = computed(
   () =>
     new Intl.DateTimeFormat(locale.value, {
@@ -159,16 +161,23 @@ function description(item: (typeof state.history)[number]) {
           {{ text('restoreHint') }}
         </p>
         <article
-          v-for="(item, index) in state.history"
+          v-for="item in state.history"
           :key="item.version"
           class="et-history-version"
         >
           <div class="et-version-info">
             <div class="et-version-heading">
-              <bdi>V{{ item.version }}</bdi
-              ><span v-if="!index" class="et-history-tag">{{
-                text('latest')
-              }}</span>
+              <bdi>{{ 'V' + item.version }}</bdi
+              ><span
+                v-if="item.version === state.latestVersion"
+                class="et-history-tag"
+                >{{ text('latest') }}</span
+              >
+              <span
+                v-else-if="item.version === state.version"
+                class="et-history-tag"
+                >{{ text('current') }}</span
+              >
             </div>
             <div v-if="description(item)" class="et-version-note">
               {{ description(item) }}
@@ -181,7 +190,7 @@ function description(item: (typeof state.history)[number]) {
             }}</bdi>
           </div>
           <el-popconfirm
-            v-if="index"
+            v-if="item.version !== state.latestVersion"
             :title="text('restoreConfirm') + ' V' + item.version + '?'"
             :confirm-button-text="text('restore')"
             :cancel-button-text="workspace('cancel')"
@@ -191,7 +200,7 @@ function description(item: (typeof state.history)[number]) {
               ><el-button
                 data-action="restore"
                 size="small"
-                :disabled="blocked"
+                :disabled="blocked || props.editor.conflict"
                 >{{ text('restore') }}</el-button
               ></template
             >

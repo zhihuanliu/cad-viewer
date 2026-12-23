@@ -20,10 +20,12 @@ import { constants, createReadStream } from 'node:fs'
 import {
   copyFile,
   mkdir,
+  open,
   readdir,
   readFile,
   realpath,
   rm,
+  stat,
   writeFile
 } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
@@ -412,19 +414,17 @@ export interface RegisteredDrawing {
   currentVersion: number
 }
 
+function workspaceAlias(path: string) {
+  return join(dataDir(), 'workspace-paths', sha256Hex(normalizePath(path)) + '.json')
+}
+
 /** Resolve aliases without creating a version when another tab only previews the file. */
 export async function acapSourceDrawingId(
   source: RegisterDrawingInput['source']
 ) {
   let identity = drawingIdentity(source)
   if (source?.path && !source.attachmentId) {
-    const alias = await readJson(
-      join(
-        dataDir(),
-        'workspace-paths',
-        sha256Hex(normalizePath(source.path)) + '.json'
-      )
-    )
+    const alias = await readJson(workspaceAlias(source.path))
     if (typeof alias?.attachmentId === 'string')
       identity = drawingIdentity({ attachmentId: alias.attachmentId })
   }
@@ -563,6 +563,34 @@ export async function acapHasCopyReceipt(session: string, request: string) {
   return !!(await readJson(join(dataDir(), 'workspace-files', key + '.json')))
 }
 
+// Moving a file does not remove its attachment alias or its version history.
+async function workspaceNames(directory: string) {
+  const entries = await readdir(directory).catch(error => {
+    if (error.code === 'ENOENT') return []
+    throw error
+  })
+  const names = new Set(entries.map(name => name.toLowerCase()))
+  return async (name: string) => {
+    if (names.has(name.toLowerCase())) return false
+    const { identity, drawingId } = await acapSourceDrawingId({ path: join(directory, name) })
+    if (identity.startsWith('attachment:')) return false
+    try {
+      await stat(drawingFilePath(drawingId))
+      return false
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true
+      throw error
+    }
+  }
+}
+
+/** Check both visible files and paths already bound to a drawing. */
+export async function acapWorkspaceNameAvailable(root: string, name: string) {
+  if (!acapValidDrawingName(name)) return false
+  const available = await workspaceNames(join(await realpath(root), 'drawings'))
+  return available(name)
+}
+
 /** 先写完整临时文件再独占发布；同一上传或另存请求重试时只补登记。 */
 export async function publishWorkspaceDrawing(options: {
   sourceDrawing?: string
@@ -599,12 +627,17 @@ export async function publishWorkspaceDrawing(options: {
       const temp = join(directory, '.' + randomUUID() + '.tmp')
       await writeFile(temp, bytes, { flag: 'wx' })
       try {
+        const available = await workspaceNames(directory)
         const extension = extname(name)
         for (let suffix = 1; ; suffix++) {
           const candidate =
             suffix === 1
               ? name
               : name.slice(0, -extension.length) + '-' + suffix + extension
+          if (!(await available(candidate))) {
+            if (attachmentId) continue
+            throw new VaultError('conflict', 'Filename already exists')
+          }
           try {
             await copyFile(
               temp,
@@ -646,14 +679,7 @@ export async function publishWorkspaceDrawing(options: {
       throw conflict()
     const path = join(directory, published.name)
     if (attachmentId)
-      await writeJsonAtomically(
-        join(
-          dataDir(),
-          'workspace-paths',
-          sha256Hex(normalizePath(path)) + '.json'
-        ),
-        { attachmentId }
-      )
+      await writeJsonAtomically(workspaceAlias(path), { attachmentId })
     const drawing = await registerDrawing({
       sessionId,
       name: published.name,
@@ -718,11 +744,51 @@ export async function acapMatchVersion(
   }
 }
 
-/** 读取不可变版本内容,供历史重开与工作副本使用。 */
-export async function getVersionFile(drawingId: string, version: number) {
+async function versionRecord(drawingId: string, version: number) {
   const drawing = await getDrawing(drawingId)
-  if (!drawing) return null
-  const record = drawing.versions.find(item => item.version === version)
+  const record = drawing?.versions.find(item => item.version === version)
+  if (record && !FORMATS.has(record.format))
+    throw invalid('Invalid stored version')
+  return record
+}
+
+/** Stream immutable versions from the handle used for size checks. HEAD never reads CAD data. */
+export async function acapVersionDownload(
+  drawingId: string,
+  version: number,
+  head: boolean
+) {
+  const record = await versionRecord(drawingId, version)
+  if (!record) throw notFound()
+  const file = await open(
+    versionFilePath(drawingId, version, record.format),
+    'r'
+  ).catch(error => {
+    if (error.code === 'ENOENT') throw notFound()
+    throw error
+  })
+  try {
+    const info = await file.stat()
+    if (!info.isFile() || !info.size) throw invalid('Empty drawing version')
+    if (info.size > acapMaxDrawingBytes)
+      throw new VaultError('size-limit', 'Drawing too large')
+    const body = head ? null : file.readableWebStream({ autoClose: true })
+    if (head) await file.close()
+    return {
+      body,
+      size: info.size,
+      format: record.format,
+      fileName: record.fileName
+    }
+  } catch (error) {
+    await file.close()
+    throw error
+  }
+}
+
+/** 读取不可变版本内容,供完整性校验与工作副本使用。 */
+export async function getVersionFile(drawingId: string, version: number) {
+  const record = await versionRecord(drawingId, version)
   if (!record) return null
   try {
     const bytes = await readFile(
@@ -805,7 +871,7 @@ export async function createTask({
   refs
 }: CreateTaskInput) {
   if (!sessionId) throw invalid('sessionId required')
-  // 任务只需图纸身份与当前版本;整张登记记录原样透出,供调用方继续使用。
+  // Existing drawings contain internal identities and the entire revision log.
   let drawing: RegisteredDrawing | Drawing
   if (drawingId) {
     const record = await getDrawing(drawingId)
@@ -876,7 +942,20 @@ export async function createTask({
   if (snapshot)
     await writeBytesAtomically(taskFilePath(taskId) + '.dxf', snapshot.bytes)
   await writeJsonAtomically(taskFilePath(taskId), task)
-  return { ...taskSummary()(task), drawing }
+  return {
+    ...taskSummary()(task),
+    drawing:
+      'versions' in drawing
+        ? {
+            drawingId: drawing.drawingId,
+            name: drawing.name,
+            format: drawing.format,
+            currentVersion: drawing.currentVersion,
+            createdAt: drawing.createdAt,
+            updatedAt: drawing.updatedAt
+          }
+        : drawing
+  }
 }
 
 function appendRef(task: Task, ref: TaskRefInput) {

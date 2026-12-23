@@ -79,6 +79,30 @@ test('candidate rounds reject invalid numbers and store only requested rounds in
     await assert.rejects(add(Number.MAX_SAFE_INTEGER + 1), { code: 'invalid' })
   }))
 
+for (const attachmentId of [undefined, 'a1'])
+  test(`moved ${attachmentId ? 'upload' : 'copy'} keeps its path reserved for its own history`, () =>
+    withHome(async root => {
+      const input = {
+        root,
+        sessionId: 's1',
+        requestId: 'original',
+        name: 'floor.dxf',
+        bytes: Buffer.from(SMALL_DXF)
+      }
+      const original = await publishWorkspaceDrawing({ ...input, attachmentId })
+      await saveManualVersion(original.drawingId, 1, 's1', 'edit', Buffer.from(V2_DXF))
+      await rm(original.path)
+      await assert.rejects(
+        publishWorkspaceDrawing({ ...input, requestId: 'copy' }),
+        { code: 'conflict' }
+      )
+      const upload = await publishWorkspaceDrawing({ ...input, attachmentId: 'a2' })
+      assert.equal(upload.name, 'floor-2.dxf')
+      assert.notEqual(upload.drawingId, original.drawingId)
+      assert.equal((await getDrawing(original.drawingId)).currentVersion, 2)
+      await assert.rejects(readFile(original.path), { code: 'ENOENT' })
+    }))
+
 test('manual versions, archived uploads and named copies retain distinct baselines', () =>
   withHome(async root => {
     const input = {

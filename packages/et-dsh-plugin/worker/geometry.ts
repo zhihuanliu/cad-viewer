@@ -19,6 +19,7 @@ import {
   acapGeometryInfo as info
 } from '../geometry-info.ts'
 import { validateChangeGroups } from '../host/change-schema.ts'
+import type { AcApQuote } from '../host/quotes.js'
 import type { AcApEditScope, TaskRefSelection } from '../host/vault.js'
 import { acapCommitProposal, type ChangeGroup } from '../viewer/changes.ts'
 
@@ -126,6 +127,7 @@ function measure(e: AcDbEntity) {
   throw Error('unsupported-measurement')
 }
 type Args = {
+  rectangles?: Pick<AcApQuote, 'quoteId' | 'number' | 'bboxWcs'>[]
   units?: number
   changes?: ChangeGroup[]
   points?: Point[]
@@ -136,8 +138,8 @@ type Args = {
   layer?: string
 } & TaskRefSelection
 // Leave room for the envelope, counts, warnings and continuation offset.
-function toolBudget() {
-  let remaining = 32 * 1024 - 384
+function toolBudget(envelopeBytes = 0) {
+  let remaining = 32 * 1024 - 384 - envelopeBytes
   return (item: unknown) => {
     remaining -= Buffer.byteLength(JSON.stringify(item)) + 1
     return remaining >= 0
@@ -195,26 +197,60 @@ async function calculate(name: string, a: Args) {
     }
     return { bounds }
   }
-  if (name === 'get_context')
-    return {
+  if (name === 'get_context') {
+    const { offset = 0, rectangles = [] } = a
+    if (!Number.isSafeInteger(offset) || offset < 0)
+      throw Error('invalid-range')
+    const page = {
       units,
       coordinates: 'WCS',
       currentLayer: db.clayer,
-      layers: doc.layerStore.getLayers(),
       count: items.size,
-      refs: contextRefs.map(r =>
+      refs: [] as unknown[],
+      rectangles: [] as typeof rectangles,
+      locked: [] as string[],
+      layers: [] as ReturnType<typeof doc.layerStore.getLayers>
+    }
+    const fits = toolBudget(Buffer.byteLength(JSON.stringify(page)))
+    // One cursor covers all four arrays. Only expand hit geometry for this page.
+    // Filtering the returned page must never change the worker's validation scope.
+    let skipped = offset,
+      next = offset
+    function append<T, U>(
+      source: readonly T[],
+      target: U[],
+      describe: (item: T) => U
+    ) {
+      const start = Math.min(skipped, source.length)
+      skipped -= start
+      for (let i = start; i < source.length; i++) {
+        const item = describe(source[i])
+        if (!fits(item)) {
+          if (next === offset) throw Error('context-item-limit')
+          return false
+        }
+        target.push(item)
+        next++
+      }
+      return true
+    }
+    const complete =
+      append(contextRefs, page.refs, r =>
         r.selection.hit
           ? {
               ...r,
               selection: {
                 ...r.selection,
-                hit: info(get(r.selection.hit.objectId))
+                hit: queryRow(get(r.selection.hit.objectId), false)
               }
             }
           : r
-      ),
-      locked
-    }
+      ) &&
+      append(rectangles, page.rectangles, r => r) &&
+      append(locked, page.locked, id => id) &&
+      append(doc.layerStore.getLayers(), page.layers, layer => layer)
+    return complete ? page : { ...page, nextOffset: next }
+  }
   if (name === 'query') {
     const { offset = 0, limit = 50, bboxWcs: box } = a
     if (

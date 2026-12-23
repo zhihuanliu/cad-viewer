@@ -6,6 +6,12 @@ title: 'Release Upgrade Notes'
 
 This page records public API and module-level upgrade changes for `@mlightcad/cad-simple-viewer`, `@mlightcad/cad-editor`, and related packages, organized by release. For how to move the whole package set to a target version, see the [Synchronized Upgrade Guide](./upgrade-guide).
 
+## Latest — DSH plugin 1.9.6
+
+Direct `POST /et-dsh/drawings/<id>/restore` calls now require the current `baseVersion` as a positive integer. On HTTP 409, reload the history and let the user choose again. The new `session-db-history-applied` event reports the database and direction only for successful undo and redo steps. Existing listeners need no changes.
+
+Call `et_cad_get_context` with `nextOffset` as `offset` until no next page remains. Combine references, rectangles, locked objects and layers from every page before editing. Send only one drawing source. Read history from the drawing details and download versions or candidates by ID. HTTP responses no longer expose internal storage paths.
+
 ## Latest — Embedded CAD editing
 
 Set `AcApEditPolicy.allowDirectEditing` to `true` to enable native grips, context menus and UCS controls under a command policy. Existing policies keep the previous restrictions by default. DSH now uses the native current layer. Re-select references when switching task baselines.

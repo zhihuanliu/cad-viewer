@@ -5,15 +5,14 @@
  * 任务相关内容按来源会话鉴权,已采用版本与恢复按工作区可见。
  */
 import { createHash } from 'node:crypto'
-import { readdir } from 'node:fs/promises'
-import { extname } from 'node:path'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { pipeline } from 'node:stream/promises'
+import { promisify, toUSVString } from 'node:util'
 import { gunzip } from 'node:zlib'
 
 import { authorize, readScopedFile, workspaceOf } from './access.js'
 import { acapReadAttachment, readAttachmentIndex } from './attachments.js'
 import { acapMaxDrawingBytes, acapMaxSnapshotBytes } from './limits.js'
+import { conflict, invalid, notFound } from './storage.js'
 import type { DshHostContext, FileAttachmentRef, Peer } from './types.js'
 import type {
   AddCandidateInput,
@@ -25,6 +24,8 @@ import {
   acapReviewCandidate,
   acapSourceDrawingId,
   acapTaskSnapshot,
+  acapVersionDownload,
+  acapWorkspaceNameAvailable,
   addCandidate,
   addTaskRef,
   adoptCandidate,
@@ -50,6 +51,12 @@ import {
 
 // A 128 MiB drawing expands by 4/3 in a JSON Base64 field.
 const MAX_BODY_BYTES = Math.ceil(acapMaxDrawingBytes / 3) * 4 + 1024 * 1024
+
+function requireVersion(value: unknown) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+    throw invalid('Invalid drawing version')
+  return value
+}
 
 function json(status: number, body?: unknown) {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -89,6 +96,8 @@ function methodOf(request: Request) {
 }
 
 function errorResponse(error: unknown) {
+  if (error instanceof Error && error.name === 'AbortError')
+    return new Response(null, { status: 499 })
   if (error instanceof VaultError) {
     const status =
       error.code === 'conflict'
@@ -118,14 +127,17 @@ async function readBody(request: Request) {
   }
   const chunks: Buffer[] = []
   let total = 0
-  for await (const chunk of request.body as unknown as AsyncIterable<Uint8Array>) {
+  if (!request.body) throw new VaultError('invalid', 'Missing request body')
+  for await (const chunk of request.body) {
     total += chunk.byteLength
     if (total > MAX_BODY_BYTES) {
       throw new VaultError('size-limit', 'request body too large')
     }
-    chunks.push(Buffer.from(chunk))
+    chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength))
   }
-  const raw = Buffer.concat(chunks).toString('utf8')
+  const raw = (
+    chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, total)
+  ).toString('utf8')
   try {
     const parsed: unknown = JSON.parse(raw)
     return parsed && typeof parsed === 'object'
@@ -199,6 +211,20 @@ interface DrawingSource {
   attachmentId?: string
   path?: string
   workspaceId?: string
+}
+
+// Identity resolution and byte lookup must refer to the same upload or path.
+function drawingSource(value: unknown) {
+  if (value === undefined) return
+  if (!value || typeof value !== 'object')
+    throw new VaultError('invalid', 'Invalid drawing source')
+  const source = value as DrawingSource
+  const ids = [source.attachmentId, source.workspaceId, source.path].filter(
+    id => id !== undefined
+  )
+  if (ids.length !== 1 || !decodeField(ids[0]))
+    throw new VaultError('invalid', 'Invalid drawing source')
+  return source
 }
 
 /**
@@ -301,11 +327,16 @@ export function registerApiRoutes(
             return json(200, await turns.status(rawId, scope.sessionId))
           if (!writing || !payload) return route()
           if (kind === 'drawings' && rawId === 'source-state' && !op) {
-            const source = payload.source as DrawingSource | undefined
+            const source = drawingSource(payload.source)
             const id =
               decodeField(payload.versionDrawingId) ||
               (await acapSourceDrawingId(source)).drawingId
-            return json(200, turns.lockState(id, scope.sessionId))
+            const drawing = await getDrawing(id)
+            return json(200, {
+              ...turns.lockState(id, scope.sessionId),
+              drawingId: id,
+              version: drawing?.currentVersion
+            })
           }
           const task =
             kind === 'tasks' && rawId ? await getTask(rawId) : undefined
@@ -332,21 +363,43 @@ export function registerApiRoutes(
       res: import('node:http').ServerResponse,
       peer?: Peer
     ) => {
+      const controller = new AbortController()
+      const onClose = () => {
+        if (!res.writableFinished) controller.abort()
+      }
+      res.once('close', onClose)
       try {
         const request = new Request(
           new URL(req.url ?? '/', 'http://localhost'),
           {
             method: req.method,
+            signal: controller.signal,
             headers: req.headers as unknown as HeadersInit,
             ...(req.method === 'POST' ? { body: req, duplex: 'half' } : {})
           } as RequestInit
         )
         const result = await dispatch(request, peer)
-        res.writeHead(result.status, Object.fromEntries(result.headers))
-        res.end(Buffer.from(await result.arrayBuffer()))
-      } catch {
-        res.writeHead(500)
-        res.end()
+        if (controller.signal.aborted) {
+          await result.body?.cancel()
+          return
+        }
+        res.writeHead(result.status, {
+          ...Object.fromEntries(result.headers),
+          'cache-control': 'no-store'
+        })
+        if (result.body)
+          await pipeline(result.body, res, { signal: controller.signal })
+        else res.end()
+      } catch (error) {
+        if (controller.signal.aborted || res.destroyed) return
+        if (res.headersSent)
+          res.destroy(error instanceof Error ? error : undefined)
+        else {
+          res.writeHead(500, { 'cache-control': 'no-store' })
+          res.end()
+        }
+      } finally {
+        res.off('close', onClose)
       }
     }
     ctx.effect(
@@ -389,15 +442,8 @@ function apiRoutes(
               decodeField(payload?.sessionId),
               true
             )
-            const name = decodeField(payload?.name).toLowerCase()
-            const names = await readdir(
-              join(scope.workspaceRoot, 'drawings')
-            ).catch(error => {
-              if (error.code === 'ENOENT') return []
-              throw error
-            })
             return json(200, {
-              available: !names.some(item => item.toLowerCase() === name)
+              available: await acapWorkspaceNameAvailable(scope.workspaceRoot, decodeField(payload?.name))
             })
           }
           if (
@@ -407,7 +453,7 @@ function apiRoutes(
           ) {
             const body = payload ?? {}
             const sessionId = decodeField(body.sessionId)
-            const source = body.source as DrawingSource | undefined
+            const source = drawingSource(body.source)
             const name = drawingNameFromBody(body, source)
             const readBytes = bytesReaderFor(
               ctx,
@@ -496,8 +542,11 @@ function apiRoutes(
                 typeof body.bytesGzip !== 'string')
             )
               throw new VaultError('invalid', 'Invalid manual save')
-            if (!(await getDrawing(drawingId)))
-              throw new VaultError('not-found', 'Drawing not found')
+            const baseVersion = requireVersion(body.baseVersion)
+            const drawing = await getDrawing(drawingId)
+            if (!drawing) throw notFound()
+            if (baseVersion > drawing.currentVersion)
+              throw conflict({ currentVersion: drawing.currentVersion })
             const bytes =
               typeof body.bytes === 'string'
                 ? Buffer.from(body.bytes, 'base64')
@@ -514,7 +563,7 @@ function apiRoutes(
                 200,
                 await publishWorkspaceDrawing({
                   sourceDrawing: drawingId,
-                  baseVersion: Number(body.baseVersion),
+                  baseVersion,
                   root: scope.workspaceRoot,
                   name: decodeField(body.copyName),
                   bytes,
@@ -527,7 +576,7 @@ function apiRoutes(
               200,
               await saveManualVersion(
                 drawingId,
-                Number(body.baseVersion),
+                baseVersion,
                 sessionId,
                 requestId,
                 bytes,
@@ -547,17 +596,21 @@ function apiRoutes(
             const version = Number(segments[4])
             if (!Number.isInteger(version) || version < 1)
               return json(400, { error: 'invalid' })
-            const file = await getVersionFile(drawingId, version)
-            if (!file) return json(404, { error: 'not-found' })
-            return new Response(method === 'HEAD' ? null : file.bytes, {
+            const file = await acapVersionDownload(
+              drawingId,
+              version,
+              method === 'HEAD'
+            )
+            // Node and lib.dom declare incompatible overloads for the same web stream.
+            return new Response(file.body as unknown as BodyInit | null, {
               status: 200,
               headers: {
                 'Content-Type':
-                  extname(file.fileName) === '.dwg'
+                  file.format === 'dwg'
                     ? 'application/acad'
                     : 'application/dxf',
-                'Content-Length': String(file.bytes.byteLength),
-                'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(file.fileName)}`
+                'Content-Length': String(file.size),
+                'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(toUSVString(file.fileName))}`
               }
             })
           }
@@ -574,17 +627,15 @@ function apiRoutes(
           if (segments[3] === 'restore') {
             if (method !== 'POST') return json(405, { error: 'method' })
             const body = payload ?? {}
-            const version = await restoreVersion({
-              baseVersion:
-                typeof body.baseVersion === 'number'
-                  ? body.baseVersion
-                  : undefined,
-              drawingId,
-              sessionId: decodeField(body?.sessionId),
-              version: Number(body?.version),
-              taskId: decodeField(body?.taskId) || null,
-              summary: decodeField(body?.summary) || null
-            })
+            const { deliveryPath: _deliveryPath, ...version } =
+              await restoreVersion({
+                baseVersion: requireVersion(body.baseVersion),
+                drawingId,
+                sessionId: decodeField(body?.sessionId),
+                version: requireVersion(body.version),
+                taskId: decodeField(body?.taskId) || null,
+                summary: decodeField(body?.summary) || null
+              })
             return json(200, { version })
           }
           return json(404, { error: 'not-found' })
@@ -619,7 +670,7 @@ function apiRoutes(
               const body = payload ?? {}
               const sessionId = decodeField(body?.sessionId)
               if (!sessionId) return json(400, { error: 'invalid' })
-              const source = body?.source as DrawingSource | undefined
+              const source = drawingSource(body.source)
               const name = body.drawingId
                 ? ''
                 : drawingNameFromBody(body, source)
@@ -657,8 +708,8 @@ function apiRoutes(
                   request.signal
                 ),
                 baselineVersion:
-                  body.drawingId && typeof body.baselineVersion === 'number'
-                    ? body.baselineVersion
+                  body.drawingId && body.baselineVersion !== undefined
+                    ? requireVersion(body.baselineVersion)
                     : undefined,
                 units:
                   typeof body.units === 'number' && Number.isInteger(body.units)
@@ -743,8 +794,8 @@ function apiRoutes(
               taskId,
               sessionId: decodeField(body?.sessionId),
               baselineVersion:
-                typeof body.baselineVersion === 'number'
-                  ? body.baselineVersion
+                body.baselineVersion !== undefined
+                  ? requireVersion(body.baselineVersion)
                   : undefined,
               purpose: decodeField(body?.purpose),
               selection: body?.selection as TaskRefSelection,
@@ -759,7 +810,7 @@ function apiRoutes(
             const task = await rebaseTask({
               taskId,
               sessionId: decodeField(body?.sessionId),
-              baselineVersion: Number(body?.baselineVersion)
+              baselineVersion: requireVersion(body.baselineVersion)
             })
             return json(200, { task: visibleTask(task) })
           }
@@ -771,13 +822,8 @@ function apiRoutes(
             if (typeof body?.bytes === 'string' && body.bytes) {
               bytes = Buffer.from(body.bytes, 'base64')
             }
-            if (
-              !Number.isSafeInteger(body.baseVersion) ||
-              (body.baseVersion as number) < 1
-            )
-              throw new VaultError('invalid', 'baseVersion required')
             const candidate = await addCandidate({
-              baseVersion: body.baseVersion as number,
+              baseVersion: requireVersion(body.baseVersion),
               taskId,
               sessionId: decodeField(body?.sessionId),
               round,
@@ -788,7 +834,7 @@ function apiRoutes(
               summary: decodeField(body?.summary),
               extensionId: decodeField(body?.extensionId)
             })
-            return json(200, { candidate })
+            return json(200, { candidate: { ...candidate, fileRef: null } })
           }
           if (segments[3] === 'adopt') {
             if (method !== 'POST') return json(405, { error: 'method' })
@@ -797,18 +843,19 @@ function apiRoutes(
             if (typeof body?.bytes === 'string' && body.bytes) {
               bytes = Buffer.from(body.bytes, 'base64')
             }
-            const version = await adoptCandidate({
-              taskId,
-              sessionId: decodeField(body?.sessionId),
-              candidateId: decodeField(body?.candidateId),
-              acceptedChangeIds: body?.acceptedChangeIds as
-                | string[]
-                | undefined,
-              bytes,
-              fileName: decodeField(body?.fileName),
-              summary: decodeField(body?.summary),
-              adoptionKey: decodeField(body?.adoptionKey)
-            })
+            const { deliveryPath: _deliveryPath, ...version } =
+              await adoptCandidate({
+                taskId,
+                sessionId: decodeField(body?.sessionId),
+                candidateId: decodeField(body?.candidateId),
+                acceptedChangeIds: body?.acceptedChangeIds as
+                  | string[]
+                  | undefined,
+                bytes,
+                fileName: decodeField(body?.fileName),
+                summary: decodeField(body?.summary),
+                adoptionKey: decodeField(body?.adoptionKey)
+              })
             return json(200, { version })
           }
           if (

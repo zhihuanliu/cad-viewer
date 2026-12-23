@@ -74,8 +74,8 @@ const units = {
 }
 const tools: Record<string, [string, Body]> = {
   get_context: [
-    'Read the current CAD task, targets, WCS drawing units, layers and protections. Use the taskId from cad-context/v1 or cad-task/v1. For explicit edits validate then propose_changes if canPropose is true.',
-    {}
+    'Read the current CAD task, targets, WCS drawing units, layers and protections. Use the taskId from cad-context/v1 or cad-task/v1. Pass nextOffset as offset until absent, combining refs, rectangles, locked and layers across pages before planning any edits. For explicit edits validate then propose_changes if canPropose is true.',
+    { offset: { type: 'integer' } }
   ],
   query: [
     'Page through geometry using nextOffset as offset until absent. For detailsOmitted, query one ID or set detailOffset: 0. bboxWcs is [xmin,ymin,xmax,ymax]. When partial is true, report unlocatedCount separately and do not claim complete counts. Never infer coordinates for boundsUnavailable items.',
@@ -372,6 +372,19 @@ export class AcApTurns {
               throw conflict()
             if (name === 'capture')
               return t.readOnly ? { available: false } : this.capture(t, signal)
+            if (name === 'get_context') {
+              // Include the submitted rectangles in the same page budget as geometry.
+              args = {
+                ...args,
+                rectangles: t.quotes
+                  ?.filter(q => q.bboxWcs)
+                  .map(q => ({
+                    quoteId: q.quoteId,
+                    number: q.number,
+                    bboxWcs: q.bboxWcs
+                  }))
+              }
+            }
             const result =
               simulation ?? (await t.worker!.run(name, args, signal))
             await this.verifyAccess(t)
@@ -400,13 +413,6 @@ export class AcApTurns {
                 drawingId: task.drawingId,
                 baselineVersion: task.baselineVersion,
                 fingerprint: task.snapshotHash,
-                rectangles: t.quotes
-                  ?.filter(q => q.bboxWcs)
-                  .map(q => ({
-                    quoteId: q.quoteId,
-                    number: q.number,
-                    bboxWcs: q.bboxWcs
-                  })),
                 canPropose:
                   !child &&
                   !task.readOnly &&
@@ -709,8 +715,8 @@ export class AcApTurns {
         if (!body.draftRevision) throw forbidden()
         return fn()
       }
+      const drawing = task ? undefined : await getDrawing(id)
       if (op === 'manual-save' && !task && typeof body.requestId === 'string') {
-        const drawing = await getDrawing(id)
         const saved = drawing?.versions.some(
           v =>
             v.manualRequestId === body.requestId &&
@@ -735,91 +741,44 @@ export class AcApTurns {
         if (op === 'review') return this.review(current, body)
         validateRef(body.selection)
       }
-      if (!task) {
-        const drawing = await getDrawing(id)
-        if (!drawing) return fn()
-        const current = await head(id, drawing.currentVersion, session)
+      if (!drawing) return fn()
+      const saving = op === 'manual-save'
+      const updating = op === 'revision'
+      const starting = op === 'tasks' && !!body.draftRevision
+      if (!saving && !updating && !starting) return fn()
 
-        if (
-          op === 'manual-save' &&
-          body.copyName &&
-          body.baseVersion !== drawing.currentVersion
-        )
-          return fn()
-        if (
-          op === 'manual-save' &&
-          body.copyName &&
-          body.draftRevision &&
-          body.draftRevision === current?.revision
-        ) {
-          const response = await fn()
-          if (response.ok)
-            await writeJsonAtomically(headFile(id, session), {
-              version: drawing.currentVersion,
-              revision: null
-            })
-          return response
-        }
-        if (
-          op === 'revision' ||
-          op === 'manual-save' ||
-          (op === 'tasks' && body.draftRevision)
-        ) {
-          if (
-            (current?.revision ?? null) !==
-            (op === 'revision'
-              ? body.previousRevision
-              : (body.draftRevision ?? null))
-          )
-            throw conflict()
-          if (op === 'revision' || op === 'tasks') {
-            if (
-              body.baseVersion !== drawing.currentVersion &&
-              body.baselineVersion !== drawing.currentVersion
-            )
-              throw conflict()
-            const revision = body.draftRevision
-            if (
-              revision !== null &&
-              (typeof revision !== 'string' ||
-                !/^([a-f0-9]{32}|[a-f0-9-]{36})$/.test(revision))
-            )
-              throw forbidden()
-            const hash =
-              op === 'tasks' && Buffer.isBuffer(body.snapshotBytes)
-                ? sha256Hex(body.snapshotBytes)
-                : undefined
-            if (op === 'tasks' && current?.hash && current.hash !== hash)
-              throw conflict()
-            if (op === 'tasks') {
-              if (
-                !revision ||
-                body.snapshotId !== revision ||
-                !Array.isArray(body.refs)
-              )
-                throw forbidden()
-              for (const ref of body.refs) validateRef(ref?.selection)
-              const response = await fn()
-              if (response.ok)
-                await writeJsonAtomically(headFile(id, session), {
-                  version: drawing.currentVersion,
-                  session,
-                  revision,
-                  hash
-                })
-              return response
-            }
-            await writeJsonAtomically(headFile(id, session), {
-              version: drawing.currentVersion,
-              session,
-              revision,
-              hash
-            })
-            if (op === 'revision') return Response.json({ ok: true })
-          }
-        }
+      const version = drawing.currentVersion
+      const base = starting ? body.baselineVersion : body.baseVersion
+      // A copy of an older version never changes the current version's draft.
+      if (saving && body.copyName && base !== version) return fn()
+      if (!saving && base !== version) throw conflict()
+
+      const current = await head(id, version, session)
+      const previous = updating ? body.previousRevision : (body.draftRevision ?? null)
+      if ((current?.revision ?? null) !== previous) throw conflict()
+      if (saving) {
+        const response = await fn()
+        if (response.ok && body.copyName && current?.revision)
+          await writeJsonAtomically(headFile(id, session), { version, revision: null })
+        return response
       }
-      return fn()
+
+      const revision = body.draftRevision
+      if (revision !== null && (typeof revision !== 'string' ||
+          !/^([a-f0-9]{32}|[a-f0-9-]{36})$/.test(revision)))
+        throw forbidden()
+      const hash = starting && Buffer.isBuffer(body.snapshotBytes)
+        ? sha256Hex(body.snapshotBytes) : undefined
+      if (starting) {
+        if (current?.hash && current.hash !== hash) throw conflict()
+        if (!revision || body.snapshotId !== revision || !Array.isArray(body.refs))
+          throw forbidden()
+        for (const ref of body.refs) validateRef(ref?.selection)
+      }
+      const response = starting ? await fn() : Response.json({ ok: true })
+      if (response.ok)
+        await writeJsonAtomically(headFile(id, session), { version, session, revision, hash })
+      return response
     })
   }
   private async review(task: Task, b: Body) {

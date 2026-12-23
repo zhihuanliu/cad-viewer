@@ -159,10 +159,13 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1')
   if (url.pathname === '/') {
     res.setHeader('Content-Type', 'text/html')
+    // Keep the guide's 443 px model viewport despite the 26 px revision row.
+    // Otherwise the same drag selects a different area in drawing coordinates.
+    const height = process.env.ET_CAD_GUIDE ? 706 : 680
     res.end(`<html lang="zh-CN"><script>
       window.messages = []
       addEventListener('message', event => window.messages.push(event.data))
-    </script><iframe allowfullscreen width="960" height="680" src="/et-dsh/viewer/?session=${sessionId}"></iframe>`)
+    </script><iframe allowfullscreen width="960" height="${height}" src="/et-dsh/viewer/?session=${sessionId}"></iframe>`)
     return
   }
   const route = routes.find(r => url.pathname.startsWith(r.path))
@@ -250,6 +253,12 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   const origin = `http://127.0.0.1:${(proxy ?? server).address().port}`
+  // Observing requests preserves browser caching. Routing them would disable it.
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (['http:', 'https:'].includes(url.protocol) && url.origin !== origin)
+      errors.push('Unexpected external request ' + url.origin + url.pathname)
+  })
   const start = async () => {
     const at = Date.now()
     await page.goto(origin)
@@ -444,6 +453,7 @@ try {
           .first()
           .boundingBox()
         assert.ok(box)
+        assert.ok(box.width > 572 && box.height > 434, JSON.stringify(box))
         await frame.locator('[data-action=quote]').click()
         await frame.locator('[data-action=quote][aria-pressed=true]').waitFor()
         await page.mouse.move(box.x + 104, box.y + 211)
@@ -464,6 +474,12 @@ try {
         )
         assert.equal(quote.objectIds, undefined)
         console.log('Real DWG rectangle (WCS)', quote.bboxWcs)
+        const expected = [454.815394, -4261.084364, 64521.190339, 26266.26951]
+        for (const [index, value] of expected.entries())
+          assert.ok(
+            Math.abs(quote.bboxWcs[index] - value) < 0.001,
+            'The canteen split must cover the original WCS rectangle'
+          )
         await page.mouse.move(box.x + 780, box.y + 275)
         await shot('quote')
         await page.keyboard.press('Escape')
