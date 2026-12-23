@@ -4,8 +4,6 @@ export const acuiViewerMessages = {
   zh: {
     manual: {
       incomplete: '部分图元未能读取或显示，请对照原图核实后再操作。',
-      missingFonts: '缺少字体',
-      fontCheck: '文字和标注可能与原图不同，点击检查字体映射。',
       editLatest: '编辑最新版',
       quoteReadOnly: '只读引用',
       quoteReadOnlyHint: '引用关联当前快照。编辑时将打开最新版本。',
@@ -36,6 +34,8 @@ export const acuiViewerMessages = {
       forbidden: '当前账号没有执行此图纸操作的权限。',
       snapshotLimit: 'AI 查图和改图支持最大 64 MiB 的 DXF 快照。',
       backupFailed: '无法备份草稿，请及时保存。',
+      searchDrawings: '搜索图纸',
+      noDrawings: '没有匹配的图纸',
       current: '当前',
       undone: '已撤销',
       latest: '最新',
@@ -90,9 +90,6 @@ export const acuiViewerMessages = {
     manual: {
       incomplete:
         'Some objects could not be read or displayed. Check the original drawing before proceeding.',
-      missingFonts: 'Missing fonts',
-      fontCheck:
-        'Text and dimensions may differ from the original. Check font mappings.',
       editLatest: 'Edit latest',
       quoteReadOnly: 'Read-only reference',
       quoteReadOnlyHint:
@@ -127,6 +124,8 @@ export const acuiViewerMessages = {
       forbidden: 'Your account lacks permission for this drawing operation.',
       snapshotLimit: 'AI review supports DXF snapshots up to 64 MiB.',
       backupFailed: 'Draft backup failed. Save your changes soon.',
+      searchDrawings: 'Search drawings',
+      noDrawings: 'No matching drawings',
       current: 'Current',
       undone: 'Undone',
       latest: 'Latest',
@@ -182,9 +181,6 @@ export const acuiViewerMessages = {
     manual: {
       incomplete:
         '一部の図形を読み込めないか、表示できません。作業を続ける前に元の図面を確認してください。',
-      missingFonts: '不足フォント',
-      fontCheck:
-        '文字と寸法が元の図面と異なる場合があります。フォントの割り当てを確認してください。',
       editLatest: '最新版を編集',
       quoteReadOnly: '読み取り専用の参照',
       quoteReadOnlyHint:
@@ -218,6 +214,8 @@ export const acuiViewerMessages = {
       snapshotLimit:
         'AI レビューで扱える DXF スナップショットは最大 64 MiB です。',
       backupFailed: '下書きをバックアップできません。変更を保存してください。',
+      searchDrawings: '図面を検索',
+      noDrawings: '一致する図面がありません',
       current: '現在',
       undone: '取り消し済み',
       latest: '最新',
@@ -272,9 +270,6 @@ export const acuiViewerMessages = {
     manual: {
       incomplete:
         '일부 객체를 읽거나 표시할 수 없습니다. 작업을 계속하기 전에 원본 도면을 확인하세요.',
-      missingFonts: '누락된 글꼴',
-      fontCheck:
-        '문자와 치수가 원본 도면과 다를 수 있습니다. 글꼴 매핑을 확인하세요.',
       editLatest: '최신 버전 편집',
       quoteReadOnly: '읽기 전용 참조',
       quoteReadOnlyHint:
@@ -308,6 +303,8 @@ export const acuiViewerMessages = {
       forbidden: '이 도면 작업을 수행할 권한이 없습니다.',
       snapshotLimit: 'AI 검토는 최대 64 MiB의 DXF 스냅샷을 지원합니다.',
       backupFailed: '초안을 백업하지 못했습니다. 변경 사항을 저장하세요.',
+      searchDrawings: '도면 검색',
+      noDrawings: '일치하는 도면이 없습니다',
       current: '현재',
       undone: '실행 취소됨',
       latest: '최신',
@@ -362,9 +359,6 @@ export const acuiViewerMessages = {
     manual: {
       incomplete:
         'Bazı nesneler okunamadı veya görüntülenemedi. Devam etmeden önce özgün çizimi kontrol edin.',
-      missingFonts: 'Eksik yazı tipleri',
-      fontCheck:
-        'Metin ve ölçüler özgün çizimden farklı görünebilir. Yazı tipi eşlemelerini kontrol edin.',
       editLatest: 'Son sürümü düzenle',
       quoteReadOnly: 'Salt okunur referans',
       quoteReadOnlyHint:
@@ -398,6 +392,8 @@ export const acuiViewerMessages = {
       snapshotLimit:
         'Yapay zekâ incelemesi en fazla 64 MiB boyutundaki DXF anlık görüntülerini destekler.',
       backupFailed: 'Taslak yedeklenemedi. Değişikliklerinizi kaydedin.',
+      searchDrawings: 'Çizim ara',
+      noDrawings: 'Eşleşen çizim yok',
       current: 'Geçerli',
       undone: 'Geri alındı',
       latest: 'En yeni',
@@ -452,9 +448,6 @@ export const acuiViewerMessages = {
     manual: {
       incomplete:
         'Některé objekty se nepodařilo načíst nebo zobrazit. Než budete pokračovat, zkontrolujte původní výkres.',
-      missingFonts: 'Chybějící písma',
-      fontCheck:
-        'Text a kóty se mohou lišit od originálu. Zkontrolujte mapování písem.',
       editLatest: 'Upravit nejnovější',
       quoteReadOnly: 'Odkaz jen pro čtení',
       quoteReadOnlyHint:
@@ -487,6 +480,8 @@ export const acuiViewerMessages = {
       forbidden: 'K této operaci s výkresem nemáte oprávnění.',
       snapshotLimit: 'Kontrola pomocí AI podporuje snímky DXF do 64 MiB.',
       backupFailed: 'Zálohování konceptu selhalo. Uložte změny.',
+      searchDrawings: 'Hledat výkresy',
+      noDrawings: 'Žádné odpovídající výkresy',
       current: 'Aktuální',
       undone: 'Vráceno',
       latest: 'Nejnovější',
@@ -542,9 +537,6 @@ export const acuiViewerMessages = {
     manual: {
       incomplete:
         'تعذّرت قراءة بعض العناصر أو عرضها. راجع الرسم الأصلي قبل المتابعة.',
-      missingFonts: 'خطوط مفقودة',
-      fontCheck:
-        'قد تختلف النصوص والأبعاد عن الرسم الأصلي. راجع تعيينات الخطوط.',
       editLatest: 'تحرير أحدث إصدار',
       quoteReadOnly: 'مرجع للقراءة فقط',
       quoteReadOnlyHint:
@@ -576,6 +568,8 @@ export const acuiViewerMessages = {
       forbidden: 'ليست لديك صلاحية تنفيذ هذه العملية على الرسم.',
       snapshotLimit: 'تدعم مراجعة الذكاء الاصطناعي لقطات DXF حتى 64 MiB.',
       backupFailed: 'تعذّر نسخ المسودة احتياطيًا. احفظ التغييرات قريبًا.',
+      searchDrawings: 'البحث في الرسومات',
+      noDrawings: 'لا توجد رسومات مطابقة',
       current: 'الحالية',
       undone: 'تم التراجع',
       latest: 'الأحدث',

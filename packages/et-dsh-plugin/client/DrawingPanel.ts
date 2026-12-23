@@ -1,3 +1,4 @@
+import { acapMaxDrawingBytes } from '../host/limits.js'
 import { type AcApQuote, acapQuotes } from '../host/quotes.js'
 import { apiRequest, decode, resourcePath } from './api.js'
 import panelStyles from './panel.css'
@@ -33,6 +34,13 @@ export function acuiCreateDrawingPanel(
   /** 不可变版本文档的查看器内身份（客户端按此身份与任务绑定对齐）。 */
   function versionAttachmentId(drawingId: string, version: number) {
     return `version:${drawingId}:${version}`
+  }
+
+  function attachmentCounts(attachments: AttachmentItem[]) {
+    const counts = new Map<string, number>()
+    for (const item of attachments)
+      counts.set(item.name, (counts.get(item.name) ?? 0) + 1)
+    return counts
   }
 
   /** 每个对比窗口只从已授权的同源文件地址打开一张不可变图纸。 */
@@ -145,6 +153,8 @@ export function acuiCreateDrawingPanel(
     const addToChatRef = useRef<((kind: string) => void) | null>(null)
     const indexedAttachments = useRef<AttachmentItem[]>([])
     const workspaceRead = useRef<AbortController | null>(null)
+    const drawingListRead = useRef<AbortController | null>(null)
+    const openRequest = useRef<number | null>(null)
     const localDrawings = useRef(new Map<string, Drawing>())
     const [attachments, setAttachments] = useState<AttachmentItem[]>([])
     const addPurposeRef = useRef<
@@ -167,7 +177,8 @@ export function acuiCreateDrawingPanel(
       (PreviewState & { candidateId: string; attachmentId?: string }) | null
     >(null)
     const [ready, setReady] = useState(false)
-    const [panel, setPanel] = useState<'files' | null>(null)
+    const [filesOpen, setFilesOpen] = useState(false)
+    const selectFile = useRef<(id: string) => void>(() => {})
     const [drawingOpened, setDrawingOpened] = useState(false)
     const [query, setQuery] = useState('')
     const [manualActive, setManualActive] = useState(false)
@@ -256,11 +267,13 @@ export function acuiCreateDrawingPanel(
       (automaticName !== null &&
         attachments.filter(item => item.name === automaticName).length > 1) ||
       false
+    const openFailed = status === 'openFailed' || status === 'drawingTooLarge'
     const sourceReady =
       !!active &&
       !ambiguous &&
       status !== 'opening' &&
-      status !== 'openFailed' &&
+      status !== 'rendering' &&
+      !openFailed &&
       status !== 'waitingForAttachment' &&
       status !== 'duplicateName'
     const currentSource = useRef<Drawing | undefined>(undefined)
@@ -326,6 +339,16 @@ export function acuiCreateDrawingPanel(
         : ambiguous
           ? 'duplicateName'
           : status
+    const showProgress =
+      openStatus === 'loadingViewer' ||
+      openStatus === 'waitingForAttachment' ||
+      openStatus === 'opening'
+    const openMessage =
+      openStatus === 'drawingTooLarge'
+        ? interpolate(t(openStatus), {
+            limit: acapMaxDrawingBytes / 1024 / 1024
+          })
+        : openStatus && t(openStatus)
 
     /** 向查看器 iframe 发消息。iframe 未就绪时挂起到队列,cad.ready 后补发,避免裸 postMessage 抛错。 */
     const queuedFrames = useRef<FrameRequest[]>([])
@@ -349,7 +372,13 @@ export function acuiCreateDrawingPanel(
       return false
     }
 
-    function open(attachment: Drawing, bytes?: ArrayBuffer) {
+    function open(attachment: AttachmentItem, bytes?: ArrayBuffer) {
+      if ((attachment.bytes ?? bytes?.byteLength ?? 0) > acapMaxDrawingBytes) {
+        openRequest.current = null
+        setStatus('drawingTooLarge')
+        return false
+      }
+      pendingTaskOpen.current = null
       if (bytes) localDrawings.current.set(attachment.attachmentId, attachment)
       else localDrawings.current.delete(attachment.attachmentId)
       window.clearTimeout(contextTimeout.current)
@@ -358,10 +387,12 @@ export function acuiCreateDrawingPanel(
       setCadContext(null)
       setContextStatus(null)
       setStatus('opening')
-      sendFrame(
+      const requestId = ++sequence.current
+      openRequest.current = requestId
+      const sent = sendFrame(
         {
           type: 'cad.open',
-          requestId: ++sequence.current,
+          requestId,
           attachmentId: attachment.attachmentId,
           name: attachment.name,
           manualEditing: true,
@@ -370,6 +401,11 @@ export function acuiCreateDrawingPanel(
         },
         bytes ? [bytes] : undefined
       )
+      if (!sent) {
+        openRequest.current = null
+        setStatus('openFailed')
+      }
+      return sent
     }
 
     function addToChat(kind: string, purpose?: string) {
@@ -448,13 +484,20 @@ export function acuiCreateDrawingPanel(
     }
 
     async function loadDrawings() {
+      drawingListRead.current?.abort()
+      const controller = new AbortController()
+      drawingListRead.current = controller
       try {
         const data = await apiRequest(
-          routeRoot + '/drawings?session=' + encodeURIComponent(sessionId)
+          routeRoot + '/drawings?session=' + encodeURIComponent(sessionId),
+          { signal: controller.signal }
         )
-        setDrawings(data.drawings ?? [])
+        if (!controller.signal.aborted) setDrawings(data.drawings ?? [])
       } catch {
         // 图纸列表加载失败不阻塞预览。
+      } finally {
+        if (drawingListRead.current === controller)
+          drawingListRead.current = null
       }
     }
 
@@ -462,27 +505,104 @@ export function acuiCreateDrawingPanel(
     async function openVersionFile(
       drawingId: string,
       version: number,
-      fileName: string
+      fileName: string,
+      bind?: TaskRecord
     ) {
-      const response = await fetch(
-        `${routeRoot}/drawings/${encodeURIComponent(drawingId)}/versions/${version}?session=${encodeURIComponent(sessionId)}`,
-        { cache: 'no-store' }
-      )
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const bytes = await response.arrayBuffer()
-      // 原图可能是 DWG，而被采用的历史版本可能已导出为 DXF。
-      const encodedName = response.headers
-        .get('Content-Disposition')
-        ?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
-      const drawing = {
-        attachmentId: `version:${drawingId}:${version}`,
-        name: encodedName ? decode(encodedName) : fileName,
-        drawingId
+      workspaceRead.current?.abort()
+      const controller = new AbortController()
+      workspaceRead.current = controller
+      openRequest.current = null
+      setStatus('opening')
+      try {
+        const response = await fetch(
+          `${routeRoot}/drawings/${encodeURIComponent(drawingId)}/versions/${version}?session=${encodeURIComponent(sessionId)}`,
+          { cache: 'no-store', signal: controller.signal }
+        )
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const bytes = await response.arrayBuffer()
+        if (controller.signal.aborted) return
+        if (bind && taskRef.current?.taskId !== bind.taskId) {
+          setStatus(null)
+          return
+        }
+        // 原图可能是 DWG，而被采用的历史版本可能已导出为 DXF。
+        const encodedName = response.headers
+          .get('Content-Disposition')
+          ?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+        const drawing = {
+          attachmentId: versionAttachmentId(drawingId, version),
+          name: encodedName ? decode(encodedName) : fileName,
+          drawingId
+        }
+        if (open(drawing, bytes) && bind)
+          pendingTaskOpen.current = {
+            requestId: sequence.current,
+            task: bind,
+            attachmentId: drawing.attachmentId
+          }
+      } catch {
+        if (controller.signal.aborted) return
+        setStatus('openFailed')
+        if (bind) setTaskStatus('contextStale')
+      } finally {
+        if (workspaceRead.current === controller) workspaceRead.current = null
       }
-      versionDrawings.current.set(drawing.attachmentId, drawing)
-      open(drawing, bytes)
-      return drawing.attachmentId
     }
+
+    selectFile.current = id => {
+      const source = attachments.find(item => item.attachmentId === id)
+      const saved = drawings.find(
+        item => versionAttachmentId(item.drawingId, item.currentVersion) === id
+      )
+      if (!source && !saved) return
+      workspaceRead.current?.abort()
+      handled.current = intent
+      setAutomaticName(null)
+      setFilesOpen(false)
+      if (source) open(source)
+      else if (saved)
+        void openVersionFile(saved.drawingId, saved.currentVersion, saved.name)
+    }
+
+    useEffect(() => {
+      if (!filesOpen) return
+      const counts = attachmentCounts(attachments)
+      frame.current?.contentWindow?.postMessage(
+        {
+          type: 'cad.files',
+          groups: [
+            {
+              label: t('attachments'),
+              items: attachments.map(item => ({
+                id: item.attachmentId,
+                name: item.name,
+                detail:
+                  (counts.get(item.name) ?? 0) > 1
+                    ? item.attachmentId.slice(-8)
+                    : undefined,
+                current: item.attachmentId === active?.attachmentId
+              }))
+            },
+            {
+              label: t('workspaceFiles'),
+              items: drawings.map(item => {
+                const id = versionAttachmentId(
+                  item.drawingId,
+                  item.currentVersion
+                )
+                return {
+                  id,
+                  name: item.name,
+                  version: item.currentVersion,
+                  current: id === active?.attachmentId
+                }
+              })
+            }
+          ]
+        },
+        origin
+      )
+    }, [filesOpen, attachments, drawings, active?.attachmentId, origin, t])
 
     const share = useRef<(m: CadMessage) => Promise<void>>(async () => {})
     share.current = async message => {
@@ -603,16 +723,9 @@ export function acuiCreateDrawingPanel(
           await openVersionFile(
             created.drawingId,
             created.baselineVersion,
-            created.name
+            created.name,
+            created
           )
-          pendingTaskOpen.current = {
-            requestId: sequence.current,
-            task: created,
-            attachmentId: versionAttachmentId(
-              created.drawingId,
-              created.baselineVersion
-            )
-          }
         } else {
           bindTaskToDoc(created, active.attachmentId)
         }
@@ -818,6 +931,7 @@ export function acuiCreateDrawingPanel(
 
     useEffect(() => {
       void loadDrawings()
+      return () => drawingListRead.current?.abort()
     }, [sessionId])
 
     // 扩展/MCP 异步回传候选时，任务卡自动刷新，无需用户手动重开。
@@ -882,9 +996,14 @@ export function acuiCreateDrawingPanel(
 
     useEffect(() => {
       // 新导航可能还在等附件进入索引,此时旧请求也已失效。
+      openRequest.current = null
       pendingContext.current = null
       window.clearTimeout(contextTimeout.current)
       setContextStatus(null)
+      return () => {
+        workspaceRead.current?.abort()
+        window.clearTimeout(contextTimeout.current)
+      }
     }, [intent])
 
     useEffect(() => {
@@ -926,7 +1045,12 @@ export function acuiCreateDrawingPanel(
     }, [sessionId])
 
     useEffect(() => {
+      if (ready) return
       const timeout = window.setTimeout(() => setStatus('viewerFailed'), 20000)
+      return () => window.clearTimeout(timeout)
+    }, [ready])
+
+    useEffect(() => {
       async function onMessage(event: MessageEvent) {
         if (
           event.source !== frame.current?.contentWindow ||
@@ -934,6 +1058,7 @@ export function acuiCreateDrawingPanel(
         )
           return
         const message = event.data as CadMessage
+        if (!message?.type) return
         if (
           message?.type === 'cad.quote-task' &&
           message.attachmentId &&
@@ -1033,17 +1158,20 @@ export function acuiCreateDrawingPanel(
             share.current(message)
             return
           }
-          setQuery('')
-          setPanel(previous => (previous === next ? null : next))
+          setFilesOpen(message.ok !== false)
+          if (message.ok !== false) void loadDrawings()
+          return
+        }
+        if (message?.type === 'cad.file-select' && message.attachmentId) {
+          selectFile.current(message.attachmentId)
           return
         }
         if (message?.type === 'cad.edit-mode') {
-          setPanel(null)
+          setFilesOpen(false)
           setManualActive(Boolean(message.ok))
           return
         }
         if (message?.type === 'cad.ready') {
-          window.clearTimeout(timeout)
           setReady(true)
           setStatus(null)
           // 查看器就绪后补发等待中的上下文请求。
@@ -1093,6 +1221,7 @@ export function acuiCreateDrawingPanel(
                 pending.baselineVersion !==
                   taskRef.current?.baselineVersion)) ||
             message.attachmentId !== source.attachmentId ||
+            latestContext.current?.attachmentId !== source.attachmentId ||
             message.revision !== request.revision ||
             latestContext.current?.revision !== request.revision ||
             (pending.automaticName &&
@@ -1151,12 +1280,9 @@ export function acuiCreateDrawingPanel(
           }
           setContextStatus(
             insertSnapshotQuote({
-              sessionId,
               source,
-              kind: request.kind,
-              message,
-              inputActions,
-              t
+              built,
+              inputActions
             })
           )
         } else if (
@@ -1246,10 +1372,18 @@ export function acuiCreateDrawingPanel(
           }
         } else if (message?.type === 'cad.preview-closed') {
           return
-        } else if (message?.requestId === sequence.current) {
+        } else if (
+          message?.type === 'cad.rendering' &&
+          message.openRequestId === openRequest.current
+        ) {
+          setStatus(previous =>
+            previous === 'opening' ? 'rendering' : previous
+          )
+        } else if (message.requestId === openRequest.current) {
           if (message.type === 'cad.opened') {
+            openRequest.current = null
             setDrawingOpened(true)
-            setPanel(null)
+            setFilesOpen(false)
             setStatus(null)
             if (!pendingTaskOpen.current && taskRef.current) closeTask()
             const pendingOpen = pendingTaskOpen.current
@@ -1258,17 +1392,18 @@ export function acuiCreateDrawingPanel(
               bindTaskToDoc(pendingOpen.task, pendingOpen.attachmentId)
             }
           }
-          if (message.type === 'cad.open-cancelled') {
+          if (
+            message.type === 'cad.open-cancelled' ||
+            message.type === 'cad.open-failed'
+          ) {
+            openRequest.current = null
             pendingTaskOpen.current = null
-            setStatus(null)
+            setStatus(message.type === 'cad.open-failed' ? 'openFailed' : null)
           }
-          if (message.type === 'cad.open-failed') setStatus('openFailed')
         }
       }
       window.addEventListener('message', onMessage)
       return () => {
-        window.clearTimeout(timeout)
-        window.clearTimeout(contextTimeout.current)
         window.removeEventListener('message', onMessage)
       }
     }, [origin, inputActions, sessionId, t])
@@ -1276,8 +1411,9 @@ export function acuiCreateDrawingPanel(
     useEffect(() => {
       if (!ready || !navigation.params?.draftId || handled.current === intent)
         return
-      if (!draftFile) {
-        setStatus('openFailed')
+      if (!draftFile || (draftFile.size ?? 0) > acapMaxDrawingBytes) {
+        setAutomaticName(null)
+        setStatus(draftFile ? 'drawingTooLarge' : 'openFailed')
         return
       }
       setAutomaticName(null)
@@ -1355,7 +1491,9 @@ export function acuiCreateDrawingPanel(
           open(drawing, bytes)
         } catch (error) {
           if (!controller.signal.aborted) {
-            setStatus('openFailed')
+            setStatus(
+              error instanceof RangeError ? 'drawingTooLarge' : 'openFailed'
+            )
             console.warn('[et-dsh] workspace drawing:', error)
           }
         }
@@ -1762,61 +1900,56 @@ export function acuiCreateDrawingPanel(
       taskCardChildren
     )
 
+    const showFileList =
+      !manualActive &&
+      !drawingOpened &&
+      (!active || ambiguous || openFailed) &&
+      ready &&
+      (!openStatus || ambiguous || openFailed) &&
+      (attachments.length || drawings.length)
+    const counts = showFileList ? attachmentCounts(attachments) : undefined
+    const term = query.trim().toLowerCase()
     return h(
       'div',
       {
         style: {
+          position: 'relative',
           display: 'flex',
           flexDirection: 'column',
           height: '100%',
           minWidth: 0
         }
       },
-      openStatus ||
-        contextStatus ||
-        cadContext?.paperSpace ||
-        (!active && !attachments.length && !drawings.length && !intent)
+      showProgress
         ? h(
             'div',
-            { role: 'status', className: 'et-cad-draft-toolbar' },
-            openStatus
-              ? t(openStatus)
-              : contextStatus
-                ? t(contextStatus)
-                : cadContext?.paperSpace
-                  ? t('modelSpaceOnly')
-                  : t('empty')
+            { role: 'status', className: 'et-cad-open-progress' },
+            openMessage
           )
-        : null,
-      (!manualActive || panel) &&
-        (panel ||
-          (((!drawingOpened && !active) ||
-            ambiguous ||
-            openStatus === 'openFailed') &&
-            ready &&
-            (!openStatus || ambiguous || openStatus === 'openFailed') &&
-            (attachments.length || drawings.length)))
+        : openStatus === 'rendering'
+          ? null
+          : openStatus ||
+              contextStatus ||
+              cadContext?.paperSpace ||
+              (!active && !attachments.length && !drawings.length && !intent)
+            ? h(
+                'div',
+                { role: 'status', className: 'et-cad-draft-toolbar' },
+                openMessage ??
+                  (contextStatus
+                    ? t(contextStatus)
+                    : cadContext?.paperSpace
+                      ? t('modelSpaceOnly')
+                      : t('empty'))
+              )
+            : null,
+      showFileList
         ? h(
             'div',
             {
               className: 'et-cad-draft-toolbar',
-              style: { maxHeight: '45%', overflow: 'auto' },
-              onKeyDown: (e: KeyboardEvent) => {
-                if (e.key === 'Escape') setPanel(null)
-              }
+              style: { maxHeight: '45%', overflow: 'auto' }
             },
-            panel &&
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'et-cad-task-button',
-                  style: { float: 'right' },
-                  onClick: () => setPanel(null),
-                  'aria-label': '×'
-                },
-                '×'
-              ),
             h(
               'div',
               { className: 'et-cad-files' },
@@ -1830,9 +1963,7 @@ export function acuiCreateDrawingPanel(
               }),
               attachments.length > 0 && h('strong', {}, t('attachments')),
               attachments
-                .filter(item =>
-                  item.name.toLowerCase().includes(query.trim().toLowerCase())
-                )
+                .filter(item => item.name.toLowerCase().includes(term))
                 .map(item =>
                   h(
                     'button',
@@ -1841,26 +1972,17 @@ export function acuiCreateDrawingPanel(
                       title: item.path ?? item.attachmentId,
                       'aria-current':
                         active?.attachmentId === item.attachmentId,
-                      onClick: () => {
-                        workspaceRead.current?.abort()
-                        handled.current = intent
-                        setAutomaticName(null)
-                        setPanel(null)
-                        open(item)
-                      }
+                      onClick: () => selectFile.current(item.attachmentId)
                     },
                     item.name +
-                      (attachments.filter(other => other.name === item.name)
-                        .length > 1
+                      ((counts?.get(item.name) ?? 0) > 1
                         ? ' · ' + item.attachmentId.slice(-8)
                         : '')
                   )
                 ),
               drawings.length > 0 && h('strong', {}, t('workspaceFiles')),
               drawings
-                .filter(item =>
-                  item.name.toLowerCase().includes(query.trim().toLowerCase())
-                )
+                .filter(item => item.name.toLowerCase().includes(term))
                 .map(item =>
                   h(
                     'button',
@@ -1868,17 +1990,13 @@ export function acuiCreateDrawingPanel(
                       key: item.drawingId,
                       title: item.name,
                       'aria-current': active?.drawingId === item.drawingId,
-                      onClick: () => {
-                        workspaceRead.current?.abort()
-                        handled.current = intent
-                        setPanel(null)
-                        setAutomaticName(null)
-                        void openVersionFile(
-                          item.drawingId,
-                          item.currentVersion,
-                          item.name
-                        ).catch(() => setStatus('openFailed'))
-                      }
+                      onClick: () =>
+                        selectFile.current(
+                          versionAttachmentId(
+                            item.drawingId,
+                            item.currentVersion
+                          )
+                        )
                     },
                     item.name + ' · V' + item.currentVersion
                   )

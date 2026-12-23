@@ -22,6 +22,10 @@ async function checkSidebar(routeRoot) {
   const frameMessages = []
   const quotes = []
   const workspaceReads = []
+  const lateVersion = Promise.withResolvers()
+  const versionId = 'version:d-0123456789abcdef0123:2'
+  let versionSignal
+  let viewerTimeouts = 0
   const draftFile = { name: 'same.dxf' }
   const contentId = 'sha256:' + 'ab'.repeat(32)
   const sources = [
@@ -49,6 +53,7 @@ async function checkSidebar(routeRoot) {
     addEventListener: (name, handler) => listeners.set(name, handler),
     removeEventListener: name => listeners.delete(name),
     setTimeout(fn, ms) {
+      if (ms === 20000) viewerTimeouts++
       const id = setTimeout(fn, ms)
       timers.add(id)
       return id
@@ -110,8 +115,29 @@ async function checkSidebar(routeRoot) {
         }
         terminate() {}
       },
-      fetch: async path => {
+      fetch: async (path, options) => {
         assert.ok(path.startsWith(routeRoot + '/'))
+        if (path.includes('/drawings?'))
+          return {
+            ok: true,
+            json: async () => ({
+              drawings: [
+                {
+                  drawingId: 'd-0123456789abcdef0123',
+                  name: 'saved.dxf',
+                  currentVersion: 2
+                }
+              ]
+            })
+          }
+        if (path.includes('/versions/2')) {
+          versionSignal = options.signal
+          return {
+            ok: true,
+            headers: { get: () => null },
+            arrayBuffer: () => lateVersion.promise
+          }
+        }
         return { ok: true, json: async () => sources }
       }
     })
@@ -358,6 +384,18 @@ async function checkSidebar(routeRoot) {
     const localQuote = JSON.parse(quotes.at(-1).text)
     assert.equal(localQuote.source.attachmentId, contentId)
     assert.deepEqual(localQuote.objectIds, ['1A'])
+    // Two documents can have the same revision. A reply belongs to its original attachment only.
+    receive({ type: 'cad.pick-confirm', kind: 'rectangle' })
+    const pending = frameMessages.at(-1)
+    assert.equal(pending.type, 'cad.context-request')
+    receive({ type: 'cad.context-state', attachmentId: 'older', revision: 8 })
+    receive({
+      ...response,
+      attachmentId: contentId,
+      revision: 8,
+      requestId: pending.requestId
+    })
+    assert.equal(quotes.length, 3)
     panel.props = draftProps(['draft-1'])
     render()
     receive({
@@ -432,6 +470,32 @@ async function checkSidebar(routeRoot) {
     listeners.get('dsh-quote-activate')({ detail: first, preventDefault() {} })
     assert.equal(frameMessages.at(-1).type, 'cad.quote-focus')
     assert.equal(quotes.length, 5)
+
+    // A completed download can still settle after abort. Only the last choice may open.
+    receive({ type: 'cad.file-select', attachmentId: versionId })
+    await new Promise(resolve => setImmediate(resolve))
+    receive({ type: 'cad.file-select', attachmentId: 'chosen' })
+    lateVersion.resolve(Uint8Array.of(1).buffer)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(frameMessages.at(-1).attachmentId, 'chosen')
+    assert.equal(versionSignal.aborted, true)
+    panel.props.inputActions = { ...panel.props.inputActions }
+    render()
+    assert.equal(
+      viewerTimeouts,
+      1,
+      're-render must not rearm the startup timeout'
+    )
+    draftFile.size = 128 * 1024 * 1024 + 1
+    panel.props = draftProps(['draft-1'])
+    panel.props.navigation.params.requestId = 'oversized-draft'
+    render()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(frameMessages.at(-1).attachmentId, 'chosen')
+    assert.match(
+      render()[0].children[0],
+      routeRoot.startsWith('/dsh/') ? /128 MiB/ : /drawingTooLarge/
+    )
   } finally {
     hooks.forEach(hook => hook.dispose?.())
     timers.forEach(clearTimeout)

@@ -265,7 +265,13 @@ test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reope
       return null
     }
 
+    const progress = () =>
+      findNode(tree, node => node.props?.className === 'et-cad-open-progress')
+    const toolbar = () =>
+      findNode(tree, node => node.props?.className === 'et-cad-draft-toolbar')
     render()
+    assert.ok(progress())
+    assert.equal(toolbar(), null)
     receive({ type: 'cad.ready' })
     await flush()
     // 轮询渲染直到 Viewer 收到 cad.open（附件索引与虚拟渲染均为异步）。
@@ -276,6 +282,16 @@ test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reope
       if (!firstOpen) await new Promise(resolve => setTimeout(resolve, 10))
     }
     assert.ok(firstOpen, 'cad.open was sent to the viewer')
+    render()
+    assert.ok(progress())
+    assert.equal(toolbar(), null)
+    receive({ type: 'cad.rendering', openRequestId: firstOpen.requestId - 1 })
+    render()
+    assert.ok(progress())
+    receive({ type: 'cad.rendering', openRequestId: firstOpen.requestId })
+    render()
+    assert.equal(progress(), null)
+    assert.equal(toolbar(), null)
     receive({ type: 'cad.opened', requestId: firstOpen.requestId })
     render()
     const fileList = () =>
@@ -283,8 +299,12 @@ test('task flow: create, purpose refs, whole-dxf candidate, adopt, history reope
     assert.equal(fileList(), null)
     receive({ type: 'cad.panel', name: 'files' })
     render()
-    assert.ok(fileList())
-    receive({ type: 'cad.panel', name: 'files' })
+    assert.equal(fileList(), null)
+    const list = frameMessages.findLast(m => m.type === 'cad.files')
+    assert.equal(list.groups[0].items[0].id, 'a5')
+    receive({ type: 'cad.file-select', attachmentId: 'unknown' })
+    assert.equal(frameMessages.at(-1), list)
+    receive({ type: 'cad.panel', name: 'files', ok: false })
     render()
     assert.equal(fileList(), null)
     receive({

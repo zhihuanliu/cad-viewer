@@ -88,15 +88,15 @@ export function referenceBounds(
   padding = 1
 ): ExtentsBox | undefined {
   if (!selection) return undefined
+  const pad = Number.isFinite(padding) && padding > 0 ? padding : 1
   if (Array.isArray(selection.bboxWcs) && selection.bboxWcs.length === 4) {
     const [minX, minY, maxX, maxY] = selection.bboxWcs
-    if (minX < maxX && minY < maxY)
+    if (selection.bboxWcs.every(Number.isFinite) && minX < maxX && minY < maxY)
       return { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } }
   }
   if (Array.isArray(selection.pointWcs) && selection.pointWcs.length === 2) {
     const [x, y] = selection.pointWcs
     if (Number.isFinite(x) && Number.isFinite(y)) {
-      const pad = padding
       return {
         min: { x: x - pad, y: y - pad },
         max: { x: x + pad, y: y + pad }
@@ -108,8 +108,8 @@ export function referenceBounds(
     if (!box) return undefined
     for (const axis of ['x', 'y'] as const) {
       if (box.min[axis] === box.max[axis]) {
-        box.min[axis] -= padding
-        box.max[axis] += padding
+        box.min[axis] -= pad
+        box.max[axis] += pad
       }
     }
     return box

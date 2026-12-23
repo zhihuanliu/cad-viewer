@@ -3,9 +3,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-import { openMissingResourcesPalette } from '../../cad-editor/src/composable/openMissingResourcesPalette'
-import { useMissedData } from '../../cad-editor/src/composable/useMissedData'
 import { acapValidDrawingName } from '../host/drawing-name.ts'
+import DrawingSwitcher from './DrawingSwitcher.vue'
 import HistoryDrawer from './HistoryDrawer.vue'
 import { acuiManualText as t, acuiWorkspaceText as w } from './locale.ts'
 import { type ManualEditor } from './manual.ts'
@@ -17,10 +16,6 @@ const { editor, quoting } = defineProps<{
 const emit = defineEmits<{ toggleQuote: [] }>()
 const s = editor.state
 const { locale } = useI18n()
-const { fonts } = useMissedData()
-const missingHint = computed(() =>
-  [t('fontCheck'), ...Array.from(fonts.keys()).slice(0, 8)].join(' ')
-)
 const root = ref<HTMLElement>()
 const field = ref<{ focus(): void; select(): void }>()
 const width = ref(innerWidth)
@@ -248,43 +243,9 @@ function extra(key: string) {
           t('stop')
         }}</el-button>
       </template>
-      <button
-        v-if="!editing || s.locked"
-        class="et-file-switch"
-        :title="s.title"
-        @click="panel('files')"
-      >
-        <strong>{{ s.title }}</strong
-        ><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-          <path d="M2 4l4 4 4-4" fill="currentColor" />
-        </svg></button
-      ><strong v-else :title="s.title">{{ s.title }}</strong
+      <DrawingSwitcher v-if="!editing || s.locked" :title="s.title" />
+      <strong v-else :title="s.title">{{ s.title }}</strong
       ><span v-if="s.version" class="et-version">{{ version(s.version) }}</span>
-      <el-button
-        v-if="fonts.size"
-        type="warning"
-        plain
-        data-action="missing-fonts"
-        :title="missingHint"
-        :aria-label="missingHint"
-        @click="openMissingResourcesPalette('font')"
-      >
-        <span v-if="width >= 680">{{
-          t('missingFonts') + ' · ' + fonts.size
-        }}</span>
-        <svg
-          v-else
-          width="16"
-          height="16"
-          viewBox="0 0 16 16"
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        >
-          <path d="M8 1.5L15 14H1Z M8 6v4 m0 1v1.5" />
-        </svg>
-      </el-button>
       <span
         v-if="editor.readOnlyQuote && !editing"
         class="et-state"
@@ -648,6 +609,8 @@ function extra(key: string) {
 }
 
 .manual-toolbar .el-button {
+  /* Container breakpoints change button padding and font size together. */
+  transition-property: color, background-color, border-color;
   margin: 0;
   min-width: 0;
   border-radius: 6px;

@@ -16,9 +16,14 @@ import { fileURLToPath } from 'node:url'
 
 import { authorize, readScopedFile } from './host/access.js'
 import { acapPollResponse, registerApiRoutes } from './host/api.js'
-import { observeAttachments, readAttachmentIndex } from './host/attachments.js'
+import {
+  acapReadAttachment,
+  observeAttachments,
+  readAttachmentIndex
+} from './host/attachments.js'
 import { acapSiteFonts } from './host/fonts.js'
 import { registerBundledSkills } from './host/skills.js'
+import { VaultError } from './host/storage.js'
 import { AcApTurns } from './host/turns.js'
 import type {
   DshHostContext,
@@ -265,17 +270,9 @@ export function apply(ctx: DshHostContext) {
           return new Response('attachment not found for session', {
             status: 404
           })
-        const chunks: Buffer[] = []
-        if (ref.path) {
-          chunks.push(
-            await readScopedFile(ctx, peer, sessionId, ref.path, request.signal)
-          )
-        } else {
-          for await (const chunk of ctx.attachments.readFileStream(ref)) {
-            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-          }
-        }
-        const body = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
+        const body = ref.path
+          ? await readScopedFile(ctx, peer, sessionId, ref.path, request.signal)
+          : await acapReadAttachment(ctx, ref, request.signal)
         return new Response(
           method === 'HEAD' ? null : (body as unknown as BodyInit),
           {
@@ -289,6 +286,11 @@ export function apply(ctx: DshHostContext) {
           }
         )
       } catch (error) {
+        if (request.signal.aborted) return new Response(null, { status: 499 })
+        if (error instanceof VaultError && error.code === 'size-limit')
+          return new Response(null, { status: 413 })
+        if (error instanceof VaultError && error.code === 'conflict')
+          return new Response(null, { status: 409 })
         console.warn('[et-dsh] attachment read failed', error)
         return new Response('attachment read failed', { status: 500 })
       }

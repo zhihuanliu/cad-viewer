@@ -226,6 +226,26 @@ try {
     ]
   })
   const page = await browser.newPage()
+  await page.setContent(
+    ['et-dsh/viewer/', 'other/viewer/']
+      .map(
+        path =>
+          `<div class="edrv-full-view">
+      <div class="edrv-review-header"><div class="edrv-pathbar">File</div></div>
+      <div class="edrv-editor-area"><div><iframe srcdoc="" src="/dsh/${path}"></iframe></div></div>
+    </div>`
+      )
+      .join('')
+  )
+  await page.addStyleTag({
+    content: await readFile(
+      new URL('../client/panel.css', import.meta.url),
+      'utf8'
+    )
+  })
+  const headers = page.locator('.edrv-review-header')
+  assert.equal(await headers.first().isVisible(), false)
+  assert.equal(await headers.last().isVisible(), true)
   page.setDefaultTimeout(120000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -656,13 +676,14 @@ assert not d.audit().errors`,
             covered: cli?.height ? r.bottom - cli.top : 0
           }
         })
-      const warning = frame.locator('[data-action=missing-fonts]')
-      if (row.missingFonts.length) {
-        await warning.waitFor({ timeout: 5000 })
-        assert.ok(
-          (await warning.getAttribute('title')).includes(row.missingFonts[0])
-        )
-      } else assert.equal(await warning.count(), 0)
+      assert.equal(
+        await frame.locator('[data-action=missing-fonts]').count(),
+        0
+      )
+      if (row.missingFonts.length)
+        await frame
+          .locator('.ml-status-bar .ml-warning-button')
+          .waitFor({ timeout: 5000 })
       const bounds = await measure()
       row.bounds = bounds
       console.log('Canvas', bounds)
@@ -852,7 +873,7 @@ assert not d.audit().errors`,
     assert.ok(after.renders > before.renders)
     const font = stats.find(row => row.name === 'canteen.dwg').missingFonts[0]
     if (font) {
-      await warm.locator('[data-action=missing-fonts]').click()
+      await warm.locator('.ml-status-bar .ml-warning-button').click()
       await warm
         .getByText(font, { exact: true })
         .first()

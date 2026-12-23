@@ -112,7 +112,8 @@ export interface DshHostContext {
       input: { data: Uint8Array; mediaType: string }[]
     ): Promise<unknown[]>
     readFileStream(
-      ref: FileAttachmentRef
+      ref: FileAttachmentRef,
+      signal?: AbortSignal
     ): AsyncIterable<Buffer | Uint8Array | string>
   }
   workspaceRegistry: {

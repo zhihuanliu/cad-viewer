@@ -484,6 +484,8 @@ async function openDrawing(request: OpenDrawingRequest, signal: AbortSignal) {
         bytes.byteLength <= acapMaxSnapshotBytes
           ? new Blob([bytes])
           : undefined
+      // The viewer owns progress from openDocument through initial rendering.
+      reply({ type: 'cad.rendering', openRequestId: requestId })
       if (
         !(await acapOpenDrawing(manager, name, bytes, { ...options, mode }))
       ) {

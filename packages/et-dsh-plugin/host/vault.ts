@@ -15,8 +15,8 @@
  * - 采用时先持久化并校验成果文件,再一次性登记版本并推进当前指针。
  * - 任务记录按来源会话可见;已采用版本属于工作区(绘图层面),恢复与查看不受任务会话限制。
  */
-import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, createReadStream } from 'node:fs'
 import {
   copyFile,
   mkdir,
@@ -695,6 +695,29 @@ async function readdirSorted(dir: string) {
   return entries.filter(entry => entry.endsWith('.json')).sort()
 }
 
+/** Hash immutable versions from one metadata snapshot, newest matching save first. */
+export async function acapMatchVersion(
+  drawingId: string,
+  versions: DrawingVersion[],
+  expected: string,
+  signal: AbortSignal
+) {
+  for (const version of versions) {
+    signal.throwIfAborted()
+    const file = versionFilePath(drawingId, version.version, version.format)
+    const hash = createHash('sha256')
+    try {
+      for await (const chunk of createReadStream(file, { signal }))
+        hash.update(chunk)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
+    const sha256 = hash.digest('hex')
+    if (!expected || sha256 === expected) return { version, sha256 }
+  }
+}
+
 /** 读取不可变版本内容,供历史重开与工作副本使用。 */
 export async function getVersionFile(drawingId: string, version: number) {
   const drawing = await getDrawing(drawingId)
@@ -1057,6 +1080,9 @@ export function addCandidate({
         currentVersion: task.baselineVersion,
         candidateBaseVersion: baseVersion
       })
+    const roundNumber = round === undefined ? task.currentRound : round
+    if (!Number.isSafeInteger(roundNumber) || roundNumber < 1)
+      throw invalid('Invalid candidate round')
     const candidateId = shortId(CANDIDATE_PREFIX)
     let fileRef: string | null = null
     if (source === 'whole-dxf') {
@@ -1076,16 +1102,6 @@ export function addCandidate({
           `structured changes invalid: ${checked.errors.join('; ')}`
         )
     }
-    const roundNumber =
-      typeof round === 'number' && Number.isInteger(round) && round >= 1
-        ? round
-        : task.currentRound
-    if (roundNumber > task.currentRound) {
-      task.currentRound = roundNumber
-      for (let r = task.rounds.length + 1; r <= roundNumber; r++) {
-        task.rounds.push({ round: r, candidates: [] })
-      }
-    }
     const candidate: TaskCandidate = {
       candidateId,
       round: roundNumber,
@@ -1101,8 +1117,16 @@ export function addCandidate({
       adoptedVersion: null,
       notes: ''
     }
-    const roundRecord = task.rounds.find(item => item.round === roundNumber)
-    roundRecord!.candidates.push(candidate)
+    // Extension round numbers can be sparse or arrive out of order.
+    const index = task.rounds.findIndex(item => item.round >= roundNumber)
+    if (task.rounds[index]?.round === roundNumber)
+      task.rounds[index].candidates.push(candidate)
+    else
+      task.rounds.splice(index < 0 ? task.rounds.length : index, 0, {
+        round: roundNumber,
+        candidates: [candidate]
+      })
+    task.currentRound = Math.max(task.currentRound, roundNumber)
     task.updatedAt = new Date().toISOString()
     return { ...candidate, round: roundNumber }
   })

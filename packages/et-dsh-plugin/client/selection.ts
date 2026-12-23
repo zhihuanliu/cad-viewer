@@ -74,19 +74,13 @@ export function snapshotContent(
 
 /** 将已核对版本的快照写入草稿，返回侧栏应展示的状态键。 */
 export function insertSnapshotQuote({
-  sessionId,
   source,
-  kind,
-  message,
-  inputActions,
-  t
-}: Pick<PanelProps, 'sessionId' | 'inputActions' | 't'> & {
+  built,
+  inputActions
+}: Pick<PanelProps, 'inputActions'> & {
   source: Drawing
-  kind: string
-  message: CadMessage
+  built: { payload: Record<string, unknown>; detail: string }
 }) {
-  const built = snapshotContent(sessionId, t, source, kind, message)
-  if ('error' in built && built.error !== undefined) return built.error
   const added = inputActions?.insertQuote(JSON.stringify(built.payload), {
     label: source.name,
     title: source.path ?? `${source.name} · ${source.attachmentId}`,

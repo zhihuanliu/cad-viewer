@@ -8,7 +8,6 @@ import process from 'node:process'
 import { test } from 'node:test'
 
 import {
-  acapReviewCandidate,
   acapTaskSnapshot,
   addCandidate,
   addTaskRef,
@@ -50,6 +49,35 @@ async function withHome(run) {
 }
 
 const readBytes = value => async () => Buffer.from(value)
+
+test('candidate rounds reject invalid numbers and store only requested rounds in order', () =>
+  withHome(async () => {
+    const sessionId = 's1'
+    const { taskId } = await createTask({
+      sessionId,
+      source: { attachmentId: 'a1' },
+      name: 'drawing.dxf',
+      readBytes: readBytes(SMALL_DXF)
+    })
+    const add = round =>
+      addCandidate({ sessionId, taskId, round, source: 'suggestion' })
+    for (const round of [0, -1, 1.5, NaN])
+      await assert.rejects(add(round), { code: 'invalid' })
+    await add(1000)
+    await add(4)
+    await add()
+    const task = await getTask(taskId)
+    assert.equal(task.currentRound, 1000)
+    assert.deepEqual(
+      task.rounds.map(r => [r.round, r.candidates.length]),
+      [
+        [1, 0],
+        [4, 1],
+        [1000, 2]
+      ]
+    )
+    await assert.rejects(add(Number.MAX_SAFE_INTEGER + 1), { code: 'invalid' })
+  }))
 
 test('manual versions, archived uploads and named copies retain distinct baselines', () =>
   withHome(async root => {

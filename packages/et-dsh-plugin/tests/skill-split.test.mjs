@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  chmodSync,
-  cpSync,
-  globSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync
-} from 'node:fs'
+import { chmodSync, globSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { cp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -26,7 +20,7 @@ test(
   async t => {
     const root = mkdtempSync(join(tmpdir(), 'ET 中文 '))
     const skill = join(root, 'plugin/skills/split')
-    cpSync('skills/dxf-subdrawing-splitter', skill, { recursive: true })
+    await cp('skills/dxf-subdrawing-splitter', skill, { recursive: true })
     const input = join(root, '示例 图.dxf')
     const scripts = globSync('scripts/*.py', { cwd: skill }).map(file =>
       join(skill, file)
@@ -35,6 +29,7 @@ test(
       for (const file of scripts) chmodSync(file, 0o644)
       rmSync(root, { recursive: true, force: true })
     })
+    assert.ok(scripts.includes(join(skill, 'scripts/run_dxf_split.py')))
     for (const file of scripts) chmodSync(file, 0o444)
     const run = (...args) =>
       promisify(execFile)(python, ['-B', ...args], {

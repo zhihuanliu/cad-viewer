@@ -200,6 +200,16 @@ try {
       requestId
     )
     assert.equal(result.type, 'cad.opened', name)
+    if (requestId === 0) {
+      const stages = await page.evaluate(
+        id =>
+          window.messages
+            .filter(m => m.openRequestId === id || m.requestId === id)
+            .map(m => m.type),
+        requestId
+      )
+      assert.deepEqual(stages, ['cad.rendering', 'cad.opened'])
+    }
     console.log(`Opened ${name}.`)
   }
   await viewer.locator('.ml-cad-header').waitFor()
@@ -779,10 +789,52 @@ try {
   }
   await page.setViewportSize({ width: 1500, height: 900 })
   await setWidth(1200)
+  const title = viewer.locator('.et-file-switch')
+  await viewer.locator('[data-action=edit]:enabled').first().waitFor()
+  const beforeCanvas = await canvas.boundingBox()
+  const beforeMenu = await title.boundingBox()
   await viewer.locator('.et-file-switch').click()
   await page.waitForFunction(() =>
     window.messages.some(m => m.type === 'cad.panel' && m.name === 'files')
   )
+  const menu = viewer.locator('.et-file-menu')
+  const showFiles = () =>
+    page.evaluate(() =>
+      document.querySelector('iframe').contentWindow.postMessage(
+        {
+          type: 'cad.files',
+          groups: [
+            {
+              label: 'Session drawings',
+              items: [{ id: 'dxf', name: 'floor.dxf', current: true }]
+            },
+            {
+              label: 'Workspace drawings',
+              items: [{ id: 'version:d:2', name: 'plan.dxf', version: 2 }]
+            }
+          ]
+        },
+        location.origin
+      )
+    )
+  await showFiles()
+  await menu.locator('[aria-current=true]').waitFor()
+  assert.deepEqual(await title.boundingBox(), beforeMenu)
+  assert.deepEqual(await canvas.boundingBox(), beforeCanvas)
+  assert.ok((await menu.boundingBox()).y >= beforeMenu.y + beforeMenu.height)
+  await menu.getByRole('searchbox').fill('PLAN')
+  assert.equal(await menu.getByRole('button').count(), 1)
+  await menu.getByRole('searchbox').press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  await title.click()
+  await showFiles()
+  await menu.getByRole('button', { name: /plan.dxf/ }).click()
+  await page.waitForFunction(() =>
+    window.messages.some(
+      m => m.type === 'cad.file-select' && m.attachmentId === 'version:d:2'
+    )
+  )
+  await menu.waitFor({ state: 'hidden' })
   await viewer.getByText('Home', { exact: true }).first().click()
   await native('line').waitFor()
   assert.ok(await native('line').isDisabled())

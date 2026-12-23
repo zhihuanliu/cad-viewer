@@ -12,7 +12,7 @@ import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
 
 import { authorize, readScopedFile, workspaceOf } from './access.js'
-import { readAttachmentIndex } from './attachments.js'
+import { acapReadAttachment, readAttachmentIndex } from './attachments.js'
 import { acapMaxDrawingBytes, acapMaxSnapshotBytes } from './limits.js'
 import type { DshHostContext, FileAttachmentRef, Peer } from './types.js'
 import type {
@@ -21,6 +21,7 @@ import type {
   TaskRefSelection
 } from './vault.js'
 import {
+  acapMatchVersion,
   acapReviewCandidate,
   acapSourceDrawingId,
   acapTaskSnapshot,
@@ -223,11 +224,7 @@ function bytesReaderFor(
         throw new VaultError('not-found', 'attachment not found for session')
       if (ref.path)
         return readScopedFile(ctx, peer, sessionId, ref.path, signal)
-      const chunks: Buffer[] = []
-      for await (const chunk of ctx.attachments.readFileStream(ref)) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-      }
-      return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
+      return acapReadAttachment(ctx, ref, signal)
     }
     throw new VaultError('invalid', 'task source needs attachmentId or path')
   }
@@ -436,7 +433,7 @@ function apiRoutes(
                 readBytes
               }))
             // 普通附件再次打开时编辑最新底稿。显式历史版本由查看器单独处理。
-            const current = await getDrawing(drawing.drawingId)
+            const current = existing ?? (await getDrawing(drawing.drawingId))
             const head = current?.versions.find(
               v => v.version === current.currentVersion
             )
@@ -457,27 +454,21 @@ function apiRoutes(
               if (expected && !/^[a-f0-9]{64}$/.test(expected))
                 throw new VaultError('invalid', 'Invalid workspace file hash')
               const candidates = expected
-                ? [head, ...current.versions.filter(v => v !== head)]
+                ? [head, ...current.versions.filter(v => v !== head).reverse()]
                 : [head]
-              for (const candidate of candidates) {
-                const file = await getVersionFile(
-                  drawing.drawingId,
-                  candidate.version
-                )
-                if (!file) continue
-                const hash = createHash('sha256')
-                  .update(file.bytes)
-                  .digest('hex')
-                if (expected && hash !== expected) continue
-                version = candidate
-                sha256 = hash
-                break
-              }
-              if (expected && !sha256)
+              const match = await acapMatchVersion(
+                drawing.drawingId,
+                candidates,
+                expected,
+                request.signal
+              )
+              if (!match)
                 throw new VaultError(
-                  'conflict',
+                  expected ? 'conflict' : 'not-found',
                   'Unknown workspace file version'
                 )
+              version = match.version
+              sha256 = match.sha256
             }
             return json(200, {
               quoteState: quote

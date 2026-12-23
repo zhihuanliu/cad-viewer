@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 /** VaultError 的业务错误码,routes 据此映射 HTTP 状态码。 */
 export type VaultErrorCode =
   | 'conflict'
@@ -120,9 +121,24 @@ export async function writeBytesAtomically(
   const temp = `${filePath}.${randomUUID()}.tmp`
   try {
     await writeFile(temp, bytes)
-    await rename(temp, filePath)
+    // Windows readers can briefly deny replacement. Keep the old file intact.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(temp, filePath)
+        break
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (
+          process.platform !== 'win32' ||
+          (code !== 'EPERM' && code !== 'EBUSY') ||
+          attempt >= 5
+        )
+          throw error
+        await delay(10 * 2 ** attempt)
+      }
+    }
   } catch (error) {
-    await rm(temp, { force: true })
+    await rm(temp, { force: true }).catch(() => undefined)
     throw error
   }
 }

@@ -1,4 +1,5 @@
 /** 将宿主认证的调用方与会话、工作区绑定。 */
+import { acapMaxDrawingBytes } from './limits.js'
 import type { DshHostContext, Peer } from './types.js'
 import { VaultError } from './vault.js'
 
@@ -60,7 +61,9 @@ export async function readScopedFile(
   const parts: Buffer[] = []
   let offset = 0
   let version: string | undefined
+  let expected: number | undefined
   for (;;) {
+    signal?.throwIfAborted()
     const part = await ctx.typertGateway.invoke({
       peer,
       namespace: 'workspaceFiles',
@@ -72,17 +75,29 @@ export async function readScopedFile(
       },
       signal
     })
+    signal?.throwIfAborted()
+    if (!offset) {
+      expected = part.bytes
+      version = part.version
+    }
+    const end = offset + part.data.length
+    if (
+      end > acapMaxDrawingBytes ||
+      (expected !== undefined && expected > acapMaxDrawingBytes)
+    )
+      throw new VaultError('size-limit', 'Drawing too large')
     if (
       part.offset !== offset ||
-      (offset && version !== part.version) ||
+      version !== part.version ||
+      expected !== part.bytes ||
+      (expected !== undefined &&
+        (part.eof ? end !== expected : end >= expected)) ||
       (!part.eof && !part.data.length)
     )
       throw new VaultError('conflict', 'File changed during read')
-    version = part.version
-    offset += part.data.length
-    if (offset > 128 * 1024 * 1024)
-      throw new VaultError('size-limit', 'Drawing too large')
+    offset = end
     parts.push(Buffer.from(part.data))
-    if (part.eof) return Buffer.concat(parts)
+    if (part.eof)
+      return parts.length === 1 ? parts[0] : Buffer.concat(parts, offset)
   }
 }

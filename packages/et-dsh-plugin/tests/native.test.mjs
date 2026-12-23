@@ -1462,4 +1462,13 @@ test('a Flash workspace attachment copy resolves its archived content after a ne
   })
   assert.equal(quote.status, 200)
   assert.equal((await quote.json()).task.baselineVersion, 1)
+
+  // Multiple historical saves may contain identical bytes. Prefer the most recent match.
+  await inWorkspace(workspaceRoot, async () => {
+    await saveManualVersion(drawingId, 2, sessionId, 'save-v3', original)
+    await saveManualVersion(drawingId, 3, sessionId, 'save-v4', updated)
+  })
+  const repeated = await (await read(originalHash)).json()
+  assert.equal(repeated.currentVersion, 4)
+  assert.equal(repeated.version, 3)
 })

@@ -61,6 +61,7 @@ export interface CadMessage {
   units?: number
   currentLayer?: string
   type?: string
+  openRequestId?: number
   requestId?: number
   attachmentId?: string
   name?: string
@@ -131,7 +132,7 @@ export interface PanelProps {
   sendingDraft?: string
   stop?: () => void
   inputActions?: InputActions
-  draftFile?: { name: string }
+  draftFile?: { name: string; size?: number }
   readWorkspaceFile?: (
     sessionId: string,
     path: string,

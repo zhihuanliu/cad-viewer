@@ -1,7 +1,7 @@
 {
   "name": "@local/et-dsh-plugin",
-  "version": "1.9.4",
-  "pluginVersion": "1.9.4",
+  "version": "1.8.8",
+  "pluginVersion": "1.9.5",
   "private": true,
   "type": "module",
   "description": "在对话中预览和编辑 DWG/DXF 二维图纸：AI 辅助查询图元、测量尺寸、生成修改方案并审阅，支持版本管理与按矩形切分导出子图。",

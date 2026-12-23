@@ -1,10 +1,11 @@
 /** 持久化会话图纸索引,供附件列表与字节路由共用。 */
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { workspaceOf } from './access.js'
+import { acapMaxDrawingBytes } from './limits.js'
+import { homeDir, VaultError, writeJsonAtomically } from './storage.js'
 import type {
   DshHostContext,
   FileAttachmentRef,
@@ -13,19 +14,13 @@ import type {
 } from './types.js'
 import { inWorkspace, publishWorkspaceDrawing } from './vault.js'
 
-/**
- * DSH home 目录。DSH runtime 会设置 DSH_HOME 环境变量;没有时退回
- * 平台默认 ~/.dsh(与 @deepseek-ai/dsh-home-paths 的优先级一致)。
- * 不直接 import '@deepseek-ai/dsh-home-paths':插件安装到 profile 后运行在
- * profile 的 node_modules 上下文,无法解析 asar 内的 DSH 私有包。
- */
-const DSH_HOME = process.env.DSH_HOME || join(homedir(), '.dsh')
-
-const dataDir = join(DSH_HOME, 'et-cad')
+// Session indexes are shared across authorized workspace scopes.
+const indexRoot = () => join(homeDir(), 'et-cad')
 
 /** 诊断记录只含事件类型、会话与索引统计,写日志失败不影响读图。 */
 async function debugLog(message: string) {
   try {
+    const dataDir = indexRoot()
     await mkdir(dataDir, { recursive: true })
     await writeFile(
       join(dataDir, 'debug.log'),
@@ -39,7 +34,7 @@ async function debugLog(message: string) {
 
 /** 一个会话内出现的附件引用(可能是多张图纸)。 */
 function attachmentIndexPath(sessionId: string) {
-  return join(dataDir, 'attachments', `${sessionId}.json`)
+  return join(indexRoot(), 'attachments', `${sessionId}.json`)
 }
 
 async function readJsonOrEmpty(filePath: string): Promise<FileAttachmentRef[]> {
@@ -54,24 +49,37 @@ async function readJsonOrEmpty(filePath: string): Promise<FileAttachmentRef[]> {
   }
 }
 
-async function writeIndex(filePath: string, refs: FileAttachmentRef[]) {
-  await mkdir(dirname(filePath), { recursive: true })
-  const temporaryPath = `${filePath}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporaryPath, JSON.stringify(refs, null, 2), 'utf8')
-    // 路由可能在登记过程中读取索引，替换前保留完整的旧文件。
-    await rename(temporaryPath, filePath)
-  } catch (error) {
-    await rm(temporaryPath, { force: true }).catch(() => undefined)
-    throw error
-  }
-}
-
 /** 返回该会话已登记的图纸引用。尚无索引时返回空数组。 */
 export function readAttachmentIndex(
   sessionId: string
 ): Promise<FileAttachmentRef[]> {
   return readJsonOrEmpty(attachmentIndexPath(sessionId))
+}
+
+/** Read an indexed upload with the same byte budget for preview, tasks and archiving. */
+export async function acapReadAttachment(
+  ctx: DshHostContext,
+  ref: FileAttachmentRef,
+  signal?: AbortSignal
+) {
+  signal?.throwIfAborted()
+  if (ref.bytes !== undefined && ref.bytes > acapMaxDrawingBytes)
+    throw new VaultError('size-limit', 'Drawing too large')
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of ctx.attachments.readFileStream(ref, signal)) {
+    signal?.throwIfAborted()
+    size += Buffer.byteLength(chunk)
+    if (size > acapMaxDrawingBytes)
+      throw new VaultError('size-limit', 'Drawing too large')
+    if (ref.bytes !== undefined && size > ref.bytes)
+      throw new VaultError('conflict', 'Attachment size changed')
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+  }
+  signal?.throwIfAborted()
+  if (ref.bytes !== undefined && size !== ref.bytes)
+    throw new VaultError('conflict', 'Attachment size changed')
+  return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size)
 }
 
 /** 用户消息中的文件块形状。 */
@@ -123,13 +131,15 @@ function drawingRefs(content: MessageBlock[]): FileAttachmentRef[] {
 /** 保留既有记录的顺序,只登记首次出现的附件 ID。 */
 async function mergeAttachments(sessionId: string, refs: FileAttachmentRef[]) {
   const existing = await readAttachmentIndex(sessionId)
+  const previousCount = existing.length
   const seen = new Set(existing.map(ref => ref.attachmentId))
   for (const ref of refs) {
     if (seen.has(ref.attachmentId)) continue
     existing.push(ref)
     seen.add(ref.attachmentId)
   }
-  await writeIndex(attachmentIndexPath(sessionId), existing)
+  if (existing.length === previousCount) return
+  await writeJsonAtomically(attachmentIndexPath(sessionId), existing)
   void debugLog(
     `attachment index written session=${sessionId} count=${existing.length}`
   )
@@ -152,22 +162,17 @@ export function observeAttachments(ctx: DshHostContext) {
     const write = previous
       .then(async () => {
         await mergeAttachments(session.id, refs)
-        const uploads = refs.filter(ref => !ref.path && ref.attachmentId)
-        if (!uploads.length) return
+        const uploads = new Map<string, FileAttachmentRef>()
+        for (const ref of refs)
+          if (!ref.path && ref.attachmentId && !uploads.has(ref.attachmentId))
+            uploads.set(ref.attachmentId, ref)
+        if (!uploads.size) return
         const scope = await ctx.workspaceFiles.scopeOf(session.id)
         const workspaceId = await workspaceOf(ctx, session.id)
         if (!scope || !workspaceId) return
-        for (const ref of uploads) {
+        for (const ref of uploads.values()) {
           try {
-            const chunks: Buffer[] = []
-            let size = 0
-            for await (const chunk of ctx.attachments.readFileStream(ref)) {
-              const part = Buffer.from(chunk)
-              size += part.length
-              if (size > 128 * 1024 * 1024)
-                throw new Error('Attachment too large')
-              chunks.push(part)
-            }
+            const bytes = await acapReadAttachment(ctx, ref)
             await inWorkspace(workspaceId, () =>
               publishWorkspaceDrawing({
                 root: scope.workspaceRoot,
@@ -175,7 +180,7 @@ export function observeAttachments(ctx: DshHostContext) {
                 name: ref.name,
                 attachmentId: ref.attachmentId,
                 requestId: ref.attachmentId,
-                bytes: Buffer.concat(chunks)
+                bytes
               })
             )
           } catch (error) {

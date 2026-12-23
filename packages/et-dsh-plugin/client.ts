@@ -4,6 +4,7 @@ import { acuiCreateDrawingPanel } from './client/DrawingPanel.js'
 import { acuiMessages as messages } from './client/messages.js'
 import { acuiBindLegacyQuotes } from './client/quote-events.js'
 import type { InputActions, Navigation, ReactLike } from './client/types.js'
+import { acapMaxDrawingBytes } from './host/limits.js'
 import { acapDraftText, acapQuotes } from './host/quotes.js'
 interface DshModuleLoader {
   load(entry: {
@@ -64,7 +65,7 @@ interface DshModuleLoader {
           resolveDraftAttachments?: (ids: string[]) => Array<{
             id: string
             kind?: string
-            file: { name: string }
+            file: { name: string; size?: number }
           }>
         }
         remote?: {
@@ -129,8 +130,17 @@ interface DshModuleLoader {
               { range: { offset } },
               signal
             )
+            signal.throwIfAborted()
             if (!result.ok) throw result.error
             const part = result.value!
+            if (
+              (part.bytes !== undefined &&
+                (!Number.isSafeInteger(part.bytes) ||
+                  part.bytes < 0 ||
+                  part.bytes > acapMaxDrawingBytes)) ||
+              offset + part.data.length > acapMaxDrawingBytes
+            )
+              throw new RangeError('Invalid CAD file size')
             if (offset === 0) {
               if (part.bytes !== undefined) bytes = new Uint8Array(part.bytes)
               version = part.version
