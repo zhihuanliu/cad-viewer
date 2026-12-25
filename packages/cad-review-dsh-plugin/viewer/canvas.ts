@@ -3,16 +3,18 @@ import '../../cad-simple-viewer/src/i18n/index.js'
 import { AcApI18n } from '@mlightcad/cad-simple-viewer'
 import { type AcDbEntity, AcGeBox2d, AcGePoint2d } from '@mlightcad/data-model'
 
-import { acapGeometryInfo } from '../../et-dsh-plugin/geometry-info.js'
-import { acapOpenEtReviewCanvas } from '../../et-dsh-plugin/viewer/AcApEtCanvas.js'
-import { selectedObjectIds } from '../../et-dsh-plugin/viewer/context.js'
+import { acapGeometryInfo } from '@local/cad-workbench-core/drawing'
+import { acapOpenEtReviewCanvas } from '@local/cad-workbench-core/editor/canvas'
+import { acapSelectedObjectIds } from '@local/cad-workbench-core/editor/context'
 import type { acuiReviewMessages } from '../src/messages.js'
 import {
   type AcApBox,
   acapBox,
+  type AcApEvidence,
   type AcApResult,
   type AcApScope
 } from '../src/model.js'
+import { acuiAssembly } from '../src/review-ui/AcUiAssembly.js'
 import { acuiPreferences } from './preferences.js'
 
 type Point = { x: number; y: number }
@@ -74,7 +76,13 @@ export async function acuiOpen(
   let mode: Mode = 'select'
   let region: AcApBox | undefined
   let results: AcApResult[] = []
+  let highlights: ReturnType<typeof acuiAssembly>
+  let emphasized: AcApEvidence[] = []
+  let attemptIndex = 0
+  let markers = true
+  let hits: { item: AcApResult; x: number; y: number; width: number }[] = []
   let focus: AcApBox | undefined
+  const badges = new Map<AcApResult, { point?: number[]; text: string }>()
   let frame = 0
   const ids = () => [...selection.ids] as string[]
   function redraw() {
@@ -94,12 +102,12 @@ export async function acuiOpen(
         function rect(
           [x, y, X, Y]: AcApBox,
           color: string,
-          index?: number,
+          item?: AcApResult,
           dash = false
         ) {
           const a = view.worldToScreen({ x, y: Y }),
             b = view.worldToScreen({ x: X, y })
-          const pad = index === undefined ? 0 : 4
+          const pad = item ? 4 : 0
           ctx.setLineDash(dash ? [6, 4] : [])
           ctx.strokeStyle = color
           ctx.lineWidth = 2
@@ -109,27 +117,88 @@ export async function acuiOpen(
             b.x - a.x + 2 * pad,
             b.y - a.y + 2 * pad
           )
-          if (index !== undefined) {
-            ctx.fillStyle = color
-            ctx.fillRect(a.x - pad, a.y - 20, 30, 16)
-            ctx.fillStyle = '#101a2a'
+          if (item) {
+            const marker = badges.get(item)!
+            const origin = marker.point
+              ? view.worldToScreen({ x: marker.point[0], y: marker.point[1] })
+              : a
             ctx.font = 'bold 12px system-ui'
-            ctx.fillText(String(index), a.x, a.y - 8)
+            const width = Math.max(
+              23,
+              Math.ceil(ctx.measureText(marker.text).width) + 10
+            )
+            const left = origin.x - (marker.point ? width / 2 : pad)
+            const top = origin.y - (marker.point ? 10 : 22)
+            hits.push({ item, x: left, y: top, width })
+            ctx.fillStyle = color
+            ctx.fillRect(left, top, width, 19)
+            ctx.fillStyle = '#101a2a'
+            ctx.fillText(marker.text, left + 5, top + 14)
           }
         }
-        results.forEach((r, i) =>
-          rect(
-            r.bounds,
-            {
-              consistent: '#46d6a6',
-              difference: '#ff7777',
-              unknown: '#ffcd68'
-            }[r.status],
-            i + 1,
-            r.status === 'difference'
+        hits = []
+        if (markers)
+          results.forEach(r =>
+            rect(
+              r.bounds,
+              {
+                consistent: '#46d6a6',
+                difference: '#ff7777',
+                unknown: '#ffcd68'
+              }[r.status],
+              r,
+              r.status === 'difference'
+            )
           )
-        )
         if (focus) rect(focus, '#fff')
+        // Draw the selected finding separately from the editor selection. Reviewing
+        // a finding must never change the scope of a subsequent chat quotation.
+        for (const item of emphasized) {
+          ctx.setLineDash([])
+          ctx.strokeStyle = '#60e5ff'
+          ctx.lineWidth = 3
+          ctx.beginPath()
+          if (item.start && item.end) {
+            const a = view.worldToScreen(item.start)
+            const b = view.worldToScreen(item.end)
+            ctx.moveTo(a.x, a.y)
+            ctx.lineTo(b.x, b.y)
+          } else if (item.center && item.radius) {
+            const c = view.worldToScreen(item.center)
+            const p = view.worldToScreen({
+              x: item.center.x + item.radius,
+              y: item.center.y
+            })
+            ctx.arc(c.x, c.y, Math.abs(p.x - c.x), 0, 2 * Math.PI)
+          }
+          ctx.stroke()
+        }
+        const attempt = highlights?.attempts[attemptIndex]
+        if (attempt) {
+          const lines = (
+            segments: typeof attempt.matched,
+            color: string,
+            dash = false
+          ) => {
+            ctx.setLineDash(dash ? [7, 4] : [])
+            ctx.strokeStyle = color
+            ctx.lineWidth = 3
+            for (const { start, end } of segments) {
+              const a = view.worldToScreen({ x: start[0], y: start[1] })
+              const b = view.worldToScreen({ x: end[0], y: end[1] })
+              ctx.beginPath()
+              ctx.moveTo(a.x, a.y)
+              ctx.lineTo(b.x, b.y)
+              ctx.stroke()
+            }
+          }
+          lines(attempt.matched, '#46d6a6')
+          lines(attempt.missing, '#ffcd68', true)
+          for (const d of attempt.dimensions) {
+            lines(d.lines, '#ff7777')
+            lines(d.target, '#ffcd68', true)
+          }
+        }
         if (region) rect(region, '#5edbff', undefined, true)
         document.querySelector('#scale')!.textContent = (
           (viewport()[2] - viewport()[0]) /
@@ -241,20 +310,32 @@ export async function acuiOpen(
         )
       inspect()
     } else {
-      const marker = results
+      const hit = hits
         .slice()
         .reverse()
-        .find(item => {
-          const [x, , , y] = item.bounds
-          const a = view.worldToScreen({ x, y })
-          return (
-            p.x >= a.x - 4 &&
-            p.x <= a.x + 26 &&
-            p.y >= a.y - 20 &&
-            p.y <= a.y - 4
-          )
-        })
-      const id = marker ? marker.objectId : view.pick(point, 6, true)[0]?.id
+        .find(
+          ({ x, y, width }) =>
+            p.x >= x && p.x <= x + width && p.y >= y && p.y <= y + 19
+        )
+      const id = hit ? hit.item.objectId : view.pick(point, 6, true)[0]?.id
+      const marker =
+        hit?.item ??
+        (markers
+          ? results
+              .slice()
+              .reverse()
+              .find(item => {
+                const [x, y, X, Y] = item.bounds
+                return (
+                  !item.objectId &&
+                  !item.objectIds &&
+                  x <= point.x &&
+                  X >= point.x &&
+                  y <= point.y &&
+                  Y >= point.y
+                )
+              })
+          : undefined)
       if (id) selection.add([id])
       inspect(id, marker)
     }
@@ -295,8 +376,29 @@ export async function acuiOpen(
       dirty()
       change()
     },
-    show(items: AcApResult[]) {
+    show(items: AcApResult[], active?: AcApResult, index = 0, visible = true) {
       results = items
+      badges.clear()
+      items.forEach((item, i) => {
+        const part =
+          item.type === 'assembly' ? acuiAssembly(item.data) : undefined
+        badges.set(item, {
+          point: part?.balloon,
+          text: part?.id.slice(0, 12) ?? String(i + 1)
+        })
+      })
+      markers = visible
+      emphasized = []
+      for (const id of active?.objectIds ??
+        (active?.objectId ? [active.objectId] : [])) {
+        const entity = db.openEntityForRead(id)
+        if (entity) emphasized.push(info(entity))
+      }
+      highlights =
+        active?.type === 'assembly' ? acuiAssembly(active.data) : undefined
+      attemptIndex = index
+      if (!active) focus = undefined
+      else focus = highlights?.attempts[index]?.bounds ?? active.bounds
       redraw()
     },
     locate(bounds: AcApBox) {
@@ -313,10 +415,13 @@ export async function acuiOpen(
       const e = db.openEntityForRead(id)
       return e && info(e)
     },
-    async scope(drawingId: string): Promise<AcApScope & { unbounded: number }> {
+    async scope(
+      drawingId: string,
+      whole = false
+    ): Promise<AcApScope & { unbounded: number }> {
       if (view.activeLayoutBtrId !== view.modelSpaceBtrId) throw Error('layout')
-      const selected = ids(),
-        bounds = region
+      const selected = whole ? [] : ids(),
+        bounds = whole ? undefined : region
       const kind = bounds ? 'region' : selected.length ? 'objects' : 'whole'
       const entities: AcApScope['entities'] = []
       let unbounded = 0,
@@ -325,8 +430,11 @@ export async function acuiOpen(
       const encoder = new TextEncoder()
       if (
         kind === 'objects' &&
-        selectedObjectIds(selected, db.tables.blockTable, view.modelSpaceBtrId!)
-          .length !== selected.length
+        acapSelectedObjectIds(
+          selected,
+          db.tables.blockTable,
+          view.modelSpaceBtrId!
+        ).length !== selected.length
       )
         throw Error('scope')
       const source =

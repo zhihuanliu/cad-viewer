@@ -1,10 +1,10 @@
 import { win32 } from 'node:path'
 
-import { sha256Hex } from '../../et-dsh-plugin/host/storage.js'
+import { sha256Hex } from '@local/cad-workbench-core/dsh/host/storage'
 import type {
   FileAttachmentRef,
   HostSessionEvent
-} from '../../et-dsh-plugin/host/types.js'
+} from '@local/cad-workbench-core/dsh/host/types'
 
 /** Desktop uses @paths, while browser uploads have an attachment ID. */
 export function acapDrawingRefs(event: HostSessionEvent): FileAttachmentRef[] {
@@ -22,7 +22,7 @@ export function acapDrawingRefs(event: HostSessionEvent): FileAttachmentRef[] {
       typeof a?.attachmentId === 'string' &&
       a.attachmentId.trim() &&
       a.attachmentId.length <= 512 &&
-      !/^(path|upload):/.test(a.attachmentId) &&
+      !/^(path|upload|workspace):/.test(a.attachmentId) &&
       (a.bytes === undefined ||
         (Number.isSafeInteger(a.bytes) && a.bytes > 0)) &&
       typeof a.name === 'string' &&

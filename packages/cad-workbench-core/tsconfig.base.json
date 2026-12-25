@@ -1,0 +1,48 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable",
+      "DOM.AsyncIterable"
+    ],
+    "types": [
+      "node"
+    ],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "paths": {
+      "@mlightcad/cad-simple-viewer": [
+        "../cad-simple-viewer/src/index.ts"
+      ],
+      "@mlightcad/three-renderer": [
+        "../three-renderer/src/index.ts"
+      ],
+      "@mlightcad/cad-simple-viewer/file-open-panel": [
+        "../cad-simple-viewer/src/file-open-panel.ts"
+      ],
+      "@mlightcad/cad-svg-converter": [
+        "../cad-svg-converter/src/index.ts"
+      ],
+      "@mlightcad/*/register": [
+        "../*/typings/register.d.ts",
+        "../*/src/register.ts"
+      ],
+      "@mlightcad/*": [
+        "../*/src/index.ts"
+      ]
+    }
+  }
+}

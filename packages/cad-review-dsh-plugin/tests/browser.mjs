@@ -27,7 +27,9 @@ apply({
   },
   attachments: {
     async *readFileStream(ref) {
-      yield await readFile('../et-dsh-plugin/static/cad-data/data/' + ref.name)
+      yield await readFile(
+        '../cad-workbench-core/static/cad-data/data/' + ref.name
+      )
     }
   }
 })
@@ -44,7 +46,7 @@ const server = createServer(async (req, res) => {
   if (req.url === '/') {
     res.setHeader('content-type', 'text/html')
     res.end(
-      '<html lang="zh"><body style="margin:0"><iframe allowfullscreen src="/cad-review/viewer/?session=session&lang=zh" style="width:100%;height:100%;border:0"></iframe><script>onmessage=e=>{window.quote=e.data;e.source.postMessage({type:\'review-added\',ok:true},location.origin)}</script></body></html>'
+      '<html lang="zh"><body style="margin:0"><iframe allowfullscreen src="/cad-review/viewer/?session=session&lang=zh&design=1" style="width:100%;height:100%;border:0"></iframe><script>onmessage=e=>{window.quote=e.data;e.source.postMessage({type:\'review-added\',ok:true},location.origin)}</script></body></html>'
     )
     return
   }
@@ -119,9 +121,20 @@ try {
   await frame.locator('#drawer input').first().click()
   await click('close')
   await click('region')
-  await page.mouse.move(22, 105)
+  const bounds = await frame.locator('#marks').boundingBox()
+  assert.ok(bounds.width > 460)
+  await frame.locator('#grip').press('ArrowLeft')
+  const resized = await frame.locator('#marks').boundingBox()
+  assert.ok(resized.width < bounds.width)
+  await click('toggle')
+  await frame.locator('#list').waitFor({ state: 'hidden' })
+  const area = await frame.locator('#marks').boundingBox()
+  assert.ok(area.width > bounds.width)
+  await page.mouse.move(area.x + 2, area.y + 2)
   await page.mouse.down()
-  await page.mouse.move(896, 570, { steps: 5 })
+  await page.mouse.move(area.x + area.width - 2, area.y + area.height - 2, {
+    steps: 5
+  })
   await page.mouse.up()
   await click('quote')
   await page.waitForFunction(() => window.quote?.ref)
@@ -182,7 +195,9 @@ try {
         objectId,
         title: 'Fixture result',
         status: 'difference',
-        reason: 'Check radius'
+        reason: 'Check radius',
+        data: { fields: [{ key: 'note', label: 'Reviewer' }] },
+        ui: { type: 'form' }
       }
     ]
   })
@@ -190,6 +205,14 @@ try {
   await frame.getByText('Check radius', { exact: true }).waitFor()
   if (process.env.REVIEW_SCREENSHOTS)
     await page.screenshot({ path: '../../.scratch/cad-review-detail.png' })
+  await frame.locator('#search').fill('no such finding')
+  await frame.getByText('没有符合条件的结果').waitFor()
+  await frame.locator('#search').fill('radius')
+  await frame.locator('[data-status="unknown"]').click()
+  await frame.getByText('没有符合条件的结果').waitFor()
+  await frame.locator('[data-status="difference"]').click()
+  await frame.locator('.result').click()
+  await frame.locator('.evidence input').fill('ok')
   await click('confirm')
   await frame.getByText('✓ 已确认', { exact: true }).first().waitFor()
   await click('review')
@@ -209,8 +232,13 @@ try {
   await page.reload()
   await ready()
   await frame.getByText('选中对象 · 2', { exact: true }).waitFor()
-  await click('toggle')
   await frame.getByText('Fixture result', { exact: true }).waitFor()
+  await frame.locator('.result').click()
+  assert.equal(await frame.locator('.evidence input').inputValue(), 'ok')
+  await click('design')
+  await page.waitForFunction(() => window.quote?.target === 'design')
+  await click('chat')
+  await page.waitForFunction(() => window.quote?.target === 'chat')
   await frame.locator('#drawing').selectOption({ index: 0 })
   await frame.locator('body[data-ready="true"][data-format="dwg"]').waitFor()
   await click('quote')
@@ -232,7 +260,7 @@ try {
   )
   const picked =
     process.env.REVIEW_FILE ||
-    '../et-dsh-plugin/static/cad-data/data/demo-panel.dxf'
+    '../cad-workbench-core/static/cad-data/data/demo-panel.dxf'
   const chooser = page.waitForEvent('filechooser')
   await click('open')
   await (await chooser).setFiles(picked)
@@ -244,6 +272,18 @@ try {
       picked.split(/[\\/]/).at(-1)
     )
   )
+  if (process.env.REVIEW_RESULTS) {
+    const jsonChoice = page.waitForEvent('filechooser')
+    await click('importResults')
+    await (await jsonChoice).setFiles(process.env.REVIEW_RESULTS)
+    await frame.locator('.result').nth(1).waitFor()
+    await frame.locator('.result').first().click()
+    await frame.locator('.attempts button').nth(1).click()
+    await frame.locator('[data-kind="comparison"]').first().waitFor()
+    assert.ok((await frame.locator('.detail').innerText()).includes('—'))
+  }
+  await click('overlap')
+  await frame.locator('#message').filter({ hasText: '已检查' }).waitFor()
   const live = page.frames().find(f => f.url().includes('/cad-review/viewer/'))
   await live.evaluate(() => {
     const key = 'cad-review:current:session'

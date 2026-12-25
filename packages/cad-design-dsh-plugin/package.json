@@ -1,0 +1,211 @@
+{
+  "name": "@local/cad-design-dsh-plugin",
+  "version": "1.8.8",
+  "pluginVersion": "1.12.0",
+  "private": true,
+  "type": "module",
+  "description": "CAD 辅助设计工作台，预览、编辑、引用图纸并审核 AI 修改方案。",
+  "scripts": {
+    "build": "pnpm build:host && node viewer/build.mjs",
+    "build:host": "tsc -p tsconfig.build.json && node scripts/build-client.mjs && node scripts/build-native.mjs",
+    "typecheck": "vue-tsc -p tsconfig.json",
+    "pack:universal": "pnpm build && node python/check-host.mjs dist/package && node scripts/pack-universal.mjs",
+    "test": "pnpm build:host && node --test tests/*.test.mjs",
+    "test:preview": "pnpm build:host && node viewer/build.mjs --test && node tests/probe-dwg.mjs",
+    "test:browser": "pnpm build:host && node viewer/build.mjs --test && node tests/preview.browser.mjs"
+  },
+  "exports": {
+    ".": "./dist/package/index.js",
+    "./client": "./dist/package/client.js",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "dist/package/index.js",
+    "dist/package/host/access.js",
+    "dist/package/host/api.js",
+    "dist/package/host/attachments.js",
+    "dist/package/host/change-schema.js",
+    "dist/package/host/compute.js",
+    "dist/package/host/drawing-name.js",
+    "dist/package/host/fonts.js",
+    "dist/package/host/geometry.js",
+    "dist/package/host/http.js",
+    "dist/package/host/limits.js",
+    "dist/package/host/quotes.js",
+    "dist/package/host/sdk.js",
+    "dist/package/host/skills.js",
+    "dist/package/host/skill-runtime.js",
+    "dist/package/host/split.js",
+    "dist/package/host/storage.js",
+    "dist/package/host/turns.js",
+    "dist/package/host/vault.js",
+    "dist/package/client.js",
+    "cordis.patch.yml",
+    "dist/package/viewer/dist/**",
+    "dist/package/static/cad-data/fonts/**",
+    "dist/package/static/cad-data/templates/**",
+    "locale/*.json",
+    "docs/README.md",
+    "docs/architecture.md",
+    "docs/developer-manual.md",
+    "docs/flash-integration.md",
+    "docs/skills.md",
+    "dist/package/skills/*/SKILL.md",
+    "dist/package/skills/*/requirements.txt",
+    "dist/package/skills/*/scripts/*.py",
+    "icon.svg",
+    "dist/package/runtime/launch.py",
+    "dist/package/runtime/lock.json",
+    "dist/package/runtime/modules.zip",
+    "wanwu.client.json",
+    "dist/package/host/review.js",
+    "dist/package/host/attachment-reader.js",
+    "dist/package/host/versions.js"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-api-workspace-files"
+      ]
+    },
+    "manifestVersion": 1
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.1 <0.5.0"
+  },
+  "wanwu": {
+    "runtime": "host",
+    "title": {
+      "zh": "CAD 辅助设计工作台",
+      "en": "CAD design workbench"
+    },
+    "capabilities": {
+      "tools": [
+        {
+          "name": "et_cad_get_context",
+          "access": "read",
+          "title": {
+            "zh": "读取图纸引用"
+          }
+        },
+        {
+          "name": "et_cad_query",
+          "access": "read",
+          "title": {
+            "zh": "查询图元"
+          }
+        },
+        {
+          "name": "et_cad_measure",
+          "access": "read",
+          "title": {
+            "zh": "测量几何"
+          }
+        },
+        {
+          "name": "et_cad_capture",
+          "access": "read",
+          "title": {
+            "zh": "查看选区"
+          }
+        },
+        {
+          "name": "et_cad_validate",
+          "access": "read",
+          "title": {
+            "zh": "校验改图方案"
+          }
+        },
+        {
+          "name": "et_cad_propose_changes",
+          "access": "write",
+          "title": {
+            "zh": "提交改图方案"
+          }
+        },
+        {
+          "name": "et_cad_split",
+          "access": "write",
+          "title": {
+            "zh": "切分图纸并保存子图"
+          }
+        }
+      ],
+      "pages": [
+        {
+          "id": "et-workbench",
+          "slot": "main",
+          "navigationSlot": "workbench.sidebar.workbenches",
+          "title": {
+            "zh": "CAD 辅助设计工作台",
+            "en": "CAD design workbench"
+          }
+        }
+      ],
+      "member": [
+        {
+          "id": "et-workbench",
+          "kind": "workbench",
+          "title": "CAD 辅助设计工作台",
+          "description": "CAD 辅助设计工作台，预览、编辑、引用图纸并审核 AI 修改方案。",
+          "entries": {
+            "plugins": [
+              "cad-design-dsh-plugin"
+            ],
+            "tools": [
+              "et_cad_get_context",
+              "et_cad_query",
+              "et_cad_measure",
+              "et_cad_capture",
+              "et_cad_validate",
+              "et_cad_propose_changes",
+              "et_cad_split"
+            ],
+            "pages": [
+              "et-workbench"
+            ]
+          }
+        }
+      ]
+    },
+    "runtimeRequirements": [
+      {
+        "kind": "python",
+        "name": "numpy",
+        "version": "2.5.5"
+      },
+      {
+        "kind": "python",
+        "name": "pillow",
+        "version": "12.3.0"
+      }
+    ]
+  },
+  "devDependencies": {
+    "@mlightcad/cad-editor": "workspace:*",
+    "@mlightcad/cad-simple-viewer": "workspace:*",
+    "@mlightcad/data-model": "1.16.24",
+    "@mlightcad/libredwg-converter": "3.16.24",
+    "@mlightcad/mtext-renderer": "0.13.18",
+    "@mlightcad/three-renderer": "workspace:*",
+    "@vitejs/plugin-vue": "^6.0.8",
+    "element-plus": "^2.13.4",
+    "esbuild": "0.25.12",
+    "playwright": "1.66.0",
+    "three": "^0.186.1",
+    "vite": "^6.4.3",
+    "vite-svg-loader": "^5.1.1",
+    "vue": "^3.4.21",
+    "vue-i18n": "^11.4.4",
+    "vue-tsc": "^2.1.6",
+    "@local/cad-workbench-core": "workspace:*"
+  }
+}

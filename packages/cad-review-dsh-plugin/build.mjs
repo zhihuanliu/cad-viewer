@@ -33,7 +33,7 @@ await build({
     {
       name: 'dsh-schema',
       setup(b) {
-        b.onResolve({ filter: /\/host\/sdk\.js$/ }, () => ({ path: sdk }))
+        b.onResolve({ filter: /\/host\/sdk(?:\.js)?$/ }, () => ({ path: sdk }))
       }
     }
   ]
@@ -85,7 +85,7 @@ async function buildViewer() {
               ?.replaceAll('\\', '/')
               .endsWith('/three-renderer/src/renderer/AcTrMTextRenderer.ts')
           )
-            return resolve('../et-dsh-plugin/viewer/AcTrPreviewTextRenderer.ts')
+            return require.resolve('@local/cad-workbench-core/editor/text-renderer')
         },
         transform(code, id) {
           if (
@@ -132,7 +132,7 @@ async function buildViewer() {
     join(dirname(require.resolve('@mlightcad/mtext-renderer')), worker),
     join(assets, worker)
   )
-  const root = '../et-dsh-plugin/static/cad-data/fonts'
+  const root = '../cad-workbench-core/static/cad-data/fonts'
   const catalog = JSON.parse(readFileSync(root + '/fonts.json', 'utf8'))
   const files = new Set(['fonts.json'])
   for (const { file, sliced } of catalog) {

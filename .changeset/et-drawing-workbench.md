@@ -1,5 +1,7 @@
 ---
-'@local/et-dsh-plugin': minor
+'@local/cad-design-dsh-plugin': minor
+'@local/cad-workbench-core': minor
+'@local/cad-review-dsh-plugin': minor
 ---
 
-Combine design and review in a single CAD workbench with versioned evidence, exact overlap checks, canvas markers and follow-up questions in the current DSH conversation.
+Split the CAD design and review workbenches into independently installable DSH plugins. Share the editor, drawing geometry, and workspace version access through explicit subpaths. The standalone editor can run without DSH or an AI service.

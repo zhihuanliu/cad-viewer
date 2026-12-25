@@ -4,7 +4,16 @@ export interface AcApDrawing {
   id: string
   name: string
   version: number
+  workspaceDrawingId?: string
+  attachmentId?: string
 }
+/** One adopted drawing version eligible for review. */
+export interface AcApWorkspaceDrawing {
+  drawingId: string
+  name: string
+  version: number
+}
+type Point = { x: number; y: number; z: number }
 export interface AcApEvidence {
   id: string
   type: string
@@ -14,6 +23,11 @@ export interface AcApEvidence {
   textLength?: number
   vertices?: number
   points?: unknown[]
+  start?: Point
+  end?: Point
+  center?: Point
+  normal?: Point
+  radius?: number
 }
 export interface AcApScope {
   drawingId: string
@@ -23,6 +37,14 @@ export interface AcApScope {
   unbounded?: number
   entities: AcApEvidence[]
 }
+/** Only declarative renderers are available, never skill-supplied HTML or code. */
+export const acapReviewViews = [
+  'table',
+  'cards',
+  'comparison',
+  'checklist',
+  'form'
+] as const
 export interface AcApResult {
   id: string
   drawingId: string
@@ -33,6 +55,12 @@ export interface AcApResult {
   expected?: string
   actual?: string
   objectId?: string
+  objectIds?: string[]
+  type?: string
+  source?: 'geometry' | 'skill' | 'import'
+  data?: unknown
+  ui?: { type: (typeof acapReviewViews)[number] }
+  answers?: Record<string, string>
   bounds: AcApBox
   parentId?: string
   confirmedAt?: number

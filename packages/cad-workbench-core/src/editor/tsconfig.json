@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "include": [
+    "*.ts",
+    "../../../cad-editor/src/svg/svg.d.ts",
+    "../../../cad-editor/src/types/vue.d.ts",
+    "../../../cad-google-drive-plugin/src/googleApis.d.ts"
+  ]
+}

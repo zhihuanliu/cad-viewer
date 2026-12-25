@@ -222,6 +222,60 @@ importers:
         specifier: ^14.2.4
         version: 14.2.6
 
+  packages/cad-design-dsh-plugin:
+    devDependencies:
+      '@local/cad-workbench-core':
+        specifier: workspace:*
+        version: link:../cad-workbench-core
+      '@mlightcad/cad-editor':
+        specifier: workspace:*
+        version: link:../cad-editor
+      '@mlightcad/cad-simple-viewer':
+        specifier: workspace:*
+        version: link:../cad-simple-viewer
+      '@mlightcad/data-model':
+        specifier: 1.16.24
+        version: 1.16.24
+      '@mlightcad/libredwg-converter':
+        specifier: 3.16.24
+        version: 3.16.24(@mlightcad/data-model@1.16.24)
+      '@mlightcad/mtext-renderer':
+        specifier: 0.13.18
+        version: 0.13.18(@mlightcad/mtext-parser@1.5.8)(three@0.186.1)
+      '@mlightcad/three-renderer':
+        specifier: workspace:*
+        version: link:../three-renderer
+      '@vitejs/plugin-vue':
+        specifier: ^6.0.8
+        version: 6.0.8(vite@6.4.3(@types/node@24.12.4)(sass@1.98.0)(yaml@2.8.3))(vue@3.5.31(typescript@5.9.3))
+      element-plus:
+        specifier: ^2.13.4
+        version: 2.13.6(typescript@5.9.3)(vue@3.5.31(typescript@5.9.3))
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      playwright:
+        specifier: 1.66.0
+        version: 1.66.0
+      three:
+        specifier: ^0.186.1
+        version: 0.186.1
+      vite:
+        specifier: ^6.4.3
+        version: 6.4.3(@types/node@24.12.4)(sass@1.98.0)(yaml@2.8.3)
+      vite-svg-loader:
+        specifier: ^5.1.1
+        version: 5.1.1(vue@3.5.31(typescript@5.9.3))
+      vue:
+        specifier: ^3.4.21
+        version: 3.5.31(typescript@5.9.3)
+      vue-i18n:
+        specifier: ^11.4.4
+        version: 11.4.4(vue@3.5.31(typescript@5.9.3))
+      vue-tsc:
+        specifier: ^2.1.6
+        version: 2.2.12(typescript@5.9.3)
+
   packages/cad-diff-viewer:
     devDependencies:
       '@mlightcad/cad-simple-viewer':
@@ -827,9 +881,9 @@ importers:
 
   packages/cad-review-dsh-plugin:
     devDependencies:
-      '@local/et-dsh-plugin':
+      '@local/cad-workbench-core':
         specifier: workspace:*
-        version: link:../et-dsh-plugin
+        version: link:../cad-workbench-core
       '@mlightcad/cad-simple-viewer':
         specifier: workspace:*
         version: link:../cad-simple-viewer
@@ -1130,7 +1184,7 @@ importers:
         specifier: 0.13.18
         version: 0.13.18(@mlightcad/mtext-parser@1.5.8)(three@0.186.1)
 
-  packages/et-dsh-plugin:
+  packages/cad-workbench-core:
     devDependencies:
       '@mlightcad/cad-editor':
         specifier: workspace:*

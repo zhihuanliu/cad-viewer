@@ -5,7 +5,13 @@ import {
   acuiLocale,
   acuiReviewMessages
 } from '../src/messages.js'
-import type { AcApResult, AcApReviewView } from '../src/model.js'
+import type {
+  AcApResult,
+  AcApReviewView,
+  AcApWorkspaceDrawing
+} from '../src/model.js'
+import { acuiAssembly, acuiReviewItems } from '../src/review-ui/AcUiAssembly.js'
+import { acuiRenderEvidence } from '../src/review-ui/AcUiReviewEvidence.js'
 import { acuiOpen } from './canvas.js'
 import { acuiPreferences } from './preferences.js'
 
@@ -171,75 +177,327 @@ async function quote() {
     b.disabled = false
   }
 }
-function detail(item: AcApResult, locate = true) {
-  if (locate) cad?.locate(item.bounds)
-  panel(item.title)
-  const badge = element('strong', t[item.status])
-  badge.className = item.status
-  drawer.append(badge, element('p', item.reason))
-  for (const field of ['expected', 'actual'] as const)
-    if (item[field]) drawer.append(element('p', t[field] + ' · ' + item[field]))
-  if (item.objectId) drawer.append(element('code', '#' + item.objectId))
-  drawer.append(element('small', new Date(item.createdAt).toLocaleString(lang)))
-  if (item.confirmedAt) drawer.append(element('p', '✓ ' + t.confirmed))
-  else
-    drawer.append(
-      button('confirm', async () => {
-        const updated = await (await request('confirm', { id: item.id })).json()
-        detail(updated, false)
-      })
+const resultsPanel = $('results')
+const search = $('search') as HTMLInputElement
+search.placeholder = t.search
+search.setAttribute('aria-label', t.search)
+const markers = $('markers') as HTMLInputElement
+markers.after(t.markers)
+const grip = $('grip')
+grip.setAttribute('aria-label', t.resize)
+let width = Number(acuiPreferences.get('cad-review:width')) || 360
+function resizePanel(size: number) {
+  width = Math.min(720, Math.max(280, size))
+  document.body.style.setProperty('--panel', width + 'px')
+  grip.setAttribute('aria-valuenow', String(width))
+  acuiPreferences.set('cad-review:width', String(width))
+}
+grip.setAttribute('aria-valuemin', '280')
+grip.setAttribute('aria-valuemax', '720')
+resizePanel(width)
+grip.onpointerdown = e => grip.setPointerCapture(e.pointerId)
+grip.onpointermove = e => {
+  if (grip.hasPointerCapture(e.pointerId))
+    resizePanel(lang === 'ar' ? e.clientX : innerWidth - e.clientX)
+}
+grip.onkeydown = e => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault()
+    resizePanel(
+      resultsPanel.clientWidth +
+        ((e.key === 'ArrowRight') === (lang === 'ar') ? 20 : -20)
     )
-  for (const action of ['ask', 'review'] as const)
-    drawer.append(
-      button(action, () =>
-        send(item.ref, t[action] + ' · ' + item.title, item, action)
+  }
+}
+const toggle = button('results', () => expand(resultsPanel.hidden))
+toggle.id = 'toggle'
+toggle.setAttribute('aria-controls', 'results')
+function expand(open: boolean) {
+  resultsPanel.hidden = !open
+  toggle.setAttribute('aria-expanded', String(open))
+  acuiPreferences.set(key + ':panel', open ? '1' : '0')
+}
+expand(acuiPreferences.get(key + ':panel') !== '0')
+const filters = [
+  'all',
+  'difference',
+  'unknown',
+  'consistent',
+  'confirmed'
+] as const
+let filter: (typeof filters)[number] = 'all'
+let active: AcApResult | undefined
+let candidate = 0
+const drafts = new Map<string, Record<string, string>>()
+const objects = (item: AcApResult) =>
+  item.objectIds ?? (item.objectId ? [item.objectId] : [])
+const assembly = (item: AcApResult) =>
+  item.type === 'assembly' ? acuiAssembly(item.data) : undefined
+const nameOf = (item: AcApResult) =>
+  item.source === 'geometry' && item.type === 'overlap'
+    ? t.overlap + ' · ' + item.title
+    : item.title
+const ruleName = (reason: string) =>
+  reason === 'intersection_not_matched'
+    ? t.intersection
+    : reason === 'matched'
+      ? t.consistent
+      : reason
+function highlight() {
+  cad?.show(results, active, candidate, markers.checked)
+}
+markers.onchange = highlight
+function show(item: AcApResult, locate = true, index = 0) {
+  active = item
+  candidate = index
+  expand(true)
+  drawer.hidden = true
+  const bounds = assembly(item)?.attempts[index]?.bounds ?? item.bounds
+  highlight()
+  if (locate) cad?.locate(bounds)
+  renderList()
+  const selected = list.querySelector<HTMLElement>('[aria-current=true]')
+  if (selected) list.scrollTop = selected.offsetTop
+}
+function detail(item: AcApResult) {
+  const body = element('div', '')
+  body.className = 'detail'
+  const part = assembly(item)
+  const reason = part
+    ? ruleName(part.attempts[candidate]?.reason || t[item.status])
+    : item.source === 'geometry'
+      ? t.layers + ' · ' + item.reason
+      : item.reason
+  body.append(element('p', reason))
+  if (item.expected !== undefined || item.actual !== undefined)
+    acuiRenderEvidence(
+      body,
+      { expected: item.expected, actual: item.actual },
+      t
+    )
+  if (part) {
+    const attempts = element('div', '')
+    attempts.className = 'attempts'
+    part.attempts.forEach((_, i) => {
+      const b = element('button', t.candidate + ' ' + (i + 1))
+      b.setAttribute('aria-pressed', String(i === candidate))
+      b.onclick = () => show(item, true, i)
+      attempts.append(b)
+    })
+    body.append(attempts)
+    const a = part.attempts[candidate]
+    if (a) {
+      const legend = element('p', '')
+      for (const [key, kind] of [
+        ['matched', 'consistent'],
+        ['missing', 'unknown'],
+        ['actual', 'difference']
+      ] as const) {
+        const label = element('span', '━ ' + t[key] + '  ')
+        label.className = kind
+        legend.append(label)
+      }
+      body.append(legend)
+      if (a.visible !== undefined)
+        body.append(
+          element(
+            'p',
+            t.dimensions +
+              ' · ' +
+              (a.count ?? '—') +
+              ' / ' +
+              a.visible +
+              '   ' +
+              t.tolerance +
+              ' · ' +
+              (a.tolerance ?? '—')
+          )
+        )
+      for (const d of a.dimensions) {
+        acuiRenderEvidence(
+          body,
+          {
+            axis: d.axis,
+            expected: d.expected,
+            actual: d.actual,
+            deviation: d.deviation
+          },
+          t
+        )
+        if (d.reason) body.append(element('p', d.reason))
+      }
+    }
+  }
+  const read =
+    !part && item.data !== undefined
+      ? acuiRenderEvidence(
+          body,
+          item.data,
+          t,
+          item.ui,
+          item.answers,
+          drafts.get(item.id)
+        )
+      : undefined
+  body.oninput = () => {
+    const answers = read?.()
+    if (answers) drafts.set(item.id, answers)
+  }
+  if (objects(item).length)
+    body.append(
+      element(
+        'code',
+        objects(item)
+          .map(id => '#' + id)
+          .join(' · ')
       )
     )
+  const previous = results.find(r => r.id === item.parentId)
+  if (previous) {
+    const back = element('button', t.previous + ' · ' + nameOf(previous))
+    back.onclick = () => {
+      resetFilters()
+      show(previous)
+    }
+    body.append(back)
+  }
+  body.append(element('small', new Date(item.createdAt).toLocaleString(lang)))
+  const actions = element('div', '')
+  actions.className = 'actions'
+  if (item.confirmedAt) actions.append(element('strong', '✓ ' + t.confirmed))
+  else {
+    const confirm = button('confirm', async () => {
+      confirm.disabled = true
+      try {
+        const updated = await (
+          await request('confirm', { id: item.id, answers: read?.() })
+        ).json()
+        Object.assign(item, updated)
+        drafts.delete(item.id)
+        if (active?.id === item.id) show(item, false, candidate)
+      } finally {
+        confirm.disabled = false
+      }
+    })
+    actions.append(confirm)
+  }
+  for (const action of ['ask', 'review'] as const)
+    actions.append(
+      button(action, () =>
+        send(item.ref, t[action] + ' · ' + nameOf(item), item, action)
+      )
+    )
+  body.append(actions)
+  return body
 }
 function inspect(id?: string, marker?: AcApResult) {
   drawer.hidden = true
-  if (marker) {
-    detail(marker, false)
+  const latest =
+    marker ??
+    (id ? results.filter(r => objects(r).includes(id)).at(-1) : undefined)
+  if (latest) {
+    resetFilters()
+    show(latest, false)
     return
   }
-  if (!id || !cad) return
-  const matches = results.filter(r => r.objectId === id)
-  const latest = matches.at(-1)
-  if (latest) detail(latest, false)
-  else panel(t.details)
-  const info = cad.detail(id)
-  if (info) drawer.append(element('pre', JSON.stringify(info, null, 2)))
+  if (active) {
+    active = undefined
+    highlight()
+    renderList()
+  }
+  if (id && cad) {
+    panel(t.details)
+    const info = cad.detail(id)
+    if (info) drawer.append(element('pre', JSON.stringify(info, null, 2)))
+  }
 }
-function render() {
-  if (!state || !current || !cad) return
-  const items = state.results.filter(r => r.drawingId === current)
-  const seenKey = key + ':seen:' + current
-  if (items.length > Number(acuiPreferences.get(seenKey) ?? 0))
-    list.hidden = false
-  acuiPreferences.set(seenKey, String(items.length))
-  results = items
-  cad.show(items)
-  $('toggle').textContent = t.results + ' · ' + items.length
+function resetFilters() {
+  search.value = ''
+  filter = 'all'
+}
+function renderList() {
+  const query = search.value.trim().toLowerCase()
+  const matches = (item: AcApResult, status: typeof filter) =>
+    status === 'all' ||
+    item.status === status ||
+    (status === 'confirmed' && !!item.confirmedAt)
+  $('filters').replaceChildren()
+  for (const status of filters) {
+    const count = results.filter(item => matches(item, status)).length
+    const b = element('button', t[status] + ' ' + count)
+    b.dataset.status = status
+    b.className = status
+    b.setAttribute('aria-pressed', String(status === filter))
+    b.onclick = () => {
+      filter = status
+      renderList()
+    }
+    $('filters').append(b)
+  }
   list.replaceChildren()
-  if (!items.length) list.append(element('p', t.empty))
-  items.forEach((item, i) => {
+  let count = 0,
+    visible = false
+  results.forEach((item, i) => {
+    if (
+      !matches(item, filter) ||
+      (query &&
+        ![
+          nameOf(item),
+          item.reason,
+          item.expected,
+          item.actual,
+          item.type,
+          ...objects(item)
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(query))
+    )
+      return
+    count++
     const row = element('button', '')
+    row.className = 'result'
     const status = element('strong', t[item.status])
     status.className = item.status
     row.append(
       element('code', '#' + (i + 1)),
-      element('span', item.title),
+      element('span', nameOf(item)),
       status,
       element('span', item.confirmedAt ? '✓' : '')
     )
-    row.onclick = () => detail(item)
+    row.onclick = () => show(item)
     list.append(row)
+    if (item.id === active?.id) {
+      visible = true
+      row.setAttribute('aria-current', 'true')
+      list.append(detail(item))
+    }
   })
+  if (!visible && active) {
+    active = undefined
+    highlight()
+  }
+  if (!count) list.append(element('p', results.length ? t.noMatch : t.empty))
+  $('summary').textContent = t.results + '   ' + count + ' / ' + results.length
+}
+search.oninput = renderList
+function render() {
+  if (!state || !cad || !current) return
+  results = state.results.filter(r => r.drawingId === current)
+  const seenKey = key + ':seen:' + current
+  if (results.length > Number(acuiPreferences.get(seenKey) ?? 0)) expand(true)
+  acuiPreferences.set(seenKey, String(results.length))
+  active = results.find(item => item.id === active?.id)
+  highlight()
+  toggle.textContent = t.results + ' · ' + results.length
+  renderList()
 }
 function switchDrawing(id: string) {
   cad?.save()
   acuiPreferences.set(key, id)
   const url = new URL(location.href)
+  url.searchParams.delete('drawingId')
+  url.searchParams.delete('version')
   url.searchParams.set('drawing', id)
   location.replace(url)
 }
@@ -277,10 +535,106 @@ picker.onchange = async () => {
   }
 }
 drawing.onchange = () => switchDrawing(drawing.value)
-$('toggle').onclick = () => {
-  list.hidden = !list.hidden
+
+$('heading').textContent = t.title + ' · ' + t.readOnly
+drawing.setAttribute('aria-label', t.open)
+const chat = button('chat', () =>
+  parent.postMessage({ type: 'cad.navigate', target: 'chat' }, location.origin)
+)
+$('heading').before(chat)
+async function link(drawingId: string, version: number) {
+  const { id } = await (await request('link', { drawingId, version })).json()
+  switchDrawing(id)
 }
-$('toggle').textContent = t.results
+const workspace = button('workspace', async () => {
+  const { drawings }: { drawings: AcApWorkspaceDrawing[] } = await (
+    await request('workspace')
+  ).json()
+  panel(t.workspace)
+  if (!drawings.length) drawer.append(element('p', t.noMatch))
+  for (const d of drawings) {
+    const b = element('button', d.name + ' · V' + d.version)
+    b.onclick = () => link(d.drawingId, d.version).catch(fail)
+    drawer.append(b)
+  }
+})
+drawing.before(workspace)
+if (params.get('design') === '1') {
+  drawing.after(
+    button('design', () => {
+      const file = state?.drawings.find(d => d.id === current)
+      if (!file || (!file.workspaceDrawingId && !file.attachmentId))
+        return message(t.register)
+      parent.postMessage(
+        {
+          type: 'cad.navigate',
+          target: 'design',
+          drawingId: file.workspaceDrawingId,
+          attachmentId: file.attachmentId,
+          version: file.version
+        },
+        location.origin
+      )
+    })
+  )
+}
+const json = document.createElement('input')
+json.type = 'file'
+json.accept = '.json'
+json.hidden = true
+const importResults = button('importResults', () => json.click())
+json.onchange = async () => {
+  const file = json.files?.[0]
+  json.value = ''
+  if (!file || !cad || !current) return
+  importResults.disabled = true
+  try {
+    if (file.size > 8 * 1024 * 1024) throw Error('results')
+    const items = acuiReviewItems(JSON.parse(await file.text()))
+    const { ref } = await (
+      await request('quote', await cad.scope(current, true))
+    ).json()
+    await request('results', { ref, items })
+    resetFilters()
+    expand(true)
+    message(t.results + ' · ' + items.length)
+  } catch {
+    message(t.invalidResults)
+  } finally {
+    importResults.disabled = false
+  }
+}
+const overlap = button('overlap', async () => {
+  if (!cad || !current) return
+  overlap.disabled = true
+  try {
+    const { ref } = await (
+      await request('quote', await cad.scope(current))
+    ).json()
+    const { checked, total, omitted } = await (
+      await request('overlap', { ref })
+    ).json()
+    resetFilters()
+    expand(true)
+    message(
+      t.checked +
+        ' ' +
+        checked +
+        ' · ' +
+        t.overlap +
+        ' ' +
+        total +
+        ' · ' +
+        t.omitted +
+        ' ' +
+        omitted
+    )
+  } finally {
+    overlap.disabled = false
+  }
+})
+overlap.title = t.rule
+renderList()
 $('full').replaceWith(
   button(
     'full',
@@ -322,11 +676,16 @@ nav.append(
     'clear',
     () => {
       cad?.clear()
+      inspect()
       drawer.hidden = true
     },
     'M5 5l14 14M19 5 5 19'
   ),
-  button('quote', quote)
+  button('quote', quote),
+  json,
+  importResults,
+  overlap,
+  toggle
 )
 $('scale').title = t.units
 document.addEventListener('keydown', e => {
@@ -348,6 +707,17 @@ async function poll() {
     }
     if (next) {
       scopeId = next.scopeId
+      const linked = params.get('drawingId')
+      if (linked) {
+        params.delete('drawingId')
+        try {
+          await link(linked, Number(params.get('version')))
+          return
+        } catch (e) {
+          if (denied) return
+          fail(e)
+        }
+      }
       const last = next.drawings.at(-1)
       if (!last) {
         state = next
@@ -400,6 +770,8 @@ async function poll() {
         change()
         message('')
       }
+      state = next
+      render()
       const focus = next.focus
       if (
         focus &&
@@ -410,8 +782,6 @@ async function poll() {
         document.body.dataset.focus = focus.id
         acuiPreferences.set(key + ':focus:' + current, focus.id)
       }
-      state = next
-      render()
       document.body.dataset.ready = 'true'
       document.body.dataset.format = file.name.slice(-3).toLowerCase()
     }

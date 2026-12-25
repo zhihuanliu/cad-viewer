@@ -1,5 +1,5 @@
 {
-  "extends": "../et-dsh-plugin/tsconfig.json",
+  "extends": "../cad-workbench-core/tsconfig.base.json",
   "include": [
     "src/**/*.ts",
     "viewer/**/*.ts",

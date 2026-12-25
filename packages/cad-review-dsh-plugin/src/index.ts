@@ -3,27 +3,36 @@ import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
-import { authorize, readScopedFile } from '../../et-dsh-plugin/host/access.js'
-import { acapReadAttachment } from '../../et-dsh-plugin/host/attachments.js'
-import { acapHttpHandler } from '../../et-dsh-plugin/host/http.js'
-import { acapMaxDrawingBytes } from '../../et-dsh-plugin/host/limits.js'
-import { defineTool } from '../../et-dsh-plugin/host/sdk.js'
-import { registerBundledSkills } from '../../et-dsh-plugin/host/skills.js'
+import {
+  authorize,
+  readScopedFile
+} from '@local/cad-workbench-core/dsh/host/access'
+import { acapReadAttachment } from '@local/cad-workbench-core/dsh/host/attachments'
+import { acapHttpHandler } from '@local/cad-workbench-core/dsh/host/http'
+import { acapMaxDrawingBytes } from '@local/cad-workbench-core/dsh/host/limits'
+import { defineTool } from '@local/cad-workbench-core/dsh/host/sdk'
+import { registerBundledSkills } from '@local/cad-workbench-core/dsh/host/skills'
 import {
   forbidden,
+  inWorkspace,
   invalid,
   notFound,
   sha256Hex,
   VaultError
-} from '../../et-dsh-plugin/host/storage.js'
+} from '@local/cad-workbench-core/dsh/host/storage'
 import type {
   DshHostContext,
   HostSession,
   HostSessionEvent,
   Peer,
   ServerRouteRegistration
-} from '../../et-dsh-plugin/host/types.js'
+} from '@local/cad-workbench-core/dsh/host/types'
+import {
+  acapDrawingIndex,
+  acapVersionDownload
+} from '@local/cad-workbench-core/dsh/host/versions'
 import { acapDrawingRefs } from './drawings.js'
+import { acapReviewViews, type AcApWorkspaceDrawing } from './model.js'
 import { type AcApReviewCache, AcApReviewStore } from './store.js'
 
 /** Cordis services supplied by the DSH Host. */
@@ -138,7 +147,8 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
     new URL(origin).host !== (request.headers.get('host') ?? url.host)
   )
     throw forbidden()
-  const access = await authorize(ctx, peer, sid, post)
+  const access = await authorize(ctx, peer, sid)
+  if (post) ensureScope(access, await authorize(ctx, peer, sid, true))
   const scopeId = sha256Hex(
     JSON.stringify([
       access.workspaceId,
@@ -153,7 +163,8 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
   )
     throw forbidden()
   const verify = async () => {
-    ensureScope(access, await authorize(ctx, peer, sid, post))
+    ensureScope(access, await authorize(ctx, peer, sid))
+    if (post) ensureScope(access, await authorize(ctx, peer, sid, true))
     request.signal.throwIfAborted()
   }
   const store = new AcApReviewStore(
@@ -176,11 +187,50 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
       return Response.json(await store.importFile(name, data), { headers })
     }
     const body = await json(request)
+    if (path === 'link') {
+      const { drawingId, version } = body
+      if (
+        typeof drawingId !== 'string' ||
+        !Number.isSafeInteger(version) ||
+        version < 1
+      )
+        throw invalid('version')
+      const { fileName } = await inWorkspace(access.workspaceId, () =>
+        acapVersionDownload(drawingId, version, true)
+      )
+      return Response.json(await store.link(drawingId, version, fileName), {
+        headers
+      })
+    }
+    if (path === 'overlap' || path === 'results')
+      return Response.json(await store.review(body.ref, path, body.items), {
+        headers
+      })
     if (path === 'quote')
       return Response.json(await store.quote(body), { headers })
     if (path === 'confirm')
-      return Response.json(await store.confirm(body.id), { headers })
+      return Response.json(await store.confirm(body.id, body.answers), {
+        headers
+      })
   } else if (request.method === 'GET') {
+    if (path === 'workspace') {
+      const index = await inWorkspace(access.workspaceId, () =>
+        acapDrawingIndex()
+      )
+      const drawings: AcApWorkspaceDrawing[] = index.flatMap(
+        ({ drawingId, currentVersion, versions }) =>
+          versions
+            .filter(v => v.version <= currentVersion)
+            .reverse()
+            .map(({ version, fileName }) => ({
+              drawingId,
+              version,
+              name: fileName
+            }))
+      )
+      await verify()
+      return Response.json({ drawings }, { headers })
+    }
     if (
       path === 'state' &&
       !url.searchParams.has('since') &&
@@ -201,6 +251,25 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
     }
     if (path.startsWith('file/')) {
       const drawing = await store.file(path.slice(5))
+      const { workspaceDrawingId, version } = drawing
+      if (workspaceDrawingId) {
+        const file = await inWorkspace(access.workspaceId, () =>
+          acapVersionDownload(workspaceDrawingId, version, false)
+        )
+        try {
+          await verify()
+          return new Response(file.body as unknown as BodyInit, {
+            headers: {
+              ...headers,
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(file.size)
+            }
+          })
+        } catch (error) {
+          await file.body?.cancel()
+          throw error
+        }
+      }
       const source = drawing.path
       const data =
         source || drawing.local
@@ -281,7 +350,7 @@ const definitions: Record<string, [string, Record<string, unknown>]> = {
     position
   ],
   publish: [
-    'Append review overlays without editing CAD. Each item needs title, status consistent/difference/unknown, reason, optional expected and actual strings, and either objectId or bounds. Use only objectId for object scopes.',
+    'Append review overlays without editing CAD. Each item needs title, status consistent/difference/unknown, reason and exactly one location (objectId, objectIds, or bounds). Object scopes require IDs. Optional type, expected, actual, structured data and a declarative UI hint. Forms use data.fields with key, label and optional string options.',
     {
       items: {
         type: 'array',
@@ -291,6 +360,16 @@ const definitions: Record<string, [string, Record<string, unknown>]> = {
           additionalProperties: false,
           properties: {
             ...position,
+            objectIds: { type: 'array', items: { type: 'string' } },
+            type: { type: 'string' },
+            data: { type: 'json' },
+            ui: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                type: { type: 'string', enum: acapReviewViews, required: true }
+              }
+            },
             title: { type: 'string', required: true },
             reason: { type: 'string', required: true },
             status: {

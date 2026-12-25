@@ -1,0 +1,48 @@
+{
+  "name": "@local/cad-workbench-core",
+  "version": "1.8.8",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./editor": {
+      "types": "./src/editor/index.d.ts",
+      "import": "./dist/editor/index.js"
+    },
+    "./editor/canvas": "./src/editor/AcApEtCanvas.ts",
+    "./editor/context": "./src/editor/context.ts",
+    "./editor/text-renderer": "./src/editor/AcTrPreviewTextRenderer.ts",
+    "./drawing": "./src/drawing/index.ts",
+    "./dsh/client": "./src/dsh/client/index.ts",
+    "./dsh/host": "./src/dsh/host/index.ts",
+    "./dsh/host/*": "./src/dsh/host/*.ts",
+    "./dsh/host/sdk": "./src/dsh/host/sdk.d.ts",
+    "./dsh/host/types": "./src/dsh/host/types.d.ts",
+    "./editor/dxf": "./src/editor/dxf.ts",
+    "./editor/open": "./src/editor/open.ts"
+  },
+  "scripts": {
+    "build:editor": "node scripts/build-editor.mjs",
+    "build": "pnpm build:editor",
+    "test:editor": "pnpm build:editor && node --test tests/editor.browser.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "vue-tsc -p src/editor/tsconfig.json"
+  },
+  "devDependencies": {
+    "@mlightcad/cad-editor": "workspace:*",
+    "@mlightcad/cad-simple-viewer": "workspace:*",
+    "@mlightcad/data-model": "1.16.24",
+    "@mlightcad/libredwg-converter": "3.16.24",
+    "@mlightcad/mtext-renderer": "0.13.18",
+    "@mlightcad/three-renderer": "workspace:*",
+    "@vitejs/plugin-vue": "^6.0.8",
+    "element-plus": "^2.13.4",
+    "esbuild": "0.25.12",
+    "playwright": "1.66.0",
+    "three": "^0.186.1",
+    "vite": "^6.4.3",
+    "vite-svg-loader": "^5.1.1",
+    "vue": "^3.4.21",
+    "vue-i18n": "^11.4.4",
+    "vue-tsc": "^2.1.6"
+  }
+}

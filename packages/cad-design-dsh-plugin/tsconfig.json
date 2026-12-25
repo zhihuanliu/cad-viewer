@@ -1,0 +1,15 @@
+{
+  "extends": "../cad-workbench-core/tsconfig.base.json",
+  "include": [
+    "index.ts",
+    "client.ts",
+    "host/**/*.ts",
+    "worker/**/*.ts",
+    "viewer/**/*.ts",
+    "viewer/**/*.d.ts",
+    "client/**/*.ts",
+    "../cad-google-drive-plugin/src/googleApis.d.ts",
+    "viewer/**/*.vue",
+    "../cad-editor/src/svg/svg.d.ts"
+  ]
+}

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 
-import { callRoute } from '../../et-dsh-plugin/tests/host-fixture.mjs'
+import { callRoute } from '../../cad-workbench-core/tests/host-fixture.mjs'
 import { apply } from '../dist/package/index.js'
 
 async function setup(t) {
@@ -37,7 +38,12 @@ async function setup(t) {
     tools: { register: tool => (tools[tool.name] = tool) },
     webServer: { register: r => routes.push(r) },
     remoteAccess: { decide: () => ({ kind: allow ? 'allow' : 'deny' }) },
-    workspaceRegistry: { list: () => [{ id: 'ws', sessionIds: ['a', 'b'] }] },
+    workspaceRegistry: {
+      list: () => [
+        { id: 'ws', sessionIds: ['a', 'b'] },
+        { id: 'other', sessionIds: ['c'] }
+      ]
+    },
     workspaceFiles: {
       scopeOf: async sessionId => ({ sessionId, workspaceRoot: root })
     },
@@ -479,6 +485,227 @@ test('invalid attachment metadata cannot enter the session index', async t => {
   ])
     await send([{ type: 'file', attachment }])
   assert.equal((await state()).drawings.length, 1)
+})
+
+test('workspace links are read-only, session-scoped and pinned to an adopted version', async t => {
+  const { req, state, restart, revoke, upload, send } = await setup(t)
+  const drawingId = 'd-' + 'a'.repeat(20)
+  const root = join(
+    process.env.DSH_HOME,
+    'et-cad',
+    'workspaces',
+    createHash('sha256').update('ws').digest('hex')
+  )
+  const files = join(root, 'files', drawingId)
+  const meta = join(root, 'drawings', drawingId + '.json')
+  await mkdir(files, { recursive: true })
+  await mkdir(join(root, 'drawings'), { recursive: true })
+  const versions = [1, 2].map(version => ({
+    version,
+    format: 'dxf',
+    fileName: 'A.dxf',
+    adoptedBy: { sessionId: 'private' }
+  }))
+  const metadata = JSON.stringify({
+    drawingId,
+    identity: 'private',
+    currentVersion: 2,
+    versions
+  })
+  await writeFile(meta, metadata)
+  for (const i of [1, 2, 3])
+    await writeFile(join(files, i + '.dxf'), 'version ' + i)
+  const link = { drawingId, version: 1 }
+  const available = await (await req('workspace')).json()
+  assert.deepEqual(available.drawings, [
+    { drawingId, version: 2, name: 'A.dxf' },
+    { ...link, name: 'A.dxf' }
+  ])
+  assert.deepEqual(
+    (await (await req('workspace', undefined, 'c')).json()).drawings,
+    []
+  )
+  assert.equal((await req('link', link, 'c')).status, 404)
+  assert.equal((await req('link', { ...link, version: 3 })).status, 404)
+  for (const body of [
+    { ...link, drawingId: '../x' },
+    { drawingId },
+    { ...link, version: '1' }
+  ])
+    assert.equal((await req('link', body)).status, 400)
+  const submit = async () => (await req('link', link)).json()
+  const [{ id }, retry] = await Promise.all([submit(), submit()])
+  assert.ok(id)
+  assert.equal(id, retry.id)
+  const second = await (await req('link', { ...link, version: 2 })).json()
+  assert.notEqual(second.id, id)
+  restart()
+  assert.equal(await (await req('file/' + id)).text(), 'version 1')
+  assert.equal(await (await req('file/' + second.id)).text(), 'version 2')
+  assert.equal((await req('file/' + id, undefined, 'b')).status, 404)
+  await send([
+    {
+      type: 'file',
+      attachment: {
+        attachmentId: 'workspace:' + drawingId + ':1',
+        name: 'fake.dxf'
+      }
+    }
+  ])
+  await upload('a2')
+  assert.deepEqual(
+    (await state()).drawings.map(d => [d.version, d.workspaceDrawingId]),
+    [
+      [1, undefined],
+      [1, drawingId],
+      [2, drawingId],
+      [2, undefined]
+    ]
+  )
+  assert.equal(await readFile(meta, 'utf8'), metadata)
+  revoke()
+  assert.equal((await req('workspace')).status, 403)
+  assert.equal((await req('file/' + id)).status, 403)
+})
+
+test('exact overlap groups reversed lines and circles only on the same layer in the quoted scope', async t => {
+  const { scope, quote, req, state, bind, exec } = await setup(t)
+  const start = { x: 0, y: 1, z: 0 },
+    end = { x: 2, y: 3, z: 0 }
+  const line = { ...scope.entities[0], type: 'Line', start, end }
+  const circle = {
+    ...line,
+    type: 'Circle',
+    center: start,
+    normal: { x: 0, y: 0, z: 1 },
+    radius: 1
+  }
+  const ref = await quote({
+    ...scope,
+    entities: [
+      line,
+      { ...line, id: '12', start: end, end: start },
+      { ...line, id: '13', layer: 'x' },
+      { ...circle, id: '14' },
+      { ...circle, id: '15' },
+      { ...line, id: '16', end: start },
+      { ...scope.entities[0], id: '17' }
+    ]
+  })
+  const overlap = () => req('overlap', { ref })
+  const result = await (await overlap()).json()
+  assert.deepEqual([result.checked, result.total, result.omitted], [5, 7, 0])
+  assert.deepEqual(await (await overlap()).json(), result)
+  const items = (await state()).results
+  assert.deepEqual(
+    items.map(i => i.objectIds),
+    [
+      ['11', '12'],
+      ['14', '15']
+    ]
+  )
+  assert.deepEqual(
+    items.map(i => i.id),
+    result.ids
+  )
+  assert.ok(
+    items.every(
+      i =>
+        i.source === 'geometry' &&
+        i.type === 'overlap' &&
+        i.status === 'difference'
+    )
+  )
+  await bind(1, ref, { resultId: result.ids[0], intent: 'ask' })
+  assert.deepEqual((await exec('context', { ref })).previous.objectIds, [
+    '11',
+    '12'
+  ])
+  assert.equal((await req('overlap', { ref }, 'b')).status, 404)
+})
+
+test('structured findings preserve safe data and bind confirmations to the declared form', async t => {
+  const { scope, quote, req, state, bind, exec } = await setup(t)
+  const ref = await quote(scope)
+  await bind(1, ref)
+  const form = {
+    ...finding,
+    type: 'dimensions',
+    ui: { type: 'form' },
+    data: {
+      fields: [{ key: 'decision', label: 'Decision', options: ['yes', 'no'] }],
+      values: [2.1, 2.2]
+    }
+  }
+  const publish = item => exec('publish', { ref, items: [item] })
+  for (const extra of [
+    { ui: { type: 'html' } },
+    { ui: { type: 'form', html: 'example' } },
+    { data: JSON.parse('{"__proto__":42}') },
+    { data: { fields: [...form.data.fields, ...form.data.fields] } },
+    { data: { value: 'x'.repeat(32769) } },
+    { objectIds: ['11'] },
+    { objectId: undefined, objectIds: ['12'] }
+  ])
+    await assert.rejects(publish({ ...form, ...extra }))
+  const {
+    ids: [id]
+  } = await publish(form)
+  const confirm = answers => req('confirm', { id, answers })
+  for (const answers of [
+    undefined,
+    {},
+    { decision: 'other' },
+    { decision: 'yes', foo: 'x' }
+  ])
+    assert.equal((await confirm(answers)).status, 400)
+  assert.equal((await confirm({ decision: 'yes' })).status, 200)
+  assert.equal((await confirm({ decision: 'no' })).status, 409)
+  const [row] = (await state()).results
+  assert.deepEqual(row.data, form.data)
+  assert.deepEqual(row.ui, form.ui)
+  assert.deepEqual(row.answers, { decision: 'yes' })
+  assert.equal(row.source, 'skill')
+})
+
+test('assembly candidates cannot escape the published finding or claim a match without evidence', async t => {
+  const { scope, quote, req, state } = await setup(t)
+  const ref = await quote(scope)
+  const data = { balloon_number: 7, is_consistent: true, balloon_point: [1, 2] }
+  const item = { ...finding, type: 'assembly', status: 'consistent', data }
+  const submit = data => req('results', { ref, items: [{ ...item, data }] })
+  for (const extra of [
+    { balloon_point: [90, 100] },
+    { attempts: [{ matched_segments: [{ start: [1, 2], end: [50, 99] }] }] }
+  ])
+    assert.equal((await submit({ ...data, ...extra })).status, 400)
+  assert.equal((await submit(data)).status, 200)
+  assert.deepEqual((await state()).results.map(r => r.status), ['unknown'])
+})
+
+test('manual import validates locations and deduplicates a batch without trusting user metadata', async t => {
+  const { scope, quote, req, state } = await setup(t)
+  const ref = await quote(scope)
+  const item = {
+    ...finding,
+    source: 'geometry',
+    confirmedAt: 1,
+    data: { value: 2 },
+    ui: { type: 'comparison' }
+  }
+  const submit = items => req('results', { ref, items })
+  assert.equal(
+    (await submit([item, { ...item, objectId: 'fake' }])).status,
+    400
+  )
+  assert.equal((await state()).results.length, 0)
+  const receipt = await (await submit([item])).json()
+  assert.deepEqual(await (await submit([item])).json(), receipt)
+  const { results } = await state()
+  assert.equal(results.length, 1)
+  assert.equal(results[0].source, 'import')
+  assert.equal(results[0].confirmedAt, undefined)
+  assert.equal(results[0].id, receipt.ids[0])
 })
 
 test('a 100000-object snapshot and 200 findings survive Host reload without duplicate delivery', async t => {

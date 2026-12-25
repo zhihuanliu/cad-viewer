@@ -1,5 +1,0 @@
----
-# ET 图纸交互插件：注册 Host 插件实例。
-- insert:
-    - id: et-dsh-plugin
-      name: '@local/et-dsh-plugin'

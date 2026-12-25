@@ -65,10 +65,10 @@ test('left navigation and main workbench preserve the active session and quote o
       }
     })
   await Promise.resolve()
-  assert.deepEqual([...slots.keys()].sort(), ['main', 'sidebar.panellist'])
+  assert.deepEqual([...slots.keys()].sort(), ['conversation.input.dock','main', 'sidebar.panellist'])
   const nav = slots.get('sidebar.panellist')
   assert.equal(nav.entry.id, 'cad-review')
-  assert.equal(nav.entry.label(), '图纸审核工作台')
+  assert.equal(nav.entry.label(), 'CAD 图纸审核工作台')
   assert.equal(slots.get('main').entry.key, nav.entry.id)
   assert.deepEqual(panels, ['cad-review'])
   const render = () =>

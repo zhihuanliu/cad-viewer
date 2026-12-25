@@ -12,8 +12,9 @@ import {
   sha256Hex,
   withMutationLock,
   writeBytesAtomically
-} from '../../et-dsh-plugin/host/storage.js'
-import type { FileAttachmentRef } from '../../et-dsh-plugin/host/types.js'
+} from '@local/cad-workbench-core/dsh/host/storage'
+import type { FileAttachmentRef } from '@local/cad-workbench-core/dsh/host/types'
+import { acapReviewFields, acapReviewAnswers } from './fields.js'
 import {
   type AcApBox,
   acapBox,
@@ -21,6 +22,7 @@ import {
   type AcApScope,
   type AcApState
 } from './model.js'
+import { acapCheckOverlap } from './overlap.js'
 
 interface Ledger extends AcApState {
   receipts?: Record<string, { digest: string; ids: string[] }>
@@ -64,7 +66,7 @@ function vector(value: unknown, vertex = false) {
     )
   )
 }
-// The evidence contract mirrors ET's acapGeometryInfo. Never forward arbitrary
+// The evidence contract mirrors acapGeometryInfo. Never forward arbitrary
 // nested browser data to a tool or pretty-print it into an unbounded file.
 function geometry(e: Body) {
   for (const [k, v] of Object.entries(e)) {
@@ -145,8 +147,30 @@ function envelope(scope: AcApScope) {
 }
 function locator(scope: AcApScope, allowed: AcApBox | undefined) {
   const objects = new Map(scope.entities.map(e => [e.id, e.bounds]))
-  return (body: Body) => {
-    const { objectId, bounds } = body
+  return (body: Body, maxObjects = 64) => {
+    const { objectId, objectIds, bounds } = body
+    if (objectIds !== undefined) {
+      check(
+        objectId === undefined &&
+          bounds === undefined &&
+          Array.isArray(objectIds) &&
+          objectIds.length > 0 &&
+          objectIds.length <= maxObjects &&
+          new Set(objectIds).size === objectIds.length
+      )
+      const boxes = objectIds.map(id => {
+        const box = objects.get(id)
+        check(acapBox(box))
+        return box
+      })
+      const extent: AcApBox = [
+        Math.min(...boxes.map(b => b[0])),
+        Math.min(...boxes.map(b => b[1])),
+        Math.max(...boxes.map(b => b[2])),
+        Math.max(...boxes.map(b => b[3]))
+      ]
+      return { objectIds, bounds: extent }
+    }
     if (objectId !== undefined) {
       check(typeof objectId === 'string')
       const target = objects.get(objectId)
@@ -244,7 +268,24 @@ export class AcApReviewStore {
     if (since === String(s.revision)) return
     const drawings = s.drawings
       .filter(d => this.owner || !d.path)
-      .map(({ id, name, version }) => ({ id, name, version }))
+      .map(
+        ({
+          id,
+          name,
+          version,
+          workspaceDrawingId,
+          attachmentId,
+          path,
+          local
+        }) => ({
+          id,
+          name,
+          version,
+          workspaceDrawingId,
+          attachmentId:
+            workspaceDrawingId || path || local ? undefined : attachmentId
+        })
+      )
     const visible = new Set(drawings.map(d => d.id))
     return {
       revision: s.revision,
@@ -284,6 +325,25 @@ export class AcApReviewStore {
     )!
     return { id: drawing.id }
   }
+  /** Review references an adopted version in place. Never copy or advance its history. */
+  link(workspaceDrawingId: string, version: number, name: string) {
+    return this.update(s => {
+      const existing = s.drawings.find(
+        d =>
+          d.workspaceDrawingId === workspaceDrawingId && d.version === version
+      )
+      if (existing) return { value: { id: existing.id }, unchanged: true }
+      const id = randomUUID()
+      s.drawings.push({
+        id,
+        workspaceDrawingId,
+        version,
+        name,
+        attachmentId: 'workspace:' + workspaceDrawingId + ':' + version
+      })
+      return { value: { id } }
+    })
+  }
   async localBytes(id: string, load?: () => Promise<Buffer>) {
     const file = join(this.root, sha256Hex(id) + '.cad')
     return withMutationLock(file, async () => {
@@ -306,7 +366,8 @@ export class AcApReviewStore {
     return this.update(s => {
       const seen = new Set(s.drawings.map(d => d.attachmentId))
       const versions = new Map<string, number>()
-      for (const d of s.drawings) versions.set(d.name.toLowerCase(), d.version)
+      for (const d of s.drawings)
+        if (!d.workspaceDrawingId) versions.set(d.name.toLowerCase(), d.version)
       const initial = s.drawings.length
       for (const file of files) {
         if (seen.has(file.attachmentId)) continue
@@ -338,21 +399,46 @@ export class AcApReviewStore {
     return { ref }
   }
   private async load(ref: string) {
-    check(/^[a-f0-9-]{36}$/.test(ref))
+    check(typeof ref === 'string' && /^[a-f0-9-]{36}$/.test(ref))
     const scope = await readJson(join(this.root, ref + '.json'))
     if (!scope) throw notFound()
     return scope as unknown as AcApScope
   }
-  confirm(id: unknown) {
+  confirm(id: unknown, answers: unknown) {
     return this.update(s => {
       const item = s.results.find(r => r.id === id)
       if (!item) throw notFound()
       this.drawing(s, item.drawingId)
-      if (item.confirmedAt !== undefined)
+      const validated = acapReviewAnswers(item, answers)
+      if (item.confirmedAt !== undefined) {
+        if (JSON.stringify(item.answers) !== JSON.stringify(validated))
+          throw conflict()
         return { value: item, unchanged: true }
+      }
+      item.answers = validated
       item.confirmedAt ??= Date.now()
       return { value: item }
     })
+  }
+  /** Manual imports and geometry checks have the same scope and location constraints as skills. */
+  async review(ref: string, mode: 'overlap' | 'results', input: unknown) {
+    const snapshot = prepare(await this.load(ref))
+    await this.file(snapshot.scope.drawingId)
+    if (mode === 'results')
+      return this.publish(snapshot, ref, undefined, input, 'import')
+    const { items, ...coverage } = acapCheckOverlap(snapshot.scope.entities)
+    if (!items.length) {
+      await this.verify()
+      return { ...coverage, ids: [] }
+    }
+    const result = await this.publish(
+      snapshot,
+      ref,
+      undefined,
+      items,
+      'geometry'
+    )
+    return { ...coverage, ...result }
   }
   async tool(
     name: string,
@@ -382,6 +468,7 @@ export class AcApReviewStore {
       await this.verify()
       return {
         drawing: drawing.name,
+        workspaceDrawingId: drawing.workspaceDrawingId,
         version: drawing.version,
         ref,
         kind: scope.kind,
@@ -401,13 +488,27 @@ export class AcApReviewStore {
         return { value: focus }
       })
     }
+    check(name === 'publish')
+    return this.publish(snapshot, ref, parentId, args.items, 'skill', callKey)
+  }
+  private publish(
+    snapshot: ReturnType<typeof prepare>,
+    ref: string,
+    parentId: string | undefined,
+    input: unknown,
+    source: NonNullable<AcApResult['source']>,
+    receipt?: string
+  ) {
+    const {
+      scope: { drawingId },
+      location
+    } = snapshot
     check(
-      name === 'publish' &&
-        Array.isArray(args.items) &&
-        args.items.length > 0 &&
-        args.items.length <= 200
+      Array.isArray(input) &&
+        input.length > 0 &&
+        input.length <= (source === 'geometry' ? 500 : 200)
     )
-    const items: AcApResult[] = args.items.map((item: Body) => {
+    const items: AcApResult[] = input.map((item: Body) => {
       check(item && typeof item === 'object')
       const { status } = item
       check(
@@ -420,7 +521,10 @@ export class AcApReviewStore {
         ref,
         drawingId,
         parentId,
-        ...location(item),
+        ...location(item, source === 'geometry' ? 256 : 64),
+        ...acapReviewFields(item),
+        source,
+        type: item.type === undefined ? undefined : label(item.type, 80),
         title: label(item.title, 160),
         reason: label(item.reason, 2000),
         status,
@@ -433,6 +537,7 @@ export class AcApReviewStore {
     const digest = sha256Hex(
       JSON.stringify(items.map(({ id: _id, createdAt: _at, ...item }) => item))
     )
+    const callKey = receipt ?? source + ':' + digest
     return this.update(data => {
       const prior = data.receipts?.[callKey]
       if (prior) {
@@ -441,6 +546,7 @@ export class AcApReviewStore {
       }
       check(data.results.length + items.length <= 5000)
       data.results.push(...items)
+      check(Buffer.byteLength(JSON.stringify(data.results)) <= 32 * 1024 * 1024)
       const ids = items.map(i => i.id)
       data.receipts ??= {}
       data.receipts[callKey] = { digest, ids }

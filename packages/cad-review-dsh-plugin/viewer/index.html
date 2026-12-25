@@ -8,21 +8,35 @@
   <body>
     <header>
       <div class="line">
-        <select id="drawing"></select
-        ><button id="full"></button>
+        <strong id="heading"></strong>
+        <select id="drawing"></select>
+        <button id="full"></button>
       </div>
       <nav></nav>
     </header>
-    <main>
-      <div id="cad"></div>
-      <canvas id="marks"></canvas>
-      <div id="message"></div>
-      <aside id="drawer" hidden></aside>
-    </main>
-    <section>
-      <button id="toggle"></button>
-      <div id="list" hidden></div>
-    </section>
+    <div id="workspaceView">
+      <main>
+        <div id="cad"></div>
+        <canvas id="marks"></canvas>
+        <div id="message" role="status"></div>
+        <aside id="drawer" hidden></aside>
+      </main>
+      <section id="results">
+        <div
+          id="grip"
+          role="separator"
+          tabindex="0"
+          aria-orientation="vertical"
+        ></div>
+        <div class="line">
+          <strong id="summary"></strong>
+          <label><input id="markers" type="checkbox" checked /></label>
+        </div>
+        <div id="filters"></div>
+        <input id="search" type="search" autocomplete="off" />
+        <div id="list"></div>
+      </section>
+    </div>
     <footer>
       <span id="count"></span><span id="pos"></span><span id="scale"></span>
     </footer>

@@ -1,7 +1,8 @@
+import {acuiRegisterWorkbench, acuiWorkbenchDock, acuiNavigate, acuiDestination, acuiRemember, acuiAvailable} from '@local/cad-workbench-core/dsh/client'
 import type {
   InputActions,
   ReactLike
-} from '../../et-dsh-plugin/client/types.js'
+} from '@local/cad-workbench-core/dsh/client'
 import { acuiLocale, acuiReviewMessages } from './messages.js'
 
 interface Session {
@@ -81,14 +82,28 @@ loader.load({
       inject: ['slots', 'layout', 'sessions', 'conversation'],
       apply(ctx: Host) {
         const chat = () => ctx.layout.selectPanel(null)
+        ctx.effect(()=>acuiRegisterWorkbench('review',acuiReviewMessages[locale()].title,
+           ()=>selected(ctx.sessions.list.getSnapshot())?.id,panel=>ctx.layout.selectPanel(panel)))
+        ctx.effect(()=>ctx.slots.inject('conversation.input.dock',()=>ctx.slots.register(
+          {name:'conversation.input.dock',id:'cad-review-shortcut',order:31},
+          acuiWorkbenchDock(require('react') as ReactLike,'review')
+        )))
         function Workbench({ useSessions }: PanelProps) {
           const lang = locale()
           const t = acuiReviewMessages[lang]
           const session = useSessions(selected)
-          const sessionId = session?.id
+          const sessionId = session && ctx.sessions.binding(session.id) ? session.id : undefined
+          const hint=sessionId?acuiDestination(sessionId,'review'):undefined
+          const params = new URLSearchParams({session:sessionId??'',lang})
+          if(acuiAvailable('design'))params.set('design','1')
+          if(hint?.drawingId && hint.version) {
+             params.set('drawingId',hint.drawingId)
+             params.set('version',String(hint.version))
+          } else if(hint?.attachmentId)params.set('attachmentId',hint.attachmentId)
           const frame = useRef<HTMLIFrameElement | null>(null)
           useEffect(() => {
             if (!sessionId) return
+            acuiRemember(sessionId,'review')
             function receive(e: MessageEvent) {
               const source = frame.current?.contentWindow
               if (
@@ -96,16 +111,31 @@ loader.load({
                 !source ||
                 e.source !== source ||
                 e.origin !== location.origin ||
-                e.data?.type !== 'review-quote' ||
                 selected(ctx.sessions.list.getSnapshot())?.id !== sessionId
               )
                 return
+              if(e.data?.type==='cad.navigate'){
+                const {target,drawingId,version,attachmentId}=e.data
+                if(target==='chat')acuiNavigate(sessionId,'chat')
+                if(target==='design'){
+                  if(typeof drawingId==='string' && Number.isSafeInteger(version) && version>0)
+                    acuiNavigate(sessionId,'design',{drawingId,version})
+                  else if(typeof attachmentId==='string')acuiNavigate(sessionId,'design',{attachmentId})
+                }
+                return
+              }
+              if(e.data?.type!=='review-quote')return
               const { ref, summary, resultId, intent } = e.data
               if (typeof ref !== 'string' || typeof summary !== 'string') return
               const binding = ctx.sessions.binding(sessionId)
               let ok = false
               if (binding) {
                 const input = ctx.conversation.input.for(binding.ctx)
+                const snapshot=(input as InputActions & {state?:{getSnapshot():{draft?:string;quotes?:{text:string}[]}}}).state?.getSnapshot()
+                if(snapshot && /cad-(?:context|task|review)\/v1/.test([snapshot.draft,...(snapshot.quotes??[]).map(q=>q.text)].join('\n'))){
+                  source.postMessage({type:'review-added',ok:false},location.origin)
+                  return
+                }
                 const detail =
                   intent === 'ask' ? t.ask : intent === 'review' ? t.review : ''
                 ok =
@@ -197,9 +227,9 @@ loader.load({
                   src:
                     base +
                     '/viewer/?' +
-                    new URLSearchParams({ session: sessionId, lang })
+                    params
                 })
-              : h('p', { style: { margin: 'auto', padding: 24 } }, t.guide)
+              : h('p', { style: { margin: 'auto', padding: 24 } }, t.chooseSession)
           )
         }
         ctx.effect(() =>

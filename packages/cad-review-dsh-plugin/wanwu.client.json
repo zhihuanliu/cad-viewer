@@ -8,6 +8,10 @@
     {
       "name": "main",
       "id": "cad-review"
+    },
+    {
+      "name": "conversation.input.dock",
+      "id": "cad-review-shortcut"
     }
   ],
   "routes": []
