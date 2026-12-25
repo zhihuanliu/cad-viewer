@@ -154,7 +154,7 @@ async function verify(directory, expected, useProxy = false) {
       process.execPath,
       [
         '--test',
-        '--test-name-pattern=read-only CAD turn|quoted point supports',
+        '--test-name-pattern=read-only CAD turn|quoted point supports|manufacturing queries|compressed manual saves',
         'tests/native.test.mjs'
       ],
       {
@@ -175,6 +175,12 @@ async function verify(directory, expected, useProxy = false) {
 try {
   const review = inspectNative(archive, join(root, 'catalog'))
   assert.equal(review.chatSidebar, true)
+  const local = JSON.parse(readFileSync('package.json', 'utf8'))
+  assert.deepEqual(review.runtime, local.wanwu.runtimeRequirements)
+  assert.deepEqual(review.includedSkills.map(s => s.name).sort(), [
+    'dxf-subdrawing-splitter',
+    'et-cad-review'
+  ])
   const [extension] = review.capabilities
   assert.equal(extension.kind, 'extension')
   const expected = extension.entries.tools.slice().sort()
@@ -207,6 +213,10 @@ try {
     [{ capabilityId: extension.id }],
     join(root, 'members')
   )
+  const member = JSON.parse(
+    readFileSync(join(artifact.directory, 'package.json'), 'utf8')
+  )
+  assert.ok(member.files.includes('runtime/modules.zip'))
   // Exercise the actual member files even on runners that cannot create Host links.
   await verify(artifact.directory, expected, true)
   const entry = join(installed.directory, 'index.js')

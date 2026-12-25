@@ -2,6 +2,7 @@ import { Buffer } from 'node:buffer'
 import { parentPort, workerData } from 'node:worker_threads'
 
 import {
+  AcDbBlockReference,
   AcDbCircle,
   AcDbDatabase,
   type AcDbEntity,
@@ -122,7 +123,11 @@ function measure(e: AcDbEntity) {
   if (e instanceof AcDbLine)
     return { length: distance(e.startPoint, e.endPoint) }
   if (e instanceof AcDbCircle)
-    return { area: Math.PI * e.radius ** 2, length: 2 * Math.PI * e.radius }
+    return {
+      diameter: 2 * e.radius,
+      area: Math.PI * e.radius ** 2,
+      length: 2 * Math.PI * e.radius
+    }
   if (e instanceof AcDbPolyline && e.closed) return { area: e.area }
   throw Error('unsupported-measurement')
 }
@@ -131,6 +136,9 @@ type Args = {
   units?: number
   changes?: ChangeGroup[]
   points?: Point[]
+  groupBy?: 'type' | 'layer' | 'block' | 'diameter'
+  diameter?: number
+  tolerance?: number
   detailOffset?: number
   offset?: number
   limit?: number
@@ -167,6 +175,88 @@ function queryRow(e: AcDbEntity, compact: boolean, offset?: number) {
       boundsUnavailable: true
     }
   }
+}
+interface QueryResult {
+  matches: AcDbEntity[]
+  groups: { key: string | number; count: number }[]
+  unlocatedCount: number
+}
+// Keep one result per immutable snapshot. Paging never scans the full drawing again.
+let recentQuery: { key: string; result: QueryResult } | undefined
+function select(
+  a: Args,
+  items: Map<string, AcDbEntity>,
+  get: (id: string) => AcDbEntity
+) {
+  const {
+    type,
+    layer,
+    bboxWcs: box,
+    groupBy,
+    diameter,
+    tolerance = 0,
+    objectIds
+  } = a
+  if (
+    (type !== undefined &&
+      (typeof type !== 'string' || !type || type.length > 256)) ||
+    (layer !== undefined &&
+      (typeof layer !== 'string' || !layer || layer.length > 1024)) ||
+    (groupBy !== undefined &&
+      (!['type', 'layer', 'block', 'diameter'].includes(groupBy) ||
+        a.detailOffset !== undefined)) ||
+    (diameter !== undefined && (!Number.isFinite(diameter) || diameter <= 0)) ||
+    (a.tolerance !== undefined && diameter === undefined) ||
+    !Number.isFinite(tolerance) ||
+    tolerance < 0 ||
+    (objectIds !== undefined &&
+      (!Array.isArray(objectIds) || objectIds.length > 100000))
+  )
+    throw Error('invalid-range')
+  const key = JSON.stringify([type, layer, box, groupBy, diameter, tolerance])
+  if (!objectIds && recentQuery?.key === key) return recentQuery.result
+  const matches: AcDbEntity[] = []
+  const counts = new Map<string | number, number>()
+  let unlocatedCount = 0
+  const source = objectIds
+    ? Array.from(new Set(objectIds), get)
+    : items.values()
+  const kind = type?.toLowerCase()
+  for (const e of source) {
+    if ((kind && e.type.toLowerCase() !== kind) || (layer && e.layer !== layer))
+      continue
+    let group: string | number | undefined
+    if (diameter !== undefined || groupBy === 'diameter') {
+      if (!(e instanceof AcDbCircle)) continue
+      const d = 2 * e.radius
+      if (!Number.isFinite(d) || d <= 0) throw Error('invalid-circle')
+      if (diameter !== undefined && Math.abs(d - diameter) > tolerance) continue
+      if (groupBy === 'diameter') group = d
+    }
+    if (groupBy === 'block') {
+      if (!(e instanceof AcDbBlockReference)) continue
+      group = e.blockName
+    } else if (groupBy === 'type') group = e.type
+    else if (groupBy === 'layer') group = e.layer
+    if (box) {
+      try {
+        if (!intersects(e, box)) continue
+      } catch (error) {
+        if (!missingBounds(error)) throw error
+        unlocatedCount++
+        continue
+      }
+    }
+    matches.push(e)
+    if (group !== undefined) counts.set(group, (counts.get(group) ?? 0) + 1)
+  }
+  const result = {
+    matches,
+    unlocatedCount,
+    groups: Array.from(counts, ([key, count]) => ({ key, count }))
+  }
+  if (!objectIds) recentQuery = { key, result }
+  return result
 }
 let baseline: Awaited<ReturnType<typeof read>> | undefined
 async function calculate(name: string, a: Args) {
@@ -261,44 +351,39 @@ async function calculate(name: string, a: Args) {
       !Number.isSafeInteger(limit) ||
       limit < 1 ||
       limit > 200 ||
-      (box &&
-        (box.length !== 4 ||
+      (box !== undefined &&
+        (!Array.isArray(box) ||
+          box.length !== 4 ||
           !box.every(Number.isFinite) ||
           box[0] > box[2] ||
           box[1] > box[3]))
     )
       throw Error('invalid-range')
-    // A DWG can contain empty block definitions. Their references have no
-    // finite extents. Only a read-only query may return partial coverage.
-    let unlocatedCount = 0
-    const rows: AcDbEntity[] = []
-    let total = 0
-    if (
-      a.objectIds &&
-      (!Array.isArray(a.objectIds) || a.objectIds.length > 100000)
-    )
-      throw Error('invalid-range')
-    const source = a.objectIds
-      ? Array.from(new Set(a.objectIds), get)
-      : items.values()
-    for (const e of source) {
-      if (
-        (a.type && e.type.toLowerCase() !== a.type.toLowerCase()) ||
-        (a.layer && e.layer !== a.layer)
-      )
-        continue
-      if (box) {
-        try {
-          if (!intersects(e, box)) continue
-        } catch (error) {
-          if (!missingBounds(error)) throw error
-          unlocatedCount++
-          continue
+    const { matches, groups, unlocatedCount } = select(a, items, get)
+    const total = matches.length
+    const coverage = unlocatedCount ? { partial: true, unlocatedCount } : {}
+    if (a.groupBy) {
+      const fits = toolBudget()
+      const page: typeof groups = []
+      for (const row of groups.slice(offset, offset + limit)) {
+        if (!fits(row)) {
+          if (!page.length) throw Error('query-item-limit')
+          break
         }
+        page.push(row)
       }
-      if (total >= offset && rows.length < limit) rows.push(e)
-      total++
+      const nextOffset = offset + page.length
+      return {
+        units,
+        total,
+        ...coverage,
+        groupBy: a.groupBy,
+        groupCount: groups.length,
+        groups: page,
+        ...(nextOffset < groups.length ? { nextOffset } : {})
+      }
     }
+    const rows = matches.slice(offset, offset + limit)
     const page: ReturnType<typeof queryRow>[] = []
     const fits = toolBudget()
     const compact = a.detailOffset === undefined && limit > 1 && total > 1
@@ -314,7 +399,7 @@ async function calculate(name: string, a: Args) {
     return {
       units,
       total,
-      ...(unlocatedCount ? { partial: true, unlocatedCount } : {}),
+      ...coverage,
       ...(nextOffset < total ? { nextOffset } : {}),
       items: page
     }
@@ -331,7 +416,14 @@ async function calculate(name: string, a: Args) {
     if (!a.points && a.objectIds?.length === 2) {
       const [x, y] = a.objectIds.map(get)
       const b = acapGeometryBounds(y)
-      if (b) return { units, boundsOverlap: intersects(x, b) }
+      if (b)
+        return {
+          units,
+          boundsOverlap: intersects(x, b),
+          ...(x instanceof AcDbCircle && y instanceof AcDbCircle
+            ? { centerDistance: distance(x.center, y.center) }
+            : {})
+        }
     }
     throw Error('invalid-measurement')
   }

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,9 +10,25 @@ import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
 const dir = resolve(process.argv[2])
-const python = process.env.ET_CAD_PYTHON
-if (process.platform === 'linux' && python === '/opt/et-cad-python/bin/python')
-  delete process.env.ET_CAD_PYTHON
+const dev = resolve(
+  'python/.venv',
+  process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+)
+if (!process.env.ET_CAD_PYTHON && existsSync(dev))
+  process.env.ET_CAD_PYTHON = dev
+const python =
+  process.env.ET_CAD_PYTHON ||
+  (process.platform === 'win32' ? 'python.exe' : 'python3')
+const prepare = `import runpy,sys
+root,lock=runpy.run_path(sys.argv.pop(1))['prepare']()
+import ezdxf, fontTools, pyparsing, typing_extensions, numpy, PIL
+assert all('modules.zip' in m.__file__ for m in (ezdxf,fontTools,pyparsing,typing_extensions))
+assert ezdxf.__version__=='1.4.5'
+if ${process.env.ET_CAD_CHECK_FLASH === '1' ? 'True' : 'False'}:
+ assert numpy.__version__==lock['host']['numpy'] and PIL.__version__==lock['host']['pillow']
+print('Runtime', sys.version.split()[0], numpy.__version__, PIL.__version__)
+`
+const launcher = join(dir, 'runtime/launch.py')
 const { acapSplitPlan, acapSplitSnapshot } = await import(
   pathToFileURL(join(dir, 'host/split.js'))
 )
@@ -26,17 +43,16 @@ try {
       '-X',
       'utf8',
       '-c',
-      `import sys,ezdxf,matplotlib
-assert sys.version_info[:2]==(3,12)
-assert (ezdxf.__version__,matplotlib.__version__)==('1.4.5','3.11.2')
-d=ezdxf.new()
+      prepare +
+        `d=ezdxf.new()
 m=d.modelspace()
 m.add_lwpolyline([(0,0),(300,0),(300,200),(0,200)],close=True)
 m.add_text('平面图',height=8).set_placement((50,60))
 d.saveas(sys.argv[1])`,
+      launcher,
       input
     ],
-    { env: { ...process.env, MPLCONFIGDIR: join(root, 'mpl') } }
+    { stdio: 'inherit' }
   )
   const bytes = await readFile(input)
   const source = {
@@ -54,7 +70,21 @@ d.saveas(sys.argv[1])`,
       AbortSignal.timeout(180000),
       async () => root
     )
-  assert.equal((await run({ mode: 'analyze' })).analysis.frame_count, 1)
+  await assert.rejects(
+    acapSplitSnapshot(
+      acapSplitPlan({ mode: 'analyze' }, []),
+      { ...source, fingerprint: '0'.repeat(64) },
+      bytes,
+      AbortSignal.timeout(1000),
+      async () => root
+    ),
+    /forbidden/
+  )
+  assert.equal(
+    (await run({ mode: 'analyze', keyword: '__DXF_SPLIT_RESULT__' })).analysis
+      .frame_count,
+    1
+  )
   for (const opts of [
     { mode: 'rectangle', quoteId: 'frame' },
     { mode: 'keyword', keyword: '平面图' }
@@ -77,8 +107,16 @@ d.saveas(sys.argv[1])`,
       '-I',
       '-B',
       '-c',
-      'import sys,ezdxf;assert len(ezdxf.readfile(sys.argv[1]).modelspace())>0',
-      join(root, result.files[0])
+      prepare +
+        `from PIL import Image
+doc=ezdxf.readfile(sys.argv[1])
+assert len(doc.modelspace())>0 and not doc.audit().errors
+with Image.open(sys.argv[2]) as im:
+ assert im.size==(2000,1400) and im.getextrema()==(0,255)
+`,
+      launcher,
+      join(root, result.files[0]),
+      join(root, result.previews[0])
     ])
     console.log(opts.mode, 'OK')
   }

@@ -1,7 +1,7 @@
 {
   "name": "@local/et-dsh-plugin",
   "version": "1.8.8",
-  "pluginVersion": "1.9.7",
+  "pluginVersion": "1.10.1",
   "private": true,
   "type": "module",
   "description": "在对话中预览和编辑 DWG/DXF 二维图纸：AI 辅助查询图元、测量尺寸、生成修改方案并审阅，支持版本管理与按矩形切分导出子图。",
@@ -9,7 +9,7 @@
     "build": "pnpm build:host && node viewer/build.mjs",
     "build:host": "tsc -p tsconfig.build.json && node scripts/build-client.mjs && node scripts/build-native.mjs",
     "typecheck": "vue-tsc -p tsconfig.json",
-    "pack:universal": "pnpm build && node scripts/pack-universal.mjs",
+    "pack:universal": "pnpm build && node python/check-host.mjs dist/package && node scripts/pack-universal.mjs",
     "test": "pnpm build:host && node --test tests/*.test.mjs",
     "test:preview": "pnpm build:host && node viewer/build.mjs --test && node tests/probe-dwg.mjs",
     "test:browser": "pnpm build:host && node viewer/build.mjs --test && node tests/preview.browser.mjs"
@@ -33,6 +33,7 @@
     "dist/package/host/quotes.js",
     "dist/package/host/sdk.js",
     "dist/package/host/skills.js",
+    "dist/package/host/skill-runtime.js",
     "dist/package/host/split.js",
     "dist/package/host/storage.js",
     "dist/package/host/turns.js",
@@ -44,13 +45,17 @@
     "dist/package/static/cad-data/templates/**",
     "locale/*.json",
     "docs/README.md",
+    "docs/architecture.md",
     "docs/developer-manual.md",
     "docs/flash-integration.md",
     "docs/skills.md",
     "dist/package/skills/*/SKILL.md",
     "dist/package/skills/*/requirements.txt",
     "dist/package/skills/*/scripts/*.py",
-    "icon.svg"
+    "icon.svg",
+    "dist/package/runtime/launch.py",
+    "dist/package/runtime/lock.json",
+    "dist/package/runtime/modules.zip"
   ],
   "dsh": {
     "bundle": {
@@ -128,7 +133,19 @@
           }
         }
       ]
-    }
+    },
+    "runtimeRequirements": [
+      {
+        "kind": "python",
+        "name": "numpy",
+        "version": "2.5.5"
+      },
+      {
+        "kind": "python",
+        "name": "pillow",
+        "version": "12.3.0"
+      }
+    ]
   },
   "devDependencies": {
     "@mlightcad/cad-editor": "workspace:*",

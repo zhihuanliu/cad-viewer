@@ -2,7 +2,7 @@
 name = "et-cad-split"
 version = "1.0.0"
 requires-python = "==3.12.*"
-dependencies = ["ezdxf==1.4.5", "matplotlib==3.11.2"]
+dependencies = ["ezdxf==1.4.5", "pillow==13.0.0"]
 
 [tool.uv]
 environments = ["sys_platform == 'linux' or sys_platform == 'win32'"]

@@ -90,7 +90,10 @@ raise SystemExit(split.main())`,
       }
       return result
     }
-    assert.equal((await split('--analyze')).frame_count, 2)
+    const analysis = await split('--analyze', '--keyword', '平面图')
+    assert.equal(analysis.frame_count, 2)
+    assert.equal(analysis.has_frames, true)
+    assert.equal(analysis.status, 'ok')
     assert.equal((await split('--bbox=-10,-10,310,210')).output_count, 1)
     const [one, two] = await Promise.all([
       split('--keyword', '汇总表'),

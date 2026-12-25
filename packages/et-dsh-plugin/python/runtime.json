@@ -1,0 +1,11 @@
+{
+  "entries": {
+    "dxf-subdrawing-splitter": "run_dxf_split"
+  },
+  "portable": {
+    "ezdxf": "1.4.5",
+    "fonttools": "4.69.1",
+    "pyparsing": "3.3.4",
+    "typing-extensions": "4.16.0"
+  }
+}

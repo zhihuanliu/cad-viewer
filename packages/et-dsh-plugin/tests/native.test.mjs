@@ -10,7 +10,12 @@ import { setImmediate } from 'node:timers'
 import { pathToFileURL } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
-import { AcDbDatabase, AcDbLine, AcDbText } from '@mlightcad/data-model'
+import {
+  AcDbCircle,
+  AcDbDatabase,
+  AcDbLine,
+  AcDbText
+} from '@mlightcad/data-model'
 
 import { acapCommitProposal, exportDxfBytes } from '../viewer/changes.ts'
 import { callRoute, services } from './host-fixture.mjs'
@@ -1185,6 +1190,8 @@ test('compressed manual saves verify the original bytes and support plain retrie
   const plain = Buffer.from(bytes).toString('base64')
   assert.equal((await save({ bytesGzip, bytes: plain })).status, 400)
   assert.equal((await save({ bytesGzip: 'bad' })).status, 400)
+  assert.equal((await save({ bytes: plain + '!!!!' })).status, 400)
+  assert.equal((await save({ bytesGzip: '!!!!' + bytesGzip })).status, 400)
   assert.equal(
     (await save({ bytesGzip, contentHash: 'a'.repeat(64) })).status,
     409
@@ -1526,4 +1533,53 @@ test('a Flash workspace attachment copy resolves its archived content after a ne
   const repeated = await (await read(originalHash)).json()
   assert.equal(repeated.currentVersion, 4)
   assert.equal(repeated.version, 3)
+})
+
+test('manufacturing queries group model-space circles, preserve pagination and measure pitch', async t => {
+  const db = new AcDbDatabase()
+  const space = db.tables.blockTable.modelSpace
+  const circles = [5, 5, 6].map((radius, i) => {
+    const e = new AcDbCircle({ x: i * 30, y: i * 40, z: 0 }, radius)
+    space.appendEntity(e)
+    return e.objectId
+  })
+  space.appendEntity(new AcDbLine({ x: 0, y: 1, z: 0 }, { x: 10, y: 1, z: 0 }))
+  const worker = new AcApWorker(exportDxfBytes(db), [], [])
+  t.after(() => worker.close())
+  const run = (args, tool = 'query') =>
+    worker.run(tool, args, AbortSignal.timeout(10000))
+  const first = await run({ groupBy: 'diameter', limit: 1 })
+  assert.equal(first.total, 3)
+  assert.equal(first.groupCount, 2)
+  assert.deepEqual(first.groups, [{ key: 10, count: 2 }])
+  assert.deepEqual(
+    (await run({ groupBy: 'diameter', offset: first.nextOffset })).groups,
+    [{ key: 12, count: 1 }]
+  )
+  assert.equal((await run({ groupBy: 'block' })).total, 0)
+  assert.equal((await run({ groupBy: 'layer' })).groups[0].count, 4)
+  assert.equal((await run({ groupBy: 'type' })).groupCount, 2)
+  assert.equal(
+    (await run({ groupBy: 'diameter', bboxWcs: [-6, -6, 6, 6] })).total,
+    1
+  )
+  assert.deepEqual(
+    (await run({ diameter: 10 })).items.map(i => i.id),
+    circles.slice(0, 2)
+  )
+  assert.equal((await run({ diameter: 10.01, tolerance: 0.02 })).total, 2)
+  assert.equal((await run({ diameter: 10.01 })).total, 0)
+  assert.equal(
+    (await run({ objectIds: circles.slice(0, 2) }, 'measure')).centerDistance,
+    50
+  )
+  assert.equal((await run({ objectIds: [circles[0]] }, 'measure')).diameter, 10)
+  for (const args of [
+    { groupBy: 'foo' },
+    { diameter: 0 },
+    { tolerance: 1 },
+    { diameter: 10, tolerance: -1 },
+    { groupBy: 'layer', detailOffset: 0 }
+  ])
+    await assert.rejects(run(args), /invalid-range/)
 })

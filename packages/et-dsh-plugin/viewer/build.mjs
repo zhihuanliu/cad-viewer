@@ -37,6 +37,7 @@ if (testBuild) {
     'index.js',
     'host',
     'skills',
+    'runtime',
     'client.js',
     'viewer/draft-file.js'
   ]) {

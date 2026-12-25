@@ -78,11 +78,14 @@ const tools: Record<string, [string, Body]> = {
     { offset: { type: 'integer' } }
   ],
   query: [
-    'Page through geometry using nextOffset as offset until absent. For detailsOmitted, query one ID or set detailOffset: 0. bboxWcs is [xmin,ymin,xmax,ymax]. When partial is true, report unlocatedCount separately and do not claim complete counts. Never infer coordinates for boundsUnavailable items.',
+    'Query model-space entities. groupBy type/layer/block/diameter returns groups of exact keys and counts, block counts top-level INSERTs only, diameter counts circles only (not necessarily holes). Use diameter with optional absolute tolerance in drawing units to filter circles. Page through geometry or groups using nextOffset as offset until absent. For detailsOmitted, query one ID or set detailOffset: 0. bboxWcs is [xmin,ymin,xmax,ymax]. When partial is true, report unlocatedCount separately and do not claim complete counts. Never infer coordinates for boundsUnavailable items.',
     {
       objectIds,
       type: { type: 'string' },
       layer: { type: 'string' },
+      groupBy: { type: 'string' },
+      diameter: { type: 'number' },
+      tolerance: { type: 'number' },
       detailOffset: {
         type: 'integer',
         description:
@@ -94,7 +97,7 @@ const tools: Record<string, [string, Body]> = {
     }
   ],
   measure: [
-    'Measure a line, circle or closed polyline, bounding box overlap of two objects, or distance between two WCS points.',
+    'Measure a line, circle or closed polyline, bounding box overlap of two objects (also WCS centerDistance for two circles), or distance between two WCS points.',
     { objectIds, points: { type: 'array', items: { type: 'json' } } }
   ],
   capture: [
@@ -754,30 +757,49 @@ export class AcApTurns {
       if (!saving && base !== version) throw conflict()
 
       const current = await head(id, version, session)
-      const previous = updating ? body.previousRevision : (body.draftRevision ?? null)
+      const previous = updating
+        ? body.previousRevision
+        : (body.draftRevision ?? null)
       if ((current?.revision ?? null) !== previous) throw conflict()
       if (saving) {
         const response = await fn()
         if (response.ok && body.copyName && current?.revision)
-          await writeJsonAtomically(headFile(id, session), { version, revision: null })
+          await writeJsonAtomically(headFile(id, session), {
+            version,
+            revision: null
+          })
         return response
       }
 
       const revision = body.draftRevision
-      if (revision !== null && (typeof revision !== 'string' ||
-          !/^([a-f0-9]{32}|[a-f0-9-]{36})$/.test(revision)))
+      if (
+        revision !== null &&
+        (typeof revision !== 'string' ||
+          !/^([a-f0-9]{32}|[a-f0-9-]{36})$/.test(revision))
+      )
         throw forbidden()
-      const hash = starting && Buffer.isBuffer(body.snapshotBytes)
-        ? sha256Hex(body.snapshotBytes) : undefined
+      const hash =
+        starting && Buffer.isBuffer(body.snapshotBytes)
+          ? sha256Hex(body.snapshotBytes)
+          : undefined
       if (starting) {
         if (current?.hash && current.hash !== hash) throw conflict()
-        if (!revision || body.snapshotId !== revision || !Array.isArray(body.refs))
+        if (
+          !revision ||
+          body.snapshotId !== revision ||
+          !Array.isArray(body.refs)
+        )
           throw forbidden()
         for (const ref of body.refs) validateRef(ref?.selection)
       }
       const response = starting ? await fn() : Response.json({ ok: true })
       if (response.ok)
-        await writeJsonAtomically(headFile(id, session), { version, session, revision, hash })
+        await writeJsonAtomically(headFile(id, session), {
+          version,
+          session,
+          revision,
+          hash
+        })
       return response
     })
   }

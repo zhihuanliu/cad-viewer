@@ -152,12 +152,31 @@ function decodeField(field: unknown) {
   return typeof field === 'string' ? field.trim() : ''
 }
 
+// Buffer.from silently discards bad characters and ignores data after padding.
+function decodeDrawing(value: unknown, limit: number) {
+  if (typeof value !== 'string' || !value.length || value.length % 4 !== 0)
+    throw invalid('Invalid drawing encoding')
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
+  const length = (value.length / 4) * 3 - padding
+  if (length > limit) throw new VaultError('size-limit', 'Drawing too large')
+  if (
+    /[^A-Za-z0-9+/=]/.test(value) ||
+    value.indexOf('=') !== (padding ? value.length - padding : -1)
+  )
+    throw invalid('Invalid drawing encoding')
+  const bytes = Buffer.from(value, 'base64')
+  if (
+    bytes.length !== length ||
+    (padding &&
+      bytes.subarray(-3 + padding).toString('base64') !== value.slice(-4))
+  )
+    throw invalid('Invalid drawing encoding')
+  return bytes
+}
 const decompress = promisify(gunzip)
 
 async function decompressDrawing(field: unknown, limit: number) {
-  const compressed = Buffer.from(decodeField(field), 'base64')
-  if (compressed.length > limit)
-    throw new VaultError('size-limit', 'Drawing too large')
+  const compressed = decodeDrawing(field, limit)
   try {
     return await decompress(compressed, { maxOutputLength: limit })
   } catch {
@@ -203,7 +222,7 @@ async function resolveSnapshot(body: Record<string, unknown>) {
   if (snapshotGzip !== undefined)
     return decompressDrawing(snapshotGzip, acapMaxSnapshotBytes)
   if (snapshotBytes !== undefined)
-    return Buffer.from(decodeField(snapshotBytes), 'base64')
+    return decodeDrawing(snapshotBytes, acapMaxSnapshotBytes)
 }
 
 /** 图纸来源(身份来源:attachmentId | path | workspaceId)。 */
@@ -443,7 +462,10 @@ function apiRoutes(
               true
             )
             return json(200, {
-              available: await acapWorkspaceNameAvailable(scope.workspaceRoot, decodeField(payload?.name))
+              available: await acapWorkspaceNameAvailable(
+                scope.workspaceRoot,
+                decodeField(payload?.name)
+              )
             })
           }
           if (
@@ -549,7 +571,7 @@ function apiRoutes(
               throw conflict({ currentVersion: drawing.currentVersion })
             const bytes =
               typeof body.bytes === 'string'
-                ? Buffer.from(body.bytes, 'base64')
+                ? decodeDrawing(body.bytes, acapMaxDrawingBytes)
                 : await decompressDrawing(body.bytesGzip, acapMaxDrawingBytes)
             if (
               body.contentHash !== undefined &&
@@ -820,7 +842,7 @@ function apiRoutes(
             const round = Number(segments[4])
             let bytes: Buffer | undefined
             if (typeof body?.bytes === 'string' && body.bytes) {
-              bytes = Buffer.from(body.bytes, 'base64')
+              bytes = decodeDrawing(body.bytes, acapMaxDrawingBytes)
             }
             const candidate = await addCandidate({
               baseVersion: requireVersion(body.baseVersion),
@@ -841,7 +863,7 @@ function apiRoutes(
             const body = payload ?? {}
             let bytes: Buffer | undefined
             if (typeof body?.bytes === 'string' && body.bytes) {
-              bytes = Buffer.from(body.bytes, 'base64')
+              bytes = decodeDrawing(body.bytes, acapMaxDrawingBytes)
             }
             const { deliveryPath: _deliveryPath, ...version } =
               await adoptCandidate({

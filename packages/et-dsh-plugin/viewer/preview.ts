@@ -325,10 +325,13 @@ export function toBase64(bytes: Uint8Array | ArrayBuffer) {
   const source = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   const native = (source as Uint8Array & { toBase64?: () => string }).toBase64
   if (native) return native.call(source)
-  let binary = ''
-  const chunkSize = 0x8000
+  // Multiple of three so only the final chunk can introduce Base64 padding.
+  const chunkSize = 3 * 8192
+  const encoded: string[] = []
   for (let index = 0; index < source.length; index += chunkSize) {
-    binary += String.fromCharCode(...source.subarray(index, index + chunkSize))
+    encoded.push(
+      btoa(String.fromCharCode(...source.subarray(index, index + chunkSize)))
+    )
   }
-  return btoa(binary)
+  return encoded.join('')
 }

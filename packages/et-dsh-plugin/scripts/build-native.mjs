@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { copyFile, glob, lstat, mkdir, rm } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import process from 'node:process'
@@ -24,6 +25,18 @@ for await (const file of glob(
   await mkdir(dirname(dest), { recursive: true })
   await copyFile(file, dest)
 }
+
+const interpreter =
+  process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'
+const python =
+  process.env.ET_CAD_BUILD_PYTHON ||
+  process.env.ET_CAD_PYTHON ||
+  (existsSync(resolve('python/.venv', interpreter)) &&
+    resolve('python/.venv', interpreter)) ||
+  (process.platform === 'win32' ? 'python.exe' : 'python3')
+execFileSync(python, ['-I', '-B', 'python/build-runtime.py'], {
+  stdio: 'inherit'
+})
 
 // The plugin profile has no access to the monorepo's workspace dependencies.
 const moduleName = 'node:module'

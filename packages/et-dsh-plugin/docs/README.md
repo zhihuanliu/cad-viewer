@@ -2,7 +2,7 @@
 
 在 DSH 聊天侧栏用开源 MLightCAD 打开 DWG 和 DXF，手工编辑图纸，或将选区交给智能体并审核改图方案。查看器以 Review 模式打开图纸，提供开源编辑器的功能区、查看工具栏、图层与属性面板、状态栏，以及测量与批注工具。DWG 由 LibreDWG Worker 解析。
 
-从零开始开发请阅读[开发手册](./developer-manual.md)，其中有按操作顺序的源码走读、协议示例和排查步骤。
+1.10.0 的架构、技能运行环境和生产验收见[架构与运行手册（英文）](./architecture.md)。从零开始开发请阅读[开发手册](./developer-manual.md)，其中有按操作顺序的源码走读、协议示例和排查步骤。
 
 ## 将位置引用到对话
 
@@ -12,7 +12,7 @@
 
 ## 构建和安装
 
-生成供 DSH 桌面版、网页版和万悟 Flash 使用的预构建归档，在仓库根目录执行：
+构建机先在插件目录执行 `uv sync --project python --locked --no-dev --no-install-project --no-build`，也可将 `ET_CAD_PYTHON` 设为同等 Python 3.12 环境的绝对路径。打包会实际运行切图、重开 DXF 并检查 PNG。上传成品无需在 Flash 上执行构建命令。在仓库根目录执行：
 
 ```sh
 pnpm --filter @local/et-dsh-plugin pack:universal

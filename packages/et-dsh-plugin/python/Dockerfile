@@ -1,14 +1,7 @@
+# Build from the plugin directory after pnpm build. Smoke test the unmodified Host.
 ARG WANWU_HOST_IMAGE=wanwu-host-runtime:dev
-FROM ${WANWU_HOST_IMAGE} AS cad-python
-USER root
-COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
-COPY pyproject.toml uv.lock /opt/et-lock/
-WORKDIR /opt/et-lock
-ENV UV_PROJECT_ENVIRONMENT=/opt/et-cad-python
-RUN uv sync --locked --no-dev --no-install-project --no-build --no-python-downloads --python /usr/local/bin/python3.12
-
 FROM ${WANWU_HOST_IMAGE}
-COPY --from=cad-python /opt/et-cad-python /opt/et-cad-python
-ENV ET_CAD_PYTHON=/opt/et-cad-python/bin/python
+COPY dist/package/ /opt/cad/package/
+COPY python/check-host.mjs /opt/cad/check-host.mjs
 USER node
-RUN "$ET_CAD_PYTHON" -I -B -c "import ezdxf,matplotlib;print(ezdxf.__version__,matplotlib.__version__)"
+RUN ET_CAD_PYTHON=/usr/local/bin/python3 ET_CAD_CHECK_FLASH=1 node /opt/cad/check-host.mjs /opt/cad/package

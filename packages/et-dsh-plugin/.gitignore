@@ -1,2 +1,6 @@
 /local-et-dsh-plugin-*-universal.tgz
 /local-et-dsh-plugin-*-universal/
+!/docs/
+/docs/*
+!/docs/architecture.md
+/python/.venv/

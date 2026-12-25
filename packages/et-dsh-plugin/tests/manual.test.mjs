@@ -532,3 +532,18 @@ test('a read reference from the original attachment uses V1 after the head advan
   })
   assert.equal(requests[1].baselineVersion, 1)
 })
+
+test('legacy browser transfer never builds a full binary string for a drawing', t => {
+  const { toBase64 } = load('../viewer/preview.ts', {})
+  const original = globalThis.btoa
+  const encode = t.mock.method(globalThis, 'btoa', data => {
+    assert.ok(data.length <= 32768)
+    return original(data)
+  })
+  for (const size of [0, 1, 2, 500000, 500001, 500002]) {
+    const bytes = Buffer.alloc(size, 219)
+    Object.defineProperty(bytes, 'toBase64', { value: undefined })
+    assert.equal(toBase64(bytes), bytes.toString('base64'))
+  }
+  assert.ok(encode.mock.callCount() > 10)
+})

@@ -825,6 +825,39 @@ importers:
         specifier: ^5.6.205
         version: 5.7.284
 
+  packages/cad-review-dsh-plugin:
+    devDependencies:
+      '@local/et-dsh-plugin':
+        specifier: workspace:*
+        version: link:../et-dsh-plugin
+      '@mlightcad/cad-simple-viewer':
+        specifier: workspace:*
+        version: link:../cad-simple-viewer
+      '@mlightcad/data-model':
+        specifier: 1.16.24
+        version: 1.16.24
+      '@mlightcad/libredwg-converter':
+        specifier: 3.16.24
+        version: 3.16.24(@mlightcad/data-model@1.16.24)
+      '@mlightcad/mtext-renderer':
+        specifier: 0.13.18
+        version: 0.13.18(@mlightcad/mtext-parser@1.5.8)(three@0.186.1)
+      '@mlightcad/three-renderer':
+        specifier: workspace:*
+        version: link:../three-renderer
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
+      playwright:
+        specifier: 1.66.0
+        version: 1.66.0
+      three:
+        specifier: ^0.186.1
+        version: 0.186.1
+      vite:
+        specifier: ^6.4.3
+        version: 6.4.3(@types/node@24.12.4)(sass@1.98.0)(yaml@2.8.3)
+
   packages/cad-script-core:
     dependencies:
       '@mlightcad/cad-pdf-core':

@@ -20,6 +20,7 @@ import { llmChrome } from '../../packages/cad-llm-plugin/src/i18n/chrome'
 import { llmCommandDescriptions } from '../../packages/cad-llm-plugin/src/i18n/command'
 import { pdfChrome } from '../../packages/cad-pdf-plugin/src/i18n/chrome'
 import { pdfExportDialogCopy } from '../../packages/cad-pdf-plugin/src/i18n/exportDialog'
+import { acuiReviewMessages } from '../../packages/cad-review-dsh-plugin/src/messages'
 import { scriptChrome } from '../../packages/cad-script-plugin/src/i18n/chrome'
 import { scriptCommandDescriptions } from '../../packages/cad-script-plugin/src/i18n/command'
 import { scriptExampleCopyByLocale } from '../../packages/cad-script-plugin/src/i18n/exampleCopy'
@@ -44,6 +45,7 @@ const fromRecord = (record: Record<string, unknown>, locale: Locale) =>
 
 /** Per-locale loaders for each catalog. */
 const CATALOGS: Record<string, (locale: Locale) => unknown> = {
+  'cad-review-dsh-plugin': l => acuiReviewMessages[l],
   'et-dsh-plugin/client': l => acuiMessages[l],
   'et-dsh-plugin/viewer': l => acuiViewerMessages[l],
   'cad-flow': l => fromRecord(flowMessagesByLocale, l),

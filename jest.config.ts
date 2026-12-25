@@ -43,6 +43,7 @@ const config: Config = {
   // Local agent worktrees duplicate package names and break Jest's Haste map.
   modulePathIgnorePatterns: [
     '<rootDir>/packages/et-dsh-plugin/dist/',
+    '<rootDir>/packages/cad-review-dsh-plugin/dist/',
     '[/\\\\]\\.claude[/\\\\]worktrees[/\\\\]'
   ],
   moduleNameMapper: {

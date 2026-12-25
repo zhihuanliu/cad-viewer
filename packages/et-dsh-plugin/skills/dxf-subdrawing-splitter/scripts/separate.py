@@ -235,7 +235,7 @@ def analyze_dxf_structure(
         median_idx = len(all_max_sides) // 2
         suggested = max(all_max_sides[median_idx] * 1.5, 800)
         result["suggested_max_dim"] = max(800, min(suggested, 200000))
-        result["has_frames"] = len(frame_sizes) > 3
+        result["has_frames"] = True
     else:
         # LINE 可能组合成边框
         line_count = len(list(msp.query("LINE")))
@@ -253,7 +253,7 @@ def analyze_dxf_structure(
 
     # 4. 判断是否可用全量切分
     has_keyword_locations = result["keyword_locations"] > 0
-    has_enough_frames = result["frame_count"] > 3
+    has_enough_frames = result["has_frames"]
 
     if has_keyword_locations and has_enough_frames:
         result["status"] = "ok"
@@ -760,6 +760,7 @@ def separate_design(input_filename, output_directory, max_dim: Optional[float] =
 
     seen_bbox_keys: set[tuple[float, float, float, float]] = set()
     page_counter = 0
+    output_size = 0
 
     for marker_bbox, owner_insert, matched_keyword in drawing_number_markers:
         _ = get_marker_page(marker_bbox, owner_insert, boundary_entities)
@@ -779,6 +780,8 @@ def separate_design(input_filename, output_directory, max_dim: Optional[float] =
             print(f"  跳过重复外框")
             continue
         seen_bbox_keys.add(bbox_key)
+        if page_counter >= 128:
+            raise ValueError("Too many subdrawings (limit 128)")
         page_counter += 1
         page = str(page_counter)
 
@@ -806,6 +809,9 @@ def separate_design(input_filename, output_directory, max_dim: Optional[float] =
         full_output_path = os.path.join(output_directory, output_filename)
 
         new_doc.saveas(full_output_path)
+        output_size += os.path.getsize(full_output_path)
+        if output_size > 256 * 1024 * 1024:
+            raise ValueError("Subdrawing output limit exceeded")
         print(f"  新文件已保存为: {output_filename}")
 
     print("\n处理完成。")
