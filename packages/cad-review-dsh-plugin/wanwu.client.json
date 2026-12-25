@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "slots": [
+    {
+      "name": "sidebar.panellist",
+      "id": "cad-review"
+    },
+    {
+      "name": "main",
+      "id": "cad-review"
+    }
+  ],
+  "routes": []
+}

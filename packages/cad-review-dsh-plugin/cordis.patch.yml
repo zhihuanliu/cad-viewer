@@ -1,0 +1,3 @@
+- insert:
+    - id: cad-review-dsh-plugin
+      name: '@local/cad-review-dsh-plugin'

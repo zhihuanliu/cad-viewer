@@ -1,0 +1,48 @@
+import { win32 } from 'node:path'
+
+import { sha256Hex } from '../../et-dsh-plugin/host/storage.js'
+import type {
+  FileAttachmentRef,
+  HostSessionEvent
+} from '../../et-dsh-plugin/host/types.js'
+
+/** Desktop uses @paths, while browser uploads have an attachment ID. */
+export function acapDrawingRefs(event: HostSessionEvent): FileAttachmentRef[] {
+  const data = event.data
+  if (
+    event.type !== 'user/message' ||
+    data?.source?.kind !== 'user' ||
+    !Array.isArray(data.content)
+  )
+    return []
+  const files: FileAttachmentRef[] = []
+  for (const b of data.content) {
+    const a = b?.type === 'file' ? b.attachment : null
+    if (
+      typeof a?.attachmentId === 'string' &&
+      a.attachmentId &&
+      typeof a.name === 'string' &&
+      /\.(dwg|dxf)$/i.test(a.name)
+    ) {
+      files.push({ attachmentId: a.attachmentId, name: a.name, bytes: a.bytes })
+    }
+    // Only accept explicit owner references. Never treat snippets in model output as paths.
+    if (
+      b?.type !== 'text' ||
+      typeof b.text !== 'string' ||
+      (data.source.principal?.kind ?? 'owner') !== 'owner'
+    )
+      continue
+    for (const m of b.text.matchAll(
+      /(?:^|\s)@(?:"([A-Z]:[\\/][^":\r\n]+\.(?:dwg|dxf))"|([A-Z]:[\\/][^\s":]+\.(?:dwg|dxf)))(?=$|\s|[,，。;；])/gi
+    )) {
+      const path = win32.normalize(m[1] ?? m[2])
+      files.push({
+        name: win32.basename(path),
+        path,
+        attachmentId: 'path:' + sha256Hex(path)
+      })
+    }
+  }
+  return files
+}

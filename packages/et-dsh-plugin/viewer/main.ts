@@ -7,20 +7,16 @@ import { i18n } from '@mlightcad/cad-editor/locale'
 import type { AcApDocument } from '@mlightcad/cad-simple-viewer'
 import {
   AcApDocManager,
-  AcApSettingManager,
   AcEdOpenMode,
   getMarkupStore,
   listMarkupsForSession,
   MEASUREMENT_LAYER
 } from '@mlightcad/cad-simple-viewer'
 import {
-  AcDbDatabaseConverterManager,
-  AcDbFileType,
   acdbHostApplicationServices,
   AcGeBox2d,
   AcGePoint2d
 } from '@mlightcad/data-model'
-import { AcDbLibreDwgConverter } from '@mlightcad/libredwg-converter'
 import ElementPlus from 'element-plus'
 import { computed, createApp, h, ref, shallowRef, watch } from 'vue'
 
@@ -31,6 +27,7 @@ import type {
   OpenDrawingRequest
 } from '../frame-requests.js'
 import { acapMaxSnapshotBytes } from '../host/limits.js'
+import { acapConfigureEtCanvas } from './AcApEtCanvas.js'
 import {
   MAX_OBJECT_IDS,
   selectedBounds,
@@ -50,24 +47,8 @@ import { referenceBounds } from './task.ts'
 declare const __ET_BROWSER_TEST__: boolean
 const origin = window.location.origin
 const sessionId = new URLSearchParams(window.location.search).get('session')
-const mode = AcEdOpenMode.Review
+const { mode, baseUrl, useMainThreadDraw } = acapConfigureEtCanvas('editor')
 const reply = (message: unknown) => window.parent.postMessage(message, origin)
-
-AcApSettingManager.configure({
-  storageKey: 'mlightcad.settings.et-dsh',
-  defaults: { isShowViewCubeCompass: false }
-})
-AcDbDatabaseConverterManager.instance.register(
-  AcDbFileType.DWG,
-  new AcDbLibreDwgConverter({
-    convertByEntityType: false,
-    useWorker: true,
-    parserWorkerUrl: new URL(
-      './assets/libredwg-parser-worker.js',
-      location.href
-    ).href
-  })
-)
 
 /** 交给侧栏的当前文档上下文。 */
 interface CadContext {
@@ -948,7 +929,7 @@ createApp({
       MlCadViewer,
       {
         // 使用绝对同源地址，让文字渲染 Worker 也能定位到插件路由。
-        baseUrl: new URL('./cad-data/', window.location.href).href,
+        baseUrl,
         mode,
         theme: theme.value,
         embeddedEditing: Boolean(
@@ -956,7 +937,7 @@ createApp({
           !controller.value.blocked &&
           !controller.value.state.reviewing
         ),
-        useMainThreadDraw: false,
+        useMainThreadDraw,
         onCreate
       },
       {
