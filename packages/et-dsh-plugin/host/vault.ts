@@ -205,7 +205,10 @@ interface DrawingContext {
   units?: number
   currentLayer?: string
 }
+import { AcApWorker } from './compute.js'
+import type { AcApDrawingReview } from './review.js'
 interface Task extends DrawingContext {
+  review?: AcApDrawingReview
   snapshotId?: string
   taskId: string
   sessionId: string
@@ -415,7 +418,11 @@ export interface RegisteredDrawing {
 }
 
 function workspaceAlias(path: string) {
-  return join(dataDir(), 'workspace-paths', sha256Hex(normalizePath(path)) + '.json')
+  return join(
+    dataDir(),
+    'workspace-paths',
+    sha256Hex(normalizePath(path)) + '.json'
+  )
 }
 
 /** Resolve aliases without creating a version when another tab only previews the file. */
@@ -572,7 +579,9 @@ async function workspaceNames(directory: string) {
   const names = new Set(entries.map(name => name.toLowerCase()))
   return async (name: string) => {
     if (names.has(name.toLowerCase())) return false
-    const { identity, drawingId } = await acapSourceDrawingId({ path: join(directory, name) })
+    const { identity, drawingId } = await acapSourceDrawingId({
+      path: join(directory, name)
+    })
     if (identity.startsWith('attachment:')) return false
     try {
       await stat(drawingFilePath(drawingId))
@@ -822,6 +831,7 @@ function taskSummary(publicOnly = false) {
     ...(publicOnly
       ? {}
       : {
+          ...(task.review ? { review: task.review } : {}),
           refs: task.refs,
           lockedObjectIds: task.lockedObjectIds,
           rounds: task.rounds
@@ -838,6 +848,8 @@ export interface TaskRefInput {
 }
 
 export interface CreateTaskInput extends DrawingContext {
+  checkOverlap?: boolean
+  signal?: AbortSignal
   snapshot?: { id: string; bytes: Uint8Array }
   baselineVersion?: number
   sessionId: string
@@ -855,6 +867,8 @@ export interface CreateTaskInput extends DrawingContext {
  * (跨聊天继续、从版本历史发起),后续并发采用从该底稿开始条件推进。
  */
 export async function createTask({
+  checkOverlap,
+  signal,
   editScope,
   snapshot,
   draftRevision,
@@ -938,6 +952,20 @@ export async function createTask({
   }
   for (const ref of Array.isArray(refs) ? refs : []) {
     appendRef(task, ref)
+  }
+  if (checkOverlap) {
+    if (!snapshot || !readOnly || !draftRevision || task.refs.length)
+      throw invalid('invalid-review-snapshot')
+    const worker = new AcApWorker(snapshot.bytes, [], [])
+    try {
+      task.review = (await worker.run(
+        'check_overlap',
+        {},
+        signal ?? AbortSignal.timeout(30000)
+      )) as unknown as AcApDrawingReview
+    } finally {
+      worker.close()
+    }
   }
   if (snapshot)
     await writeBytesAtomically(taskFilePath(taskId) + '.dxf', snapshot.bytes)

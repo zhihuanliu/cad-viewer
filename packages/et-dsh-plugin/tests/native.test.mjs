@@ -75,6 +75,125 @@ test('real DXF round trip preserves handles and simulations never mutate the bas
   )
 })
 
+test('workbench checks only supported geometry and groups exact duplicates', async t => {
+  const drawing = new AcDbDatabase()
+  const space = drawing.tables.blockTable.modelSpace
+  const p = { x: 0, y: 0, z: 0 },
+    q = { x: 12, y: 1, z: 0 }
+  for (const e of [
+    new AcDbLine(p, q),
+    new AcDbLine(q, p),
+    new AcDbCircle(q, 5),
+    new AcDbCircle(q, 5),
+    new AcDbCircle(q, 7),
+    new AcDbText()
+  ])
+    space.appendEntity(e)
+  const w = new AcApWorker(exportDxfBytes(drawing), [], [])
+  t.after(() => w.close())
+  const result = await w.run('check_overlap', {}, AbortSignal.timeout(10000))
+  assert.equal(result.checked, 5)
+  assert.equal(result.total, 6)
+  assert.equal(result.results.length, 2)
+  assert.deepEqual(
+    result.results.map(x => x.objectIds.length),
+    [2, 2]
+  )
+  assert.ok(result.results.every(x => x.basis && x.conclusion === 'difference'))
+  assert.equal(result.passed, undefined)
+})
+
+test('review results use immutable versioned evidence and the current user turn', async t => {
+  const { request, drawingId, draftRevision, tools, session, handlers } =
+    await trackedDrawing(t)
+  const { task } = await (
+    await request('/et-dsh/tasks', {
+      drawingId,
+      baselineVersion: 1,
+      draftRevision,
+      snapshotId: draftRevision,
+      snapshotBytes: Buffer.from(bytes).toString('base64'),
+      readOnly: true,
+      checkOverlap: true,
+      refs: []
+    })
+  ).json()
+  assert.equal(task.review.checked, 2)
+  const ref = {
+    type: 'cad-review/v1',
+    taskId: task.taskId,
+    fingerprint: task.snapshotHash
+  }
+  const turn = (n, r) => {
+    for (const fn of handlers) {
+      fn(session, { type: 'turn/start', data: { turn: n } })
+      fn(session, {
+        type: 'user/message',
+        data: {
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: '> ' + JSON.stringify(r) }]
+        }
+      })
+    }
+  }
+  const run = (name, args = {}) =>
+    tools.get('et_cad_' + name).execute(
+      { taskId: task.taskId, ...args },
+      {
+        agent: { session },
+        signal: AbortSignal.timeout(10000),
+        callId: 'test'
+      }
+    )
+  turn(1, ref)
+  assert.equal((await run('get_context')).canPropose, false)
+  await assert.rejects(run('propose_changes', { changes }))
+  const size = {
+    name: '沈变零件',
+    type: '尺寸一致性',
+    conclusion: 'difference',
+    description: '两处尺寸不同',
+    basis: '零件图和装配图标注',
+    actual: '105 mm',
+    expected: '106 mm',
+    objectIds: [id, other]
+  }
+  const bom = {
+    name: '序号 2',
+    type: 'BOM',
+    conclusion: 'unknown',
+    description: '无法确认',
+    basis: '明细表缺失',
+    bboxWcs: [0, 0, 100, 1]
+  }
+  for (const bad of [
+    { basis: ' ' },
+    { objectIds: ['fake'] },
+    { conclusion: 'passed' },
+    { objectIds: [], bboxWcs: [1, 1, 1, 1] },
+    { objectIds: [], bboxWcs: [110, 50, 115, 90] }
+  ])
+    await assert.rejects(
+      run('review_publish', { results: [size, { ...size, ...bad }] })
+    )
+  const result = await run('review_publish', { results: [size, bom] })
+  assert.equal(result.ids.length, 2)
+  assert.deepEqual(
+    await run('review_publish', { results: [size, bom] }),
+    result
+  )
+  await run('review_locate', { resultId: result.ids[0] })
+  const detail = await (await request('/et-dsh/tasks/' + task.taskId)).json()
+  assert.equal(detail.task.review.results.length, 2)
+  assert.equal(detail.task.review.results[0].boxes.length, 2)
+  assert.equal(detail.task.review.focus.resultId, result.ids[0])
+  turn(2, { ...ref, resultId: result.ids[0] })
+  assert.equal((await run('get_context')).review.selected.actual, '105 mm')
+  await assert.rejects(run('review_publish', { results: [size] }))
+  turn(3, { ...ref, fingerprint: 'bad' })
+  await assert.rejects(run('get_context'))
+})
+
 async function trackedDrawing(t) {
   const root = await mkdtemp(join(tmpdir(), 'et-native-'))
   process.env.DSH_HOME = root
@@ -110,7 +229,7 @@ async function trackedDrawing(t) {
       .reverse()
       .forEach(dispose => dispose())
   )
-  assert.equal(tools.size, 7)
+  assert.equal(tools.size, 9)
   assert.ok(tools.has('et_cad_split'))
   const sessionId = session.id
   const { drawingId } = await inWorkspace(root, () =>

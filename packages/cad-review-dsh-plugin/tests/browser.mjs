@@ -48,9 +48,19 @@ const server = createServer(async (req, res) => {
     )
     return
   }
+  if (req.url === '/favicon.ico') {
+    res.writeHead(204).end()
+    return
+  }
   const route = routes.find(r => req.url.startsWith(r.path + '/'))
   if (!route) {
     res.writeHead(404).end()
+    return
+  }
+  if (route.handler)
+    return route.handler(req, res, { principal: { kind: 'owner' } })
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    res.writeHead(405, { allow: 'GET, HEAD' }).end()
     return
   }
   const response = await route.resource(
@@ -77,6 +87,8 @@ try {
     ]
   })
   const page = await browser.newPage({ viewport: { width: 920, height: 660 } })
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
   page.setDefaultTimeout(10000)
   page.on('pageerror', e => console.log(e))
   page.on('console', m => {
@@ -87,6 +99,15 @@ try {
   const click = id => frame.locator('#' + id).click()
   const ready = () => frame.locator('body[data-ready="true"]').waitFor()
   await ready()
+  // Transient gateway failure must not permanently stop status polling.
+  const statePoll = /\/api\/state\?.*since=/
+  await page.route(statePoll, route => route.fulfill({ status: 503 }), {
+    times: 1
+  })
+  await page.waitForResponse(res => res.status() === 503)
+  await page.waitForResponse(
+    res => statePoll.test(res.url()) && res.status() === 204
+  )
   if (process.env.REVIEW_SCREENSHOTS)
     await page.screenshot({ path: '../../.scratch/cad-review.png' })
   await click('full')
@@ -173,6 +194,18 @@ try {
   await frame.getByText('✓ 已确认', { exact: true }).first().waitFor()
   await click('review')
   await page.waitForFunction(() => window.quote?.resultId)
+  // New uploads must not silently change the active review version.
+  await send([
+    {
+      type: 'file',
+      attachment: { name: 'demo-panel.dxf', attachmentId: 'second' }
+    }
+  ])
+  await frame.locator('#drawing option').nth(2).waitFor({ state: 'attached' })
+  assert.match(
+    await frame.locator('#drawing option:checked').innerText(),
+    /V1$/
+  )
   await page.reload()
   await ready()
   await frame.getByText('选中对象 · 2', { exact: true }).waitFor()
@@ -180,6 +213,19 @@ try {
   await frame.getByText('Fixture result', { exact: true }).waitFor()
   await frame.locator('#drawing').selectOption({ index: 0 })
   await frame.locator('body[data-ready="true"][data-format="dwg"]').waitFor()
+  await click('quote')
+  await page.waitForFunction(() => window.quote?.ref)
+  const dwgRef = await page.evaluate(() => window.quote.ref)
+  await emit('turn/start', { turn: 2 })
+  await send([
+    {
+      type: 'text',
+      text: JSON.stringify({ type: 'cad-review/v1', ref: dwgRef })
+    }
+  ])
+  const dwgPage = await exec('context', { ref: dwgRef })
+  assert.equal(dwgPage.kind, 'whole')
+  assert.ok(dwgPage.total > 0 && dwgPage.bounds)
   assert.equal(
     await frame.getByText('Fixture result', { exact: true }).count(),
     0
@@ -198,10 +244,28 @@ try {
       picked.split(/[\\/]/).at(-1)
     )
   )
+  const live = page.frames().find(f => f.url().includes('/cad-review/viewer/'))
+  await live.evaluate(() => {
+    const key = 'cad-review:current:session'
+    localStorage.setItem(key + ':' + localStorage.getItem(key), '{broken')
+  })
+  await page.reload()
+  await ready()
   console.log(
     'Direct import',
     await frame.locator('#drawing option:checked').innerText()
   )
+  await page.route(statePoll, route => route.fulfill({ status: 403 }), {
+    times: 1
+  })
+  await frame.getByText('操作失败，请检查权限后重试。').waitFor()
+  assert.equal(await frame.locator('#cad').count(), 0)
+  await frame
+    .locator('body')
+    .evaluate(() =>
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    )
+  assert.deepEqual(errors, [])
   console.log(
     'DWG, DXF, layers, window, quote, result, confirmation, re-review and reload OK'
   )

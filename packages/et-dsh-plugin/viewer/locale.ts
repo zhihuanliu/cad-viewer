@@ -45,6 +45,9 @@ export function acuiFollowHostLocale() {
 const messages = computed(
   () => acuiViewerMessages[i18n.global.locale.value as AcApLocale]
 )
+/** Current workbench strings follow the viewer language. */
+export const acuiReviewText = (key: keyof Messages['review']) =>
+  messages.value.review[key]
 export const acuiManualText = (key: keyof Messages['manual']) =>
   messages.value.manual[key]
 export const acuiWorkspaceText = (key: keyof Messages['workspace']) =>

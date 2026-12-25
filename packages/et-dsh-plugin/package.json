@@ -1,10 +1,10 @@
 {
   "name": "@local/et-dsh-plugin",
   "version": "1.8.8",
-  "pluginVersion": "1.10.1",
+  "pluginVersion": "1.11.1",
   "private": true,
   "type": "module",
-  "description": "在对话中预览和编辑 DWG/DXF 二维图纸：AI 辅助查询图元、测量尺寸、生成修改方案并审阅，支持版本管理与按矩形切分导出子图。",
+  "description": "CAD 图纸工作台，在同一画布中看图设计、审核、定位和引用图纸。",
   "scripts": {
     "build": "pnpm build:host && node viewer/build.mjs",
     "build:host": "tsc -p tsconfig.build.json && node scripts/build-client.mjs && node scripts/build-native.mjs",
@@ -29,6 +29,7 @@
     "dist/package/host/drawing-name.js",
     "dist/package/host/fonts.js",
     "dist/package/host/geometry.js",
+    "dist/package/host/http.js",
     "dist/package/host/limits.js",
     "dist/package/host/quotes.js",
     "dist/package/host/sdk.js",
@@ -55,7 +56,9 @@
     "icon.svg",
     "dist/package/runtime/launch.py",
     "dist/package/runtime/lock.json",
-    "dist/package/runtime/modules.zip"
+    "dist/package/runtime/modules.zip",
+    "wanwu.client.json",
+    "dist/package/host/review.js"
   ],
   "dsh": {
     "bundle": {
@@ -65,7 +68,8 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-api-workspace-files"
       ]
@@ -77,9 +81,9 @@
   },
   "wanwu": {
     "runtime": "host",
-    "clientKind": "chat-sidebar",
     "title": {
-      "zh": "二维CAD图纸智能工具"
+      "zh": "CAD 图纸工作台",
+      "en": "CAD drawing workbench"
     },
     "capabilities": {
       "tools": [
@@ -130,6 +134,58 @@
           "access": "write",
           "title": {
             "zh": "切分图纸并保存子图"
+          }
+        },
+        {
+          "name": "et_cad_review_publish",
+          "access": "write",
+          "title": {
+            "zh": "发布图纸审核结果"
+          }
+        },
+        {
+          "name": "et_cad_review_locate",
+          "access": "write",
+          "title": {
+            "zh": "定位图纸审核结果"
+          }
+        }
+      ],
+      "pages": [
+        {
+          "id": "et-workbench",
+          "slot": "main",
+          "navigationSlot": "workbench.sidebar.workbenches",
+          "title": {
+            "zh": "CAD 图纸工作台",
+            "en": "CAD drawing workbench"
+          }
+        }
+      ],
+      "member": [
+        {
+          "id": "et-workbench",
+          "kind": "workbench",
+          "title": "CAD 图纸工作台",
+          "description": "CAD 图纸工作台，在同一画布中看图设计、审核、定位和引用图纸。",
+          "entries": {
+            "plugins": [
+              "et-dsh-plugin"
+            ],
+            "tools": [
+              "et_cad_get_context",
+              "et_cad_query",
+              "et_cad_measure",
+              "et_cad_capture",
+              "et_cad_validate",
+              "et_cad_propose_changes",
+              "et_cad_split",
+              "et_cad_review_publish",
+              "et_cad_review_locate"
+            ],
+            "pages": [
+              "et-workbench"
+            ]
           }
         }
       ]

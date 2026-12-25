@@ -1,6 +1,8 @@
 # ET 内置技能
 
-新会话中核对 `et-cad-review` 和 `dxf-subdrawing-splitter` 的来源为 `bundled`，资源目录应指向安装目录下的对应技能。若有同名个人技能，先核对路径。没有技能服务时查看和手工编辑仍可用。
+审核模式使用 `et-drawing-review`。用当前用户已发送的唯一 `cad-review/v1` 引用读取快照，查询、测量并提交有证据的结论。对某项追问时从 `review.selected` 读取原始依据，用 `et_cad_review_locate` 定位。尺寸和明细表的判断依赖图中实际证据，缺少依据时应说明无法判断。
+
+新会话中核对 `et-drawing-review`、`et-cad-review` 和 `dxf-subdrawing-splitter` 的来源为 `bundled`，资源目录应指向安装目录下的对应技能。若有同名个人技能，先核对路径。没有技能服务时查看和手工编辑仍可用。
 
 插件 1.10.0 把 ezdxf、fontTools、pyparsing、typing-extensions 的 Python 源码和许可证打入 runtime/modules.zip。受控 Host 提供 Python 3.12、NumPy 2.5.5 与 Pillow 12.3.0。实际依赖取决于部署的 Host 镜像，预检不匹配时应更新该镜像或针对其版本重新构建并验收。无需现场安装 Matplotlib，无需写入插件目录。原生 DSH 可用 ET_CAD_PYTHON 指定解释器绝对路径。Flash 默认使用 /usr/local/bin/python3。核对步骤见[运行手册](./architecture.md)。
 

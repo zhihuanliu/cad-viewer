@@ -6,12 +6,15 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { test } from 'node:test'
 
+import { callRoute } from '../../et-dsh-plugin/tests/host-fixture.mjs'
 import { apply } from '../dist/package/index.js'
 
-test('only a sent scope in the owning session/turn can publish and locate', async t => {
+async function setup(t) {
   process.env.DSH_HOME = await mkdtemp(join(tmpdir(), 'cad-review-'))
   t.after(() => rm(process.env.DSH_HOME, { recursive: true, force: true }))
   let allow = true
+  let root = '/ws'
+  let onRead
   const handlers = {},
     tools = {},
     routes = []
@@ -19,7 +22,7 @@ test('only a sent scope in the owning session/turn can publish and locate', asyn
   const history = []
   const local = String.raw`C:\Users\Unicom\Downloads\0000-N0203-02~14+++楼通风空调_t4.dxf`
   const reads = []
-  apply({
+  const host = {
     sessions: {
       get: id => (id === 'a' ? { readEvents: async () => history } : undefined)
     },
@@ -36,50 +39,141 @@ test('only a sent scope in the owning session/turn can publish and locate', asyn
     remoteAccess: { decide: () => ({ kind: allow ? 'allow' : 'deny' }) },
     workspaceRegistry: { list: () => [{ id: 'ws', sessionIds: ['a', 'b'] }] },
     workspaceFiles: {
-      scopeOf: async sessionId => ({ sessionId, workspaceRoot: '/ws' })
+      scopeOf: async sessionId => ({ sessionId, workspaceRoot: root })
     },
     attachments: {
       async *readFileStream(ref) {
+        onRead?.()
         yield Buffer.from(ref.attachmentId)
       }
     }
-  })
+  }
+  apply(host)
   const event = (type, data) =>
     handlers['session/event'](session, { type, data })
   const send = content =>
     event('user/message', { source: { kind: 'user' }, content })
   const upload = id =>
     send([{ type: 'file', attachment: { name: 'A.dxf', attachmentId: id } }])
-  const req = (path, body, sid = 'a') =>
-    routes
-      .find(r => r.path === '/cad-review/api')
-      .resource(
-        new Request('http://host/cad-review/api/' + path + '?session=' + sid, {
-          method: body ? 'POST' : 'GET',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body)
-        }),
-        { principal: { kind: 'owner' } }
-      )
+  const req = (path, body, sid = 'a', kind = 'owner') =>
+    callRoute(
+      routes.find(r => r.path === '/cad-review/api'),
+      new Request('http://host/cad-review/api/' + path + '?session=' + sid, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      }),
+      { principal: { kind } }
+    )
   const state = async () => (await req('state')).json()
-  const exec = (tool, args, agent = session) =>
+  const exec = (tool, args, agent = session, callId = 'c') =>
     tools['cad_review_' + tool].execute(args, {
       agent: { session: agent },
-      callId: 'c',
+      callId,
       signal: new AbortController().signal
     })
   await upload('a1')
+  const [drawing] = (await state()).drawings
+  const scope = {
+    drawingId: drawing.id,
+    kind: 'objects',
+    units: 4,
+    entities: [{ id: '11', type: 'LINE', bounds: [0, 1, 2, 3], layer: '0' }]
+  }
+  const quote = async body => (await (await req('quote', body)).json()).ref
+  const bind = async (turn, ref, extra = {}, kind = 'owner') => {
+    await event('turn/start', { turn })
+    await event('user/message', {
+      source: { kind: 'user', principal: { kind } },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ type: 'cad-review/v1', ref, ...extra })
+        }
+      ]
+    })
+  }
+  return {
+    restart() {
+      routes.length = 0
+      apply(host)
+    },
+    event,
+    send,
+    upload,
+    req,
+    state,
+    exec,
+    routes,
+    reads,
+    local,
+    history,
+    scope,
+    quote,
+    bind,
+    revoke: () => {
+      allow = false
+    },
+    move: () => {
+      root = '/other'
+    },
+    whenRead: f => {
+      onRead = f
+    }
+  }
+}
+
+test('DSH forwards quote POST via HTTP handler and preserves the workspace and origin checks', async t => {
+  const { routes, state, scope, upload } = await setup(t)
+  await upload('a1')
+  const api = routes.find(r => r.path === '/cad-review/api')
+  const { scopeId } = await state()
+  const post = async (origin, identity = scopeId) => {
+    // In DSH, resource routes return 405 before a POST can reach the plugin.
+    if (api.resource) return new Response(null, { status: 405 })
+    return callRoute(
+      api,
+      new Request(
+        'http://127.0.0.1:3080/cad-review/api/quote?session=a&scopeId=' +
+          identity,
+        {
+          method: 'POST',
+          headers: {
+            host: '127.0.0.1:3080',
+            origin,
+            'content-type': 'application/json'
+          },
+          body: JSON.stringify(scope)
+        }
+      )
+    )
+  }
+  const ok = await post('http://127.0.0.1:3080')
+  assert.equal(ok.status, 200)
+  assert.ok((await ok.json()).ref)
+  assert.equal((await post('http://other.test')).status, 403)
+  assert.equal((await post('http://127.0.0.1:3080', 'stale')).status, 403)
+})
+test('only a sent scope in the owning session/turn can publish and locate', async t => {
+  const {
+    event,
+    send,
+    upload,
+    req,
+    state,
+    exec,
+    routes,
+    reads,
+    local,
+    history,
+    scope,
+    revoke
+  } = await setup(t)
   await upload('a1')
   const [d] = (await state()).drawings
   assert.equal(d.version, 1)
   assert.equal(await (await req('file/' + d.id)).text(), 'a1')
   assert.equal((await req('file/' + d.id, undefined, 'b')).status, 404)
-  const scope = {
-    drawingId: d.id,
-    kind: 'objects',
-    units: 4,
-    entities: [{ id: '11', type: 'LINE', bounds: [0, 1, 2, 3], layer: '0' }]
-  }
   const region = { ...scope, kind: 'region', bounds: [0, 0, 5, 5] }
   assert.equal(
     (await req('quote', { ...region, bounds: [1, 1, 1, 1] })).status,
@@ -192,26 +286,238 @@ test('only a sent scope in the owning session/turn can publish and locate', asyn
   })
   assert.equal((await state()).drawings.length, 4)
   const uploadRaw = name =>
-    routes
-      .find(r => r.path === '/cad-review/api')
-      .resource(
-        new Request(
-          'http://host/cad-review/api/import?session=a&name=' +
-            encodeURIComponent(name),
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/octet-stream' },
-            body: 'snapshot'
-          }
-        ),
-        { principal: { kind: 'owner' } }
-      )
+    callRoute(
+      routes.find(r => r.path === '/cad-review/api'),
+      new Request(
+        'http://host/cad-review/api/import?session=a&name=' +
+          encodeURIComponent(name),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: 'snapshot'
+        }
+      ),
+      { principal: { kind: 'owner' } }
+    )
   assert.equal((await uploadRaw('../file.dxf')).status, 400)
   const imported = await (await uploadRaw('选择.dxf')).json()
   assert.equal((await (await uploadRaw('选择.dxf')).json()).id, imported.id)
   assert.equal(await (await req('file/' + imported.id)).text(), 'snapshot')
-  allow = false
+  revoke()
   assert.equal((await uploadRaw('选择.dxf')).status, 403)
   assert.equal((await req('state')).status, 403)
   await assert.rejects(exec('context', { ref }))
+})
+
+const finding = {
+  title: 'Length',
+  status: 'difference',
+  reason: 'Check',
+  objectId: '11'
+}
+
+test('a second quote or a participant change invalidates the active turn', async t => {
+  const { scope, quote, bind, exec, event } = await setup(t)
+  const ref = await quote(scope)
+  await bind(1, ref)
+  await bind(1, await quote(scope))
+  await assert.rejects(exec('context', { ref }))
+  await bind(2, ref)
+  await event('user/message', {
+    source: { kind: 'user', principal: { kind: 'remote' } },
+    content: [{ type: 'text', text: 'continue' }]
+  })
+  await assert.rejects(exec('context', { ref }))
+})
+
+test('question intent cannot append a new review', async t => {
+  const { scope, quote, bind, exec } = await setup(t)
+  const ref = await quote(scope)
+  await bind(1, ref)
+  const { ids } = await exec('publish', { ref, items: [finding] })
+  await bind(2, ref, { intent: 'ask', resultId: ids[0] })
+  assert.equal((await exec('context', { ref })).previous.id, ids[0])
+  await assert.rejects(exec('publish', { ref, items: [finding] }))
+})
+
+test('concurrent delivery of one publication returns a single durable receipt', async t => {
+  const { scope, quote, bind, exec, state, req } = await setup(t)
+  const ref = await quote(scope)
+  await bind(1, ref)
+  const publish = () => exec('publish', { ref, items: [finding] })
+  const [first, repeated] = await Promise.all([publish(), publish()])
+  assert.deepEqual(first, repeated)
+  await assert.rejects(
+    exec('publish', { ref, items: [{ ...finding, title: 'Changed' }] })
+  )
+  await exec('publish', { ref, items: [finding] }, undefined, 'different')
+  const before = await state()
+  assert.equal(before.results.length, 2)
+  assert.equal(before.receipts, undefined)
+  const confirm = () => req('confirm', { id: first.ids[0] })
+  await Promise.all([confirm(), confirm()])
+  assert.equal((await state()).revision, before.revision + 1)
+})
+
+test('whole drawing coordinates stay within the frozen evidence envelope', async t => {
+  const { scope, quote, bind, exec } = await setup(t)
+  const ref = await quote({ ...scope, kind: 'whole' })
+  await bind(1, ref)
+  await assert.rejects(exec('locate', { ref, bounds: [0, 0, 1, 1] }))
+  const { bounds } = await exec('context', { ref })
+  assert.deepEqual(bounds, [0, 1, 2, 3])
+  await exec('locate', { ref, bounds })
+})
+
+test('invalid or oversized geometry cannot become model evidence', async t => {
+  const { scope, req } = await setup(t)
+  for (const fields of [
+    { text: 'x'.repeat(513) },
+    { points: [{ x: 1, y: null, z: 2 }] },
+    { id: ' ' },
+    { radius: -1 },
+    { unexpected: { command: 'run' } }
+  ]) {
+    const response = await req('quote', {
+      ...scope,
+      entities: [{ ...scope.entities[0], ...fields }]
+    })
+    assert.equal(response.status, 400, JSON.stringify(fields))
+  }
+})
+
+test('owner path visibility also covers quotes, findings, focus and tools', async t => {
+  const { local, send, state, quote, bind, exec, scope, req } = await setup(t)
+  await send([{ type: 'text', text: '@' + local }])
+  const drawingId = (await state()).drawings.at(-1).id
+  const body = { ...scope, drawingId }
+  const ref = await quote(body)
+  await bind(1, ref)
+  const { ids } = await exec('publish', { ref, items: [finding] })
+  await exec('locate', { ref, objectId: '11' })
+  const remote = (path, body) => req(path, body, 'a', 'remote')
+  const visible = await (await remote('state')).json()
+  assert.equal(visible.drawings.length, 1)
+  assert.deepEqual(visible.results, [])
+  assert.equal(visible.focus, undefined)
+  assert.equal((await remote('quote', body)).status, 403)
+  assert.equal((await remote('confirm', { id: ids[0] })).status, 403)
+  await bind(2, ref, {}, 'remote')
+  await assert.rejects(exec('context', { ref }))
+})
+
+test('access is checked again after streaming and when the workspace root changes', async t => {
+  const { scope, quote, bind, exec, move, whenRead, revoke, req } =
+    await setup(t)
+  const ref = await quote(scope)
+  await bind(1, ref)
+  move()
+  await assert.rejects(exec('context', { ref }))
+  whenRead(revoke)
+  assert.equal((await req('file/' + scope.drawingId)).status, 403)
+})
+
+test('an open workbench cannot reuse an old state cursor after a principal or root change', async t => {
+  const { state, req, move } = await setup(t)
+  const { revision, scopeId } = await state()
+  assert.ok(scopeId)
+  const cursor = 'a&since=' + revision + '&scopeId=' + scopeId
+  assert.equal((await req('state', undefined, cursor)).status, 204)
+  assert.equal((await req('state', undefined, cursor, 'remote')).status, 403)
+  move()
+  assert.equal((await req('state', undefined, cursor)).status, 403)
+})
+
+test('large evidence pages have a byte budget and report omitted geometry', async t => {
+  const { scope, quote, bind, exec } = await setup(t)
+  const points = Array.from({ length: 64 }, (_, i) => ({
+    x: i,
+    y: i,
+    z: 0,
+    bulge: 0,
+    startWidth: 0,
+    endWidth: 0
+  }))
+  const entities = Array.from({ length: 30 }, (_, i) => ({
+    ...scope.entities[0],
+    type: 'LWPOLYLINE',
+    id: String(i),
+    points,
+    vertices: 100
+  }))
+  entities.push({
+    id: 'missing',
+    type: 'TEXT',
+    layer: '0',
+    text: 'a'.repeat(512),
+    textLength: 600
+  })
+  const ref = await quote({ ...scope, kind: 'whole', entities })
+  await bind(1, ref)
+  let offset = 0
+  const seen = []
+  do {
+    const page = await exec('context', { ref, offset })
+    assert.ok(Buffer.byteLength(JSON.stringify(page.entities)) <= 32768)
+    assert.equal(page.truncated, 31)
+    assert.equal(page.unbounded, 1)
+    seen.push(...page.entities.map(e => e.id))
+    offset = page.nextOffset
+  } while (offset !== undefined)
+  assert.deepEqual(
+    seen,
+    entities.map(e => e.id)
+  )
+})
+
+test('invalid attachment metadata cannot enter the session index', async t => {
+  const { send, state } = await setup(t)
+  for (const attachment of [
+    { name: 'A.dxf', attachmentId: 'path:fake' },
+    { name: 'A.dxf', attachmentId: 'fake', bytes: -1 },
+    { name: 'A\nB.dxf', attachmentId: 'bad' }
+  ])
+    await send([{ type: 'file', attachment }])
+  assert.equal((await state()).drawings.length, 1)
+})
+
+test('a 100000-object snapshot and 200 findings survive Host reload without duplicate delivery', async t => {
+  const { scope, quote, bind, exec, state, restart, req } = await setup(t)
+  const entities = Array.from({ length: 100000 }, (_, i) => ({
+    id: String(i),
+    type: 'LINE',
+    layer: '0',
+    bounds: [i, 0, i + 1, 1],
+    start: { x: i, y: 0, z: 0 },
+    end: { x: i + 1, y: 1, z: 0 }
+  }))
+  const snapshot = { ...scope, kind: 'whole', entities }
+  const ref = await quote(snapshot)
+  await bind(1, ref)
+  const tail = await exec('context', { ref, offset: 99999 })
+  assert.equal(tail.entities[0].id, '99999')
+  assert.deepEqual(tail.bounds, [0, 0, 100000, 1])
+  const items = entities.slice(-200).map(e => ({ ...finding, objectId: e.id }))
+  const publish = () => exec('publish', { ref, items })
+  await assert.rejects(exec('publish', { ref, items: [...items, finding] }))
+  await assert.rejects(
+    exec('publish', {
+      ref,
+      items: [...items.slice(1), { ...finding, objectId: 'missing' }]
+    })
+  )
+  assert.equal((await state()).results.length, 0)
+  const receipt = await publish()
+  assert.equal(receipt.ids.length, 200)
+  const id = receipt.ids[0]
+  const { confirmedAt } = await (await req('confirm', { id })).json()
+  assert.ok(confirmedAt)
+  restart()
+  await assert.rejects(publish())
+  await bind(1, ref)
+  assert.deepEqual(await publish(), receipt)
+  const stored = await state()
+  assert.equal(stored.results.length, 200)
+  assert.equal(stored.results[0].confirmedAt, confirmedAt)
+  assert.deepEqual(stored.results.at(-1).bounds, [99999, 0, 100000, 1])
 })

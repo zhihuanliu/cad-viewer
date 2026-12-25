@@ -13,6 +13,7 @@ import {
   type AcApResult,
   type AcApScope
 } from '../src/model.js'
+import { acuiPreferences } from './preferences.js'
 
 type Point = { x: number; y: number }
 type Mode = 'select' | 'pan' | 'region'
@@ -138,7 +139,7 @@ export async function acuiOpen(
   }
   const save = () => {
     if (view.width && view.height)
-      localStorage.setItem(
+      acuiPreferences.set(
         key,
         JSON.stringify({ view: viewport(), ids: ids(), region })
       )
@@ -151,15 +152,28 @@ export async function acuiOpen(
   }
   window.addEventListener('pagehide', save)
   view.events.viewChanged.addEventListener(dirty)
-  new ResizeObserver(redraw).observe(cad)
-  const restored = JSON.parse(localStorage.getItem(key) ?? 'null')
+  const resize = new ResizeObserver(redraw)
+  resize.observe(cad)
+  let restored
+  try {
+    restored = JSON.parse(acuiPreferences.get(key) ?? 'null')
+  } catch {
+    // Ignore interrupted or obsolete view state.
+  }
   if (restored) {
     if (acapBox(restored.view)) zoom(restored.view)
-    if (acapBox(restored.region)) region = restored.region
-    if (Array.isArray(restored.ids))
+    if (
+      acapBox(restored.region) &&
+      restored.region[0] < restored.region[2] &&
+      restored.region[1] < restored.region[3]
+    )
+      region = restored.region
+    else if (Array.isArray(restored.ids))
       selection.add(
-        restored.ids.filter((id: string) =>
-          db.tables.blockTable.modelSpace.getIdAt(id)
+        restored.ids.filter(
+          (id: unknown) =>
+            typeof id === 'string' &&
+            db.tables.blockTable.modelSpace.getIdAt(id)
         )
       )
   }
@@ -255,6 +269,14 @@ export async function acuiOpen(
   marks.ondblclick = () => view.zoomToFitDrawing()
   redraw()
   return {
+    dispose() {
+      window.removeEventListener('pagehide', save)
+      view.events.viewChanged.removeEventListener(dirty)
+      resize.disconnect()
+      clearTimeout(timer)
+      cancelAnimationFrame(frame)
+      return manager.destroy()
+    },
     ids,
     layers,
     scale,
@@ -299,6 +321,8 @@ export async function acuiOpen(
       const entities: AcApScope['entities'] = []
       let unbounded = 0,
         count = 0
+      let size = 0
+      const encoder = new TextEncoder()
       if (
         kind === 'objects' &&
         selectedObjectIds(selected, db.tables.blockTable, view.modelSpaceBtrId!)
@@ -325,6 +349,12 @@ export async function acuiOpen(
         )
           continue
         entities.push(item)
+        // Stop before building hundreds of MiB of polyline detail in memory.
+        if (entities.length % 256 === 0) {
+          size +=
+            encoder.encode(JSON.stringify(entities.slice(-256))).length - 1
+          if (size > 32 * 1024 * 1024) throw Error('limit')
+        }
         if (entities.length > 100000) throw Error('limit')
       }
       return {

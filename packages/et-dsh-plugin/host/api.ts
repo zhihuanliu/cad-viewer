@@ -5,12 +5,13 @@
  * 任务相关内容按来源会话鉴权,已采用版本与恢复按工作区可见。
  */
 import { createHash } from 'node:crypto'
-import { pipeline } from 'node:stream/promises'
 import { promisify, toUSVString } from 'node:util'
 import { gunzip } from 'node:zlib'
 
 import { authorize, readScopedFile, workspaceOf } from './access.js'
 import { acapReadAttachment, readAttachmentIndex } from './attachments.js'
+import { acapValidDrawingName } from './drawing-name.js'
+import { acapHttpHandler } from './http.js'
 import { acapMaxDrawingBytes, acapMaxSnapshotBytes } from './limits.js'
 import { conflict, invalid, notFound } from './storage.js'
 import type { DshHostContext, FileAttachmentRef, Peer } from './types.js'
@@ -377,50 +378,7 @@ export function registerApiRoutes(
         return errorResponse(error)
       }
     }
-    const handler = async (
-      req: import('node:http').IncomingMessage,
-      res: import('node:http').ServerResponse,
-      peer?: Peer
-    ) => {
-      const controller = new AbortController()
-      const onClose = () => {
-        if (!res.writableFinished) controller.abort()
-      }
-      res.once('close', onClose)
-      try {
-        const request = new Request(
-          new URL(req.url ?? '/', 'http://localhost'),
-          {
-            method: req.method,
-            signal: controller.signal,
-            headers: req.headers as unknown as HeadersInit,
-            ...(req.method === 'POST' ? { body: req, duplex: 'half' } : {})
-          } as RequestInit
-        )
-        const result = await dispatch(request, peer)
-        if (controller.signal.aborted) {
-          await result.body?.cancel()
-          return
-        }
-        res.writeHead(result.status, {
-          ...Object.fromEntries(result.headers),
-          'cache-control': 'no-store'
-        })
-        if (result.body)
-          await pipeline(result.body, res, { signal: controller.signal })
-        else res.end()
-      } catch (error) {
-        if (controller.signal.aborted || res.destroyed) return
-        if (res.headersSent)
-          res.destroy(error instanceof Error ? error : undefined)
-        else {
-          res.writeHead(500, { 'cache-control': 'no-store' })
-          res.end()
-        }
-      } finally {
-        res.off('close', onClose)
-      }
-    }
+    const handler = acapHttpHandler(dispatch)
     ctx.effect(
       () => ctx.webServer.register({ kind, path, handler }),
       'et-dsh-plugin: ' + path
@@ -454,6 +412,25 @@ function apiRoutes(
             return json(200, { drawings })
           }
           const drawingId = decodeURIComponent(segments[2])
+          if (
+            method === 'POST' &&
+            drawingId === 'import' &&
+            segments.length === 3
+          ) {
+            const name = decodeField(payload?.name)
+            if (!acapValidDrawingName(name) || !/[.](dxf|dwg)$/i.test(name))
+              throw invalid('invalid-drawing-name')
+            const bytes = decodeDrawing(payload?.bytes, acapMaxDrawingBytes)
+            const attachmentId =
+              'sha256:' + createHash('sha256').update(bytes).digest('hex')
+            const drawing = await registerDrawing({
+              sessionId: decodeField(payload?.sessionId),
+              name,
+              source: { attachmentId },
+              readBytes: async () => bytes
+            })
+            return json(200, { drawing })
+          }
           if (method === 'POST' && drawingId === 'check-name') {
             const scope = await authorize(
               ctx,
@@ -697,6 +674,8 @@ function apiRoutes(
                 ? ''
                 : drawingNameFromBody(body, source)
               const task = await createTask({
+                checkOverlap: body.checkOverlap === true,
+                signal: request.signal,
                 editScope:
                   body.draftRevision && !body.readOnly
                     ? Array.isArray(body.refs) &&

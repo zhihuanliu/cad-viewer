@@ -21,9 +21,10 @@ import {
 } from '../geometry-info.ts'
 import { validateChangeGroups } from '../host/change-schema.ts'
 import type { AcApQuote } from '../host/quotes.js'
+import { acapReviewBatch } from '../host/review.js'
 import type { AcApEditScope, TaskRefSelection } from '../host/vault.js'
 import { acapCommitProposal, type ChangeGroup } from '../viewer/changes.ts'
-
+import { acapCheckOverlap } from './overlap.ts'
 const {
   bytes,
   refs,
@@ -132,6 +133,7 @@ function measure(e: AcDbEntity) {
   throw Error('unsupported-measurement')
 }
 type Args = {
+  results?: unknown
   rectangles?: Pick<AcApQuote, 'quoteId' | 'number' | 'bboxWcs'>[]
   units?: number
   changes?: ChangeGroup[]
@@ -258,6 +260,25 @@ function select(
   if (!objectIds) recentQuery = { key, result }
   return result
 }
+// The model-space extents are immutable for read-only review turns.
+let reviewBounds: number[][] | undefined
+function touchesGeometry(items: Map<string, AcDbEntity>, b: number[]) {
+  if (!reviewBounds) {
+    const boxes: number[][] = []
+    for (const e of items.values()) {
+      try {
+        const box = acapGeometryBounds(e)
+        if (box) boxes.push(box)
+      } catch (error) {
+        if (!missingBounds(error)) throw error
+      }
+    }
+    reviewBounds = boxes
+  }
+  return reviewBounds.some(
+    box => box[2] >= b[0] && box[0] <= b[2] && box[3] >= b[1] && box[1] <= b[3]
+  )
+}
 let baseline: Awaited<ReturnType<typeof read>> | undefined
 async function calculate(name: string, a: Args) {
   const { doc, items } = (baseline ??= await read())
@@ -269,6 +290,15 @@ async function calculate(name: string, a: Args) {
     if (!e) throw Error('unmapped-object')
     return e
   }
+  if (name === 'check_overlap') return acapCheckOverlap(items)
+  if (name === 'review_publish')
+    return {
+      results: acapReviewBatch(
+        a.results,
+        id => acapGeometryBounds(get(id)),
+        box => touchesGeometry(items, box)
+      )
+    }
   if (name === 'split_bounds') {
     const bounds: Array<[string, number[]]> = []
     for (const [id, entity] of items) {

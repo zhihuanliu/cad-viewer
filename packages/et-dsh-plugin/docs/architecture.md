@@ -1,4 +1,12 @@
-# ET CAD 1.10.0 | Design, integration and operating guide
+# ET CAD 1.11.1 | Design, integration and operating guide
+
+## Drawing workbench
+
+Register one main panel and one sidebar launcher. The selected DSH session supplies the embedded conversation and draft. The viewer keeps its document manager mounted when the mode changes. The standalone review prototype owns a different store and host registration. Importing its entry point would introduce competing routes, tool registrations and document identities. Keep the workbench inside ET and reuse the existing vault, worker, viewer and conversation services.
+
+A review is metadata on one read-only ET snapshot. The built-in worker compares exact 3D endpoints independent of order, or exact center, normal and radius on the same layer. Only top-level model-space lines and circles contribute to coverage. A grouped finding counts once. Groups beyond 500 or larger than 256 objects are counted as omitted. Never infer passes. Skill batches carry at most 50 findings, each with a basis and at least one location. The worker resolves the object extents before committing. Content IDs deduplicate retries. The snapshot holds at most 1000 findings and accepts skill updates up to 2 MiB. A new review starts a fresh snapshot. Previous standalone findings are not imported.
+
+A user-sent `cad-review/v1` reference binds the turn. `et_cad_get_context` returns the version, fingerprint and selected evidence. In a whole-review turn the primary agent can append findings and request focus using `et_cad_review_publish` and `et_cad_review_locate`. Follow-up questions may focus an existing result but cannot publish. A supplied WCS region must intersect a known object extent in the snapshot. Both tools require workspace write access but cannot edit geometry. Dispose or supersede the turn to revoke it. Viewport markers are DOM overlays and never enter export, undo or selection history.
 
 ## What a designer can trust
 

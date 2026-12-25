@@ -127,6 +127,7 @@ export function acuiCreateDrawingPanel(
   }
   /** 将任务绑定到当前聊天，协调独立的审阅窗口与修改预览。 */
   function DrawingPanel({
+    workbench,
     sessionId,
     navigation,
     inputActions,
@@ -1059,6 +1060,68 @@ export function acuiCreateDrawingPanel(
           return
         const message = event.data as CadMessage
         if (!message?.type) return
+        if (message.type === 'cad.import' && message.file instanceof File) {
+          const file = message.file
+          if (file.size > acapMaxDrawingBytes) {
+            setStatus('drawingTooLarge')
+            return
+          }
+          workspaceRead.current?.abort()
+          const controller = new AbortController()
+          workspaceRead.current = controller
+          setStatus('opening')
+          try {
+            const bytes = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () => resolve(String(reader.result).split(',')[1])
+              reader.onerror = reader.onabort = () => reject(reader.error)
+              controller.signal.addEventListener(
+                'abort',
+                () => reader.abort(),
+                { once: true }
+              )
+              reader.readAsDataURL(file)
+            })
+            const { drawing } = await apiRequest(
+              routeRoot + '/drawings/import',
+              {
+                method: 'POST',
+                body: { sessionId, name: file.name, bytes },
+                signal: controller.signal
+              }
+            )
+            if (controller.signal.aborted) return
+            void loadDrawings()
+            await openVersionFile(drawing.drawingId, 1, drawing.name)
+          } catch {
+            if (!controller.signal.aborted) setStatus('openFailed')
+          }
+          return
+        }
+        if (message.type === 'cad.review-quote') {
+          const label = message.summary
+          const ok = !!(
+            label &&
+            message.attachmentId &&
+            message.attachmentId === currentSource.current?.attachmentId &&
+            message.taskId &&
+            message.fingerprint &&
+            inputActions?.insertQuote(
+              JSON.stringify({
+                type: 'cad-review/v1',
+                taskId: message.taskId,
+                fingerprint: message.fingerprint,
+                resultId: message.resultId
+              }),
+              { label, title: label, body: label }
+            )
+          )
+          frame.current?.contentWindow?.postMessage(
+            { type: 'cad.review-added', ok },
+            origin
+          )
+          return
+        }
         if (
           message?.type === 'cad.quote-task' &&
           message.attachmentId &&
@@ -2007,7 +2070,7 @@ export function acuiCreateDrawingPanel(
       hasCandidates || taskStatus ? taskCardNode : null,
       h('iframe', {
         ref: frame,
-        src: `${routeRoot}/viewer/?session=${encodeURIComponent(sessionId)}`,
+        src: `${routeRoot}/viewer/?session=${encodeURIComponent(sessionId)}${workbench ? '&workbench=1' : ''}`,
         title: t('title'),
         allowFullScreen: true,
         style: {

@@ -43,6 +43,9 @@ export interface AttachmentItem extends Drawing {
 
 /** 查看器 iframe 发回的上下文状态。 */
 export interface CadMessage {
+  resultId?: string
+  summary?: string
+  file?: File
   task?: TaskRecord
   quoteId?: string
   readOnly?: boolean
@@ -126,6 +129,7 @@ export interface InputActions {
 }
 
 export interface PanelProps {
+  workbench?: boolean
   sessionId: string
   navigation: PanelNavigation
   quoteDraft?: string

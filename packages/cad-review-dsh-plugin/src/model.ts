@@ -10,6 +10,10 @@ export interface AcApEvidence {
   type: string
   layer: string
   bounds?: number[]
+  text?: string
+  textLength?: number
+  vertices?: number
+  points?: unknown[]
 }
 export interface AcApScope {
   drawingId: string
@@ -39,6 +43,10 @@ export interface AcApState {
   results: AcApResult[]
   focus?: { id: string; drawingId: string; bounds: AcApBox; objectId?: string }
   revision: number
+}
+/** Opaque binding of the open workbench to the authorized Host scope. */
+export interface AcApReviewView extends AcApState {
+  scopeId: string
 }
 /** Ensure serialized geometry can be projected without reversing axes. */
 export function acapBox(value: unknown): value is AcApBox {

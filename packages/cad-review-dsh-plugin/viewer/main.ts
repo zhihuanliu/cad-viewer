@@ -5,8 +5,9 @@ import {
   acuiLocale,
   acuiReviewMessages
 } from '../src/messages.js'
-import type { AcApResult, AcApState } from '../src/model.js'
+import type { AcApResult, AcApReviewView } from '../src/model.js'
 import { acuiOpen } from './canvas.js'
+import { acuiPreferences } from './preferences.js'
 
 const params = new URLSearchParams(location.search)
 const session = params.get('session') ?? ''
@@ -21,18 +22,23 @@ const list = $('list'),
   drawer = $('drawer'),
   nav = document.querySelector('nav')!
 const key = 'cad-review:current:' + session
-let current = localStorage.getItem(key)
+let current = params.get('drawing') ?? acuiPreferences.get(key)
+let denied = false
+let retryDelay = 1500
 let cad: Awaited<ReturnType<typeof acuiOpen>> | undefined
-let state: AcApState | undefined
+let state: AcApReviewView | undefined
+let scopeId: string | undefined
 let results: AcApResult[] = []
 let notice: number
 function message(text: string, permanent = false) {
+  if (denied) return
   clearTimeout(notice)
   $('message').textContent = text
   if (!permanent)
     notice = window.setTimeout(() => $('message').replaceChildren(), 3600)
 }
 function fail(err: unknown) {
+  if (denied) return
   console.error(err)
   message(err instanceof Error && err.message === 'limit' ? t.limit : t.error)
 }
@@ -58,26 +64,43 @@ function button(id: AcUiLabel, action: () => unknown, icon?: string) {
   }
   return b
 }
+function revoke() {
+  if (denied) return
+  denied = true
+  clearTimeout(notice)
+  delete document.body.dataset.ready
+  void cad?.dispose().catch(console.error)
+  state = undefined
+  cad = undefined
+  results = []
+  drawer.replaceChildren()
+  drawing.replaceChildren()
+  list.replaceChildren()
+  document.body.replaceChildren(element('p', t.error))
+}
+function checked(response: Response) {
+  if (response.status === 403 || response.status === 401) {
+    revoke()
+  }
+  if (denied || !response.ok)
+    throw Error(response.status === 413 ? 'limit' : 'request')
+  return response
+}
 async function request(route: string, body?: unknown, since?: number) {
+  if (denied) throw Error('forbidden')
   const url = new URL('../api/' + route, location.href)
   url.searchParams.set('session', session)
+  if (scopeId) url.searchParams.set('scopeId', scopeId)
   if (since !== undefined) url.searchParams.set('since', String(since))
-  const response = await fetch(
-    url,
-    body
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        }
-      : {}
-  )
-  if (response.status === 403) {
-    document.body.replaceChildren(element('p', t.error))
-    throw Error('forbidden')
+  const init: RequestInit = {}
+  if (route === 'state') init.signal = AbortSignal.timeout(15000)
+  if (body) {
+    init.method = 'POST'
+    init.headers = { 'Content-Type': 'application/json' }
+    init.body = JSON.stringify(body)
+    if (new Blob([init.body]).size > 32 * 1024 * 1024) throw Error('limit')
   }
-  if (!response.ok) throw Error(response.status === 413 ? 'limit' : 'request')
-  return response
+  return checked(await fetch(url, init))
 }
 function panel(title: string) {
   drawer.hidden = false
@@ -114,6 +137,7 @@ function send(
   item?: AcApResult,
   intent?: 'ask' | 'review'
 ) {
+  if (denied) return
   window.parent.postMessage(
     {
       type: 'review-quote',
@@ -190,9 +214,9 @@ function render() {
   if (!state || !current || !cad) return
   const items = state.results.filter(r => r.drawingId === current)
   const seenKey = key + ':seen:' + current
-  if (items.length > Number(localStorage.getItem(seenKey) ?? 0))
+  if (items.length > Number(acuiPreferences.get(seenKey) ?? 0))
     list.hidden = false
-  localStorage.setItem(seenKey, String(items.length))
+  acuiPreferences.set(seenKey, String(items.length))
   results = items
   cad.show(items)
   $('toggle').textContent = t.results + ' · ' + items.length
@@ -214,8 +238,10 @@ function render() {
 }
 function switchDrawing(id: string) {
   cad?.save()
-  localStorage.setItem(key, id)
-  location.reload()
+  acuiPreferences.set(key, id)
+  const url = new URL(location.href)
+  url.searchParams.set('drawing', id)
+  location.replace(url)
 }
 const picker = document.createElement('input')
 picker.type = 'file'
@@ -235,12 +261,13 @@ picker.onchange = async () => {
     message(t.loading, true)
     const url = new URL('../api/import', location.href)
     url.search = new URLSearchParams({ session, name: file.name }).toString()
+    if (scopeId) url.searchParams.set('scopeId', scopeId)
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: file
     })
-    if (!res.ok) throw Error(res.status === 413 ? 'limit' : 'import')
+    checked(res)
     const { id } = await res.json()
     switchDrawing(id)
   } catch (error) {
@@ -303,13 +330,24 @@ nav.append(
 )
 $('scale').title = t.units
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && !document.fullscreenElement) $('clear').click()
+  if (!denied && e.key === 'Escape' && !document.fullscreenElement)
+    $('clear').click()
 })
 async function poll() {
+  if (denied) return
+  let readingState = true
   try {
     const res = await request('state', undefined, state?.revision)
-    if (res.status !== 204) {
-      const next: AcApState = await res.json()
+    const next: AcApReviewView | undefined =
+      res.status === 204 ? undefined : await res.json()
+    if (denied) return
+    readingState = false
+    if (retryDelay > 1500) {
+      retryDelay = 1500
+      message(state && !state.drawings.length ? t.guide : '', true)
+    }
+    if (next) {
+      scopeId = next.scopeId
       const last = next.drawings.at(-1)
       if (!last) {
         state = next
@@ -317,18 +355,21 @@ async function poll() {
         window.setTimeout(poll, 1500)
         return
       }
-      if (cad && last.id !== state?.drawings.at(-1)?.id) {
-        switchDrawing(last.id)
-        return
-      }
       const latestKey = key + ':latest'
       const file =
-        (!cad && localStorage.getItem(latestKey) !== last.id
+        (!cad &&
+        !params.has('drawing') &&
+        acuiPreferences.get(latestKey) !== last.id
           ? last
           : next.drawings.find(d => d.id === current)) ?? last
-      localStorage.setItem(latestKey, last.id)
+      if (cad && file.id !== current) {
+        switchDrawing(file.id)
+        return
+      }
+      if (cad && last.id !== state?.drawings.at(-1)?.id) message(t.available)
+      acuiPreferences.set(latestKey, last.id)
       current = file.id
-      localStorage.setItem(key, current)
+      acuiPreferences.set(key, current)
       drawing.replaceChildren(
         ...next.drawings.map(
           d =>
@@ -343,7 +384,7 @@ async function poll() {
       if (!cad) {
         message(t.loading, true)
         const bytes = await (await request('file/' + current)).arrayBuffer()
-        cad = await acuiOpen(
+        const opened = await acuiOpen(
           file.name,
           bytes,
           key + ':' + current,
@@ -351,18 +392,23 @@ async function poll() {
           change,
           inspect
         )
+        if (denied) {
+          await opened.dispose()
+          return
+        }
+        cad = opened
         change()
         message('')
       }
       const focus = next.focus
       if (
         focus &&
-        focus.id !== localStorage.getItem(key + ':focus:' + current) &&
+        focus.id !== acuiPreferences.get(key + ':focus:' + current) &&
         focus.drawingId === current
       ) {
         cad.locate(focus.bounds)
         document.body.dataset.focus = focus.id
-        localStorage.setItem(key + ':focus:' + current, focus.id)
+        acuiPreferences.set(key + ':focus:' + current, focus.id)
       }
       state = next
       render()
@@ -370,6 +416,13 @@ async function poll() {
       document.body.dataset.format = file.name.slice(-3).toLowerCase()
     }
   } catch (e) {
+    if (denied) return
+    if (readingState) {
+      message(t.reconnecting, true)
+      retryDelay = Math.min(retryDelay * 2, 30000)
+      window.setTimeout(poll, retryDelay)
+      return
+    }
     console.error(e)
     message(t.error, true)
     $('message').append(button('retry', () => location.reload()))

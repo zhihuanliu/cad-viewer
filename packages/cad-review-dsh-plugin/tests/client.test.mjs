@@ -93,6 +93,10 @@ test('left navigation and main workbench preserve the active session and quote o
   state = current('other')
   listener(event)
   assert.equal(quote, undefined)
+  state = { byId: { ...current('S').byId, ...current('other').byId } }
+  listener(event)
+  assert.equal(quote, undefined)
+  assert.ok(!render().children.some(c => c?.tag === 'iframe'))
   state = current('S')
   listener(event)
   assert.deepEqual(JSON.parse(quote.text), {

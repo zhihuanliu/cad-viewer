@@ -37,7 +37,13 @@ import {
 
 type Task = Awaited<ReturnType<typeof getTask>>
 type Body = Record<string, unknown>
+import type { AcApReviewResult } from './review.js'
+interface ReviewRef {
+  fingerprint: string
+  resultId?: string
+}
 interface Turn {
+  review?: ReviewRef
   quotes?: ReturnType<typeof acapQuotes>
   scope?: AcApEditScope
   binding?: string
@@ -73,8 +79,16 @@ const units = {
     'INSUNITS code returned by get_context. Coordinates in drawing units.'
 }
 const tools: Record<string, [string, Body]> = {
+  review_publish: [
+    'Append up to 50 evidence-backed findings to this cad-review/v1 snapshot. Each requires name, type, conclusion (difference, consistent or unknown), description, basis, and objectIds or bboxWcs. Optional actual and expected strings. Do not infer passes from coverage.',
+    { results: { type: 'array', required: true, items: { type: 'json' } } }
+  ],
+  review_locate: [
+    'Focus a published result on this cad-review/v1 drawing using its resultId.',
+    { resultId: { type: 'string', required: true } }
+  ],
   get_context: [
-    'Read the current CAD task, targets, WCS drawing units, layers and protections. Use the taskId from cad-context/v1 or cad-task/v1. Pass nextOffset as offset until absent, combining refs, rectangles, locked and layers across pages before planning any edits. For explicit edits validate then propose_changes if canPropose is true.',
+    'Read the current CAD task, targets, WCS drawing units, layers and protections. Use the taskId from cad-review/v1, cad-context/v1 or cad-task/v1. Pass nextOffset as offset until absent, combining refs, rectangles, locked and layers across pages before planning any edits. For explicit edits validate then propose_changes if canPropose is true.',
     { offset: { type: 'integer' } }
   ],
   query: [
@@ -161,6 +175,7 @@ async function head(drawing: string, version: number, session: string) {
   return record?.version === version ? record : undefined
 }
 function references(content: unknown) {
+  const reviews: (ReviewRef & { taskId: string })[] = []
   const ids = new Set<string>(),
     reads = new Set<string>()
   if (Array.isArray(content))
@@ -170,6 +185,7 @@ function references(content: unknown) {
         try {
           const ref = JSON.parse(line.replace(/^> /, ''))
           if (/^t-[a-f0-9]{12}$/.test(ref?.taskId)) {
+            if (ref.type === 'cad-review/v1') reviews.push(ref)
             if (ref.type === 'cad-task/v1') ids.add(ref.taskId)
             if (ref.type === 'cad-context/v1') reads.add(ref.taskId)
           }
@@ -178,7 +194,17 @@ function references(content: unknown) {
         }
       }
     }
+  if (reviews.length) {
+    const review = reviews[0]
+    return {
+      ids:
+        reviews.length === 1 && !ids.size && !reads.size ? [review.taskId] : [],
+      review,
+      readOnly: true
+    }
+  }
   return {
+    review: undefined,
     ids: ids.size && reads.size ? [] : [...ids, ...reads],
     readOnly: !ids.size
   }
@@ -263,6 +289,65 @@ export class AcApTurns {
           const workspace = await this.verifyAccess(t)
           if (child && (await workspaceOf(ctx, session.id)) !== t.workspace)
             throw forbidden()
+          if (
+            t.review &&
+            ['split', 'validate', 'propose_changes'].includes(name)
+          )
+            throw forbidden()
+          if (name === 'review_publish' || name === 'review_locate') {
+            const ref = t.review
+            if (!ref || child || (ref.resultId && name === 'review_publish'))
+              throw forbidden()
+            await this.verifyAccess(t, true)
+            const rows =
+              name === 'review_publish'
+                ? ((await t.worker!.run(name, args, signal)).results as Omit<
+                    AcApReviewResult,
+                    'id'
+                  >[])
+                : undefined
+            return inWorkspace(workspace, () =>
+              acapMutateTask(t.taskId!, async task => {
+                await this.verifyAccess(t, true)
+                signal.throwIfAborted()
+                const review = task.review
+                if (
+                  !review ||
+                  !task.readOnly ||
+                  task.sessionId !== session.id ||
+                  task.snapshotHash !== ref.fingerprint
+                )
+                  throw forbidden()
+                if (!rows) {
+                  const result = review.results.find(
+                    r => r.id === args.resultId
+                  )
+                  if (!result) throw forbidden()
+                  review.focus = {
+                    resultId: result.id,
+                    revision: (review.focus?.revision ?? 0) + 1
+                  }
+                  return { resultId: result.id }
+                }
+                // Content-addressed within this snapshot so a retried batch cannot duplicate results.
+                const ids = rows.map(
+                  r => 's' + sha256Hex(JSON.stringify(r)).slice(0, 24)
+                )
+                const seen = new Set(review.results.map(r => r.id))
+                rows.forEach((row, i) => {
+                  if (seen.has(ids[i])) return
+                  review.results.push({ ...row, id: ids[i] })
+                  seen.add(ids[i])
+                })
+                if (
+                  review.results.length > 1000 ||
+                  Buffer.byteLength(JSON.stringify(review)) > 2 * 1024 * 1024
+                )
+                  throw conflict('review-limit')
+                return { ids }
+              })
+            )
+          }
           if (name === 'split') {
             if (child) throw forbidden()
             const plan = acapSplitPlan(args, t.quotes ?? [])
@@ -416,6 +501,23 @@ export class AcApTurns {
                 drawingId: task.drawingId,
                 baselineVersion: task.baselineVersion,
                 fingerprint: task.snapshotHash,
+                ...(t.review && task.review
+                  ? {
+                      review: {
+                        checked: task.review.checked,
+                        total: task.review.total,
+                        omitted: task.review.omitted,
+                        count: task.review.results.length,
+                        ...(t.review.resultId
+                          ? {
+                              selected: task.review.results.find(
+                                r => r.id === t.review!.resultId
+                              )
+                            }
+                          : {})
+                      }
+                    }
+                  : {}),
                 canPropose:
                   !child &&
                   !task.readOnly &&
@@ -453,9 +555,10 @@ export class AcApTurns {
         event.data?.source?.kind === 'user' &&
         !previous.ready
       ) {
-        const { ids, readOnly } = references(event.data.content)
+        const { ids, readOnly, review } = references(event.data.content)
         if (ids.length !== 1) return
         previous.taskId = ids[0]
+        previous.review = review
         if (readOnly && Array.isArray(event.data.content)) {
           previous.quotes = event.data.content.flatMap(block =>
             block?.type === 'text' && typeof block.text === 'string'
@@ -508,6 +611,15 @@ export class AcApTurns {
         if (task.readOnly && !t.readOnly) throw forbidden()
         if (!t.readOnly) this.free(task.drawingId)
         const current = await this.check(task.taskId, t.session.id)
+        if (
+          t.review &&
+          (!current.readOnly ||
+            !current.review ||
+            t.review.fingerprint !== current.snapshotHash ||
+            (t.review.resultId !== undefined &&
+              !current.review.results.some(r => r.id === t.review!.resultId)))
+        )
+          throw forbidden()
         const targets = (current.refs ?? [])
           .filter(r => r.purpose === 'target')
           .map(r => r.selection)

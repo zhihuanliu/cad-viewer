@@ -2,6 +2,35 @@ import type { AcApLocale } from '@mlightcad/cad-simple-viewer'
 /** Messages for the document bar, draft controls and canvas selection. */
 export const acuiViewerMessages = {
   zh: {
+    review: {
+      design: '看图设计',
+      review: '图纸审核',
+      open: '导入图纸',
+      start: '发起审核',
+      running: '审核中…',
+      blocked: '请先打开完整图纸，保存修改并进入模型空间',
+      checked: '已检查直线与圆 / 模型图元',
+      difference: '差异',
+      consistent: '一致',
+      unknown: '无法判断',
+      all: '全部',
+      search: '搜索结果、依据或对象编号',
+      basis: '审核依据',
+      actual: '实际值',
+      expected: '期望值',
+      ask: '追问此项',
+      skill: '引用到对话进行专业审核',
+      markers: '显示标记',
+      empty: '未发现重合组，其他检查尚未执行',
+      idle: '发起审核将检查同图层完全重合的直线和圆。专业审核可在对话中指定。',
+      error: '操作未完成，请检查图纸、权限或草稿后重试。',
+      added: '已加入对话草稿',
+      omitted: '超出显示限制的重合组',
+      overlap: '完全重合',
+      layer: '图层',
+      previous: '上一项',
+      next: '下一项'
+    },
     manual: {
       incomplete: '部分图元未能读取或显示，请对照原图核实后再操作。',
       editLatest: '编辑最新版',
@@ -88,6 +117,35 @@ export const acuiViewerMessages = {
     }
   },
   en: {
+    review: {
+      design: 'View & design',
+      review: 'Drawing review',
+      open: 'Import drawing',
+      start: 'Start review',
+      running: 'Checking…',
+      blocked: 'Open a complete drawing, save edits and switch to model space',
+      checked: 'Lines and circles checked / model entities',
+      difference: 'Difference',
+      consistent: 'Consistent',
+      unknown: 'Inconclusive',
+      all: 'All',
+      search: 'Search findings, evidence or IDs',
+      basis: 'Evidence',
+      actual: 'Actual',
+      expected: 'Expected',
+      ask: 'Ask about this',
+      skill: 'Quote for specialist review',
+      markers: 'Show markers',
+      empty: 'No overlap groups found. Other checks have not run.',
+      idle: 'Start a review to check for identical lines and circles on the same layer. Request specialist checks in chat.',
+      error: 'Check the drawing, permissions or draft and retry.',
+      added: 'Added to draft',
+      omitted: 'Overlap groups beyond the display limit',
+      overlap: 'Exact overlap',
+      layer: 'Layer',
+      previous: 'Previous finding',
+      next: 'Next finding'
+    },
     manual: {
       incomplete:
         'Some objects could not be read or displayed. Check the original drawing before proceeding.',
@@ -180,6 +238,35 @@ export const acuiViewerMessages = {
     }
   },
   ja: {
+    review: {
+      design: '閲覧と設計',
+      review: '図面審査',
+      open: '図面を読み込む',
+      start: '審査を開始',
+      running: '審査中…',
+      blocked: '完全な図面を開き、変更を保存してモデル空間に切り替えてください',
+      checked: '検査した線分と円 / モデル図形',
+      difference: '相違',
+      consistent: '一致',
+      unknown: '判定不能',
+      all: 'すべて',
+      search: '結果、根拠、図形番号を検索',
+      basis: '審査根拠',
+      actual: '実測値',
+      expected: '期待値',
+      ask: 'この項目について質問',
+      skill: '引用して専門審査を依頼',
+      markers: 'マーカーを表示',
+      empty: '重複は見つかりません。他の検査は未実施です',
+      idle: '同じ画層で完全に重なる線分と円を検査します。専門審査は会話で依頼できます。',
+      error: '図面、権限、下書きを確認して再試行してください。',
+      added: '下書きに追加しました',
+      omitted: '表示上限を超えた重複グループ',
+      overlap: '完全な重複',
+      layer: '画層',
+      previous: '前の項目',
+      next: '次の項目'
+    },
     manual: {
       incomplete:
         '一部の図形を読み込めないか、表示できません。作業を続ける前に元の図面を確認してください。',
@@ -270,6 +357,36 @@ export const acuiViewerMessages = {
     }
   },
   ko: {
+    review: {
+      design: '보기 및 설계',
+      review: '도면 검토',
+      open: '도면 가져오기',
+      start: '검토 시작',
+      running: '검토 중…',
+      blocked:
+        '전체 도면을 열고 변경 사항을 저장한 다음 모형 공간으로 전환하세요',
+      checked: '검사한 선과 원 / 모형 객체',
+      difference: '차이',
+      consistent: '일치',
+      unknown: '판단 불가',
+      all: '전체',
+      search: '결과, 근거 또는 객체 번호 검색',
+      basis: '검토 근거',
+      actual: '실제 값',
+      expected: '기대 값',
+      ask: '이 항목에 대해 질문',
+      skill: '전문 검토를 위해 인용',
+      markers: '표시기 보기',
+      empty: '중복 그룹이 없습니다. 다른 검사는 실행하지 않았습니다.',
+      idle: '같은 도면층의 완전히 겹치는 선과 원을 검사합니다. 전문 검토는 대화에서 요청하세요.',
+      error: '도면, 권한 또는 초안을 확인하고 다시 시도하세요.',
+      added: '초안에 추가됨',
+      omitted: '표시 제한을 초과한 중복 그룹',
+      overlap: '완전 중복',
+      layer: '도면층',
+      previous: '이전 항목',
+      next: '다음 항목'
+    },
     manual: {
       incomplete:
         '일부 객체를 읽거나 표시할 수 없습니다. 작업을 계속하기 전에 원본 도면을 확인하세요.',
@@ -360,6 +477,36 @@ export const acuiViewerMessages = {
     }
   },
   tr: {
+    review: {
+      design: 'Görüntüle ve tasarla',
+      review: 'Çizim incelemesi',
+      open: 'Çizimi içe aktar',
+      start: 'İncelemeyi başlat',
+      running: 'İnceleniyor…',
+      blocked:
+        'Tam çizimi açın, değişiklikleri kaydedin ve model alanına geçin',
+      checked: 'Denetlenen çizgi ve çemberler / model nesneleri',
+      difference: 'Fark',
+      consistent: 'Tutarlı',
+      unknown: 'Belirsiz',
+      all: 'Tümü',
+      search: 'Sonuç, dayanak veya kimlik ara',
+      basis: 'Dayanak',
+      actual: 'Gerçek',
+      expected: 'Beklenen',
+      ask: 'Bu sonucu sor',
+      skill: 'Uzman incelemesi için alıntıla',
+      markers: 'İşaretleri göster',
+      empty: 'Çakışma grubu bulunamadı. Diğer kontroller yapılmadı.',
+      idle: 'Aynı katmandaki tam çakışan çizgi ve çemberleri denetleyin. Uzman incelemesini sohbetten isteyin.',
+      error: 'Çizimi, izinleri veya taslağı kontrol edip tekrar deneyin.',
+      added: 'Taslağa eklendi',
+      omitted: 'Görüntüleme sınırını aşan çakışma grupları',
+      overlap: 'Tam çakışma',
+      layer: 'Katman',
+      previous: 'Önceki sonuç',
+      next: 'Sonraki sonuç'
+    },
     manual: {
       incomplete:
         'Bazı nesneler okunamadı veya görüntülenemedi. Devam etmeden önce özgün çizimi kontrol edin.',
@@ -450,6 +597,36 @@ export const acuiViewerMessages = {
     }
   },
   cs: {
+    review: {
+      design: 'Prohlížení a návrh',
+      review: 'Kontrola výkresu',
+      open: 'Importovat výkres',
+      start: 'Spustit kontrolu',
+      running: 'Probíhá kontrola…',
+      blocked:
+        'Otevřete úplný výkres, uložte změny a přejděte do modelového prostoru',
+      checked: 'Zkontrolované úsečky a kružnice / objekty modelu',
+      difference: 'Rozdíl',
+      consistent: 'Shoda',
+      unknown: 'Nelze určit',
+      all: 'Vše',
+      search: 'Hledat výsledky, podklady nebo ID',
+      basis: 'Podklad',
+      actual: 'Skutečnost',
+      expected: 'Očekávání',
+      ask: 'Zeptat se na položku',
+      skill: 'Citovat pro odbornou kontrolu',
+      markers: 'Zobrazit značky',
+      empty: 'Žádné shodné skupiny. Další kontroly nebyly spuštěny.',
+      idle: 'Kontrola vyhledá přesně se překrývající úsečky a kružnice ve stejné hladině. O odbornou kontrolu požádejte v chatu.',
+      error: 'Zkontrolujte výkres, oprávnění nebo koncept a zkuste to znovu.',
+      added: 'Přidáno do konceptu',
+      omitted: 'Skupiny překryvů nad limitem zobrazení',
+      overlap: 'Přesný překryv',
+      layer: 'Hladina',
+      previous: 'Předchozí výsledek',
+      next: 'Další výsledek'
+    },
     manual: {
       incomplete:
         'Některé objekty se nepodařilo načíst nebo zobrazit. Než budete pokračovat, zkontrolujte původní výkres.',
@@ -540,6 +717,35 @@ export const acuiViewerMessages = {
     }
   },
   ar: {
+    review: {
+      design: 'العرض والتصميم',
+      review: 'مراجعة الرسم',
+      open: 'استيراد رسم',
+      start: 'بدء المراجعة',
+      running: 'جارٍ الفحص…',
+      blocked: 'افتح رسماً كاملاً واحفظ التغييرات وانتقل إلى مساحة النموذج',
+      checked: 'الخطوط والدوائر المفحوصة / عناصر النموذج',
+      difference: 'اختلاف',
+      consistent: 'متطابق',
+      unknown: 'غير محسوم',
+      all: 'الكل',
+      search: 'بحث في النتائج والأدلة والمعرّفات',
+      basis: 'دليل المراجعة',
+      actual: 'الفعلي',
+      expected: 'المتوقع',
+      ask: 'اسأل عن هذه النتيجة',
+      skill: 'اقتباس لمراجعة متخصصة',
+      markers: 'إظهار العلامات',
+      empty: 'لم يُعثر على مجموعات متداخلة. لم تُنفذ الفحوص الأخرى.',
+      idle: 'يفحص الخطوط والدوائر المتطابقة في الطبقة نفسها. اطلب مراجعة متخصصة في المحادثة.',
+      error: 'تحقق من الرسم أو الأذونات أو المسودة وأعد المحاولة.',
+      added: 'أُضيف إلى المسودة',
+      omitted: 'مجموعات التداخل التي تجاوزت حد العرض',
+      overlap: 'تطابق تام',
+      layer: 'الطبقة',
+      previous: 'النتيجة السابقة',
+      next: 'النتيجة التالية'
+    },
     manual: {
       incomplete:
         'تعذّرت قراءة بعض العناصر أو عرضها. راجع الرسم الأصلي قبل المتابعة.',

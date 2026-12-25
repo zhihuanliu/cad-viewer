@@ -321,7 +321,8 @@ export class ManualEditor {
       const id = this.ids.get(doc)
       const source = id && this.sources.get(id)
       if (!id || !source) return
-      const current = () => !s.draft && this.manager.curDocument === doc && this.ids.get(doc) === id
+      const current = () =>
+        !s.draft && this.manager.curDocument === doc && this.ids.get(doc) === id
       try {
         const data = await (
           await request('../drawings/source-state', {
@@ -350,7 +351,9 @@ export class ManualEditor {
       d.drawingId === drawingId &&
       d.version === version &&
       s.snapshotId === rev &&
-      !s.confirming && !this.syncing && !this.recovering
+      !s.confirming &&
+      !this.syncing &&
+      !this.recovering
     try {
       const data = await (
         await request(
@@ -647,10 +650,11 @@ export class ManualEditor {
     }
     return { drawingId: v.drawingId, version }
   }
-  async conversationSnapshot() {
+  async conversationSnapshot(checkOverlap = false) {
     const doc = this.manager.curDocument,
       key = this.quoteKey()
     if (
+      !checkOverlap &&
       this.quote.cache?.doc === doc &&
       this.quote.cache.key === key &&
       (this.quote.cache.readOnly || (!this.blocked && !this.behind))
@@ -673,6 +677,7 @@ export class ManualEditor {
         drawingId,
         baselineVersion: version,
         readOnly: true,
+        checkOverlap,
         snapshotId,
         draftRevision: snapshotId,
         ...(await snapshotPayload(bytes)),
@@ -682,7 +687,7 @@ export class ManualEditor {
     if (doc !== this.manager.curDocument || key !== this.quoteKey())
       throw Error(t('stale'))
     if (!this.state.draft) this.state.version = version
-    return (this.quote.cache = {
+    const snapshot = {
       readOnly: true,
       doc,
       key,
@@ -690,7 +695,10 @@ export class ManualEditor {
       fingerprint,
       drawingId,
       version
-    })
+    }
+    // Inspection must not replace the editable quote cached for design mode.
+    if (!checkOverlap) this.quote.cache = snapshot
+    return snapshot
   }
   async readReference(selection: unknown) {
     this.quote.cache = undefined

@@ -6,6 +6,15 @@ import { acuiBindLegacyQuotes } from './client/quote-events.js'
 import type { InputActions, Navigation, ReactLike } from './client/types.js'
 import { acapMaxDrawingBytes } from './host/limits.js'
 import { acapDraftText, acapQuotes } from './host/quotes.js'
+interface Sessions {
+  byId: Record<string, { id: string; retainedBy?: { mainView?: number } }>
+}
+function currentSession(state: Sessions) {
+  const active = Object.values(state.byId).filter(
+    s => (s.retainedBy?.mainView ?? 0) > 0
+  )
+  return active.length === 1 ? active[0].id : undefined
+}
 interface DshModuleLoader {
   load(entry: {
     id: string
@@ -31,8 +40,9 @@ interface DshModuleLoader {
       inject: {
         slots: { required: true },
         locale: { required: true },
-        sidebarRightTabs: { required: true },
-        sidebarRight: { required: true },
+        layout: { required: false },
+        sidebarRightTabs: { required: false },
+        sidebarRight: { required: false },
         sessions: { required: false },
         conversation: { required: false },
         remote: { required: false },
@@ -56,12 +66,24 @@ interface DshModuleLoader {
             navigation: { params: Record<string, string> }
           ) => void
         }
+        layout?: { selectPanel(key: string | null): void }
         sessions?: {
+          list: { getSnapshot(): Sessions }
           binding: (
             id: string
-          ) => { session: { cancel: () => Promise<unknown> } } | undefined
+          ) =>
+            | { ctx: unknown; session: { cancel: () => Promise<unknown> } }
+            | undefined
         }
         conversation?: {
+          input: {
+            for(ctx: unknown): InputActions & {
+              state: {
+                getSnapshot(): unknown
+                subscribe(fn: () => void): () => void
+              }
+            }
+          }
           resolveDraftAttachments?: (ids: string[]) => Array<{
             id: string
             kind?: string
@@ -92,7 +114,13 @@ interface DshModuleLoader {
         slots: {
           inject: (name: string, register: () => unknown) => unknown
           register: (
-            entry: { name: string; key?: string; id?: string },
+            entry: {
+              name: string
+              key?: string
+              id?: string
+              order?: number
+              label?: () => string
+            },
             component?: unknown
           ) => unknown
         }
@@ -223,6 +251,7 @@ interface DshModuleLoader {
           return props.sessionId
             ? h(DrawingPanel, {
                 key: props.sessionId,
+                workbench: !!ctx.layout,
                 sessionId: props.sessionId,
                 navigation: {
                   ...tab.navigation,
@@ -239,6 +268,173 @@ interface DshModuleLoader {
               })
             : null
         }
+        if (ctx.layout) {
+          const panel = 'et-workbench'
+          function Icon() {
+            return h(
+              'svg',
+              {
+                width: 18,
+                height: 18,
+                viewBox: '0 0 24 24',
+                fill: 'none',
+                stroke: 'currentColor',
+                strokeWidth: 1.7,
+                'aria-hidden': true
+              },
+              h('path', { d: 'M20 11V3H3v17h8M3 11h8V3m2 14 3 3 6-7' })
+            )
+          }
+          function Views({
+            renderSlot
+          }: {
+            renderSlot: (key: string, input: object) => unknown
+          }) {
+            return renderSlot('conversation.session', { view: 'chat' })
+          }
+          function Canvas({ sessionId }: { sessionId: string }) {
+            const binding = ctx.sessions?.binding(sessionId)
+            const input = binding && ctx.conversation?.input.for(binding.ctx)
+            const [value, setValue] = react.useState(input?.state.getSnapshot())
+            useEffect(() => {
+              if (!input) return
+              const refresh = () => setValue(input.state.getSnapshot())
+              const unsubscribe = input.state.subscribe(refresh)
+              refresh()
+              return unsubscribe
+            }, [input])
+            const draft = acapDraftText(
+              value as Parameters<typeof acapDraftText>[0]
+            )
+            useEffect(
+              () => acuiBindLegacyQuotes(sessionId, () => draft),
+              [sessionId, draft]
+            )
+            const actions = useRef<InputActions>({ insertQuote: () => false })
+            actions.current.insertQuote = (text, summary) => {
+              if (
+                !input ||
+                !binding ||
+                !ctx.sessions ||
+                ctx.sessions.binding(sessionId) !== binding ||
+                currentSession(ctx.sessions.list.getSnapshot()) !== sessionId
+              )
+                return false
+              const current = input.state.getSnapshot() as {
+                draft?: string
+                quotes?: { text: string }[]
+              }
+              const raw = [
+                current.draft,
+                ...(current.quotes ?? []).map(q => q.text)
+              ].join('\n')
+              if (
+                raw.includes('cad-review/v1') ||
+                (text.includes('cad-review/v1') &&
+                  /cad-(?:task|context)\/v1/.test(raw))
+              )
+                return false
+              return input.insertQuote(text, summary)
+            }
+            return body({
+              sessionId,
+              useTabInfo: () => ({ tab: {} }),
+              useInput: select => select(value),
+              inputActions: actions.current
+            })
+          }
+          function Workbench({
+            useSessions,
+            renderFactorySlot
+          }: {
+            useSessions<T>(select: (state: Sessions) => T): T
+            renderFactorySlot?: (
+              name: string,
+              props: object,
+              options: object
+            ) => unknown
+          }) {
+            const id = useSessions(currentSession)
+            const chat = renderFactorySlot?.(
+              'conversation.content',
+              {
+                variant: 'embedded',
+                phase: 'active',
+                hero: false,
+                onWorkspaceSelected: async () => {}
+              },
+              { slots: { views: Views } }
+            )
+            return h(
+              'section',
+              {
+                style: {
+                  display: 'grid',
+                  gridTemplateColumns: chat
+                    ? 'minmax(0,1fr) clamp(288px,29%,460px)'
+                    : 'minmax(0,1fr) auto',
+                  width: '100%',
+                  height: '100%',
+                  minHeight: 0,
+                  overflow: 'hidden'
+                }
+              },
+              id
+                ? h(Canvas, { key: id, sessionId: id })
+                : h('p', { style: { margin: 'auto' } }, t('selectSession')),
+              h(
+                'aside',
+                {
+                  'data-sidebar-chat': '',
+                  style: {
+                    minWidth: 0,
+                    minHeight: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    borderInlineStart: '1px solid #8793a438'
+                  }
+                },
+                chat ??
+                  h(
+                    'button',
+                    { onClick: () => ctx.layout!.selectPanel(null) },
+                    t('chat')
+                  )
+              )
+            )
+          }
+          ctx.effect(() =>
+            ctx.slots.inject('sidebar.panellist', () =>
+              ctx.slots.register(
+                {
+                  name: 'sidebar.panellist',
+                  id: panel,
+                  order: -20,
+                  label: () => t('workbench')
+                },
+                Icon
+              )
+            )
+          )
+          let requested =
+            new URLSearchParams(window.location.search).get('panel') === panel
+          ctx.effect(() =>
+            ctx.slots.inject('main', () => {
+              const dispose = ctx.slots.register(
+                { name: 'main', key: panel },
+                Workbench
+              )
+              if (requested) {
+                requested = false
+                queueMicrotask(() => ctx.layout!.selectPanel(panel))
+              }
+              return dispose
+            })
+          )
+          return
+        }
+        // Older standalone DSH installations use the original tab registration.
+        if (!ctx.sidebarRightTabs) return
         ctx.effect(
           () =>
             ctx.sidebarRightTabs.register({

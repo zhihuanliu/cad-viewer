@@ -20,9 +20,14 @@ export function acapDrawingRefs(event: HostSessionEvent): FileAttachmentRef[] {
     const a = b?.type === 'file' ? b.attachment : null
     if (
       typeof a?.attachmentId === 'string' &&
-      a.attachmentId &&
+      a.attachmentId.trim() &&
+      a.attachmentId.length <= 512 &&
+      !/^(path|upload):/.test(a.attachmentId) &&
+      (a.bytes === undefined ||
+        (Number.isSafeInteger(a.bytes) && a.bytes > 0)) &&
       typeof a.name === 'string' &&
-      /\.(dwg|dxf)$/i.test(a.name)
+      a.name.length <= 255 &&
+      /^[^\\/:\p{Cc}]+\.(dwg|dxf)$/iu.test(a.name)
     ) {
       files.push({ attachmentId: a.attachmentId, name: a.name, bytes: a.bytes })
     }

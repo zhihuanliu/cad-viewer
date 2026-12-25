@@ -144,10 +144,20 @@ async function verify(directory, expected, useProxy = false) {
         }
       })
     }
-    for (const name of ['et-cad-review', 'dxf-subdrawing-splitter']) {
+    for (const name of [
+      'et-cad-review',
+      'et-drawing-review',
+      'dxf-subdrawing-splitter'
+    ]) {
       const skill = await ctx.skills.get(name)
       assert.ok(skill?.invocation.modelInvocable, name)
-      assert.ok(skill.content.includes('et_cad_split'))
+      assert.ok(
+        skill.content.includes(
+          name === 'et-drawing-review'
+            ? 'et_cad_review_publish'
+            : 'et_cad_split'
+        )
+      )
       assert.equal(skill.resourceBase.path, join(directory, 'skills', name))
     }
     execFileSync(
@@ -174,23 +184,30 @@ async function verify(directory, expected, useProxy = false) {
 }
 try {
   const review = inspectNative(archive, join(root, 'catalog'))
-  assert.equal(review.chatSidebar, true)
+  assert.equal(review.chatSidebar, false)
   const local = JSON.parse(readFileSync('package.json', 'utf8'))
   assert.deepEqual(review.runtime, local.wanwu.runtimeRequirements)
   assert.deepEqual(review.includedSkills.map(s => s.name).sort(), [
     'dxf-subdrawing-splitter',
-    'et-cad-review'
+    'et-cad-review',
+    'et-drawing-review'
   ])
   const [extension] = review.capabilities
-  assert.equal(extension.kind, 'extension')
+  assert.equal(extension.kind, 'workbench')
+  assert.deepEqual(extension.entries.pages, ['et-workbench'])
   const expected = extension.entries.tools.slice().sort()
-  assert.equal(expected.length, 7)
+  assert.equal(expected.length, 9)
   assert.deepEqual(
     extension.attachedTools
       .filter(tool => tool.sensitive)
       .map(tool => tool.name)
       .sort(),
-    ['et_cad_propose_changes', 'et_cad_split']
+    [
+      'et_cad_propose_changes',
+      'et_cad_review_locate',
+      'et_cad_review_publish',
+      'et_cad_split'
+    ]
   )
   const native = mkdtempSync(join(root, 'native-'))
   unpackNative(archive, native)
@@ -267,7 +284,7 @@ try {
       version: review.version,
       sha256: review.sha256,
       tools: expected,
-      skills: 2,
+      skills: 3,
       artifact: artifact.artifactDigest
     })
   )

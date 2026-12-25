@@ -45,7 +45,10 @@ const locale = () =>
   acuiLocale(document.documentElement.lang || navigator.language)
 // Global main panels receive no sessionId. Match the selection retained by DSH's main view.
 function selected(state: Sessions) {
-  return Object.values(state.byId).find(s => (s.retainedBy?.mainView ?? 0) > 0)
+  const active = Object.values(state.byId).filter(
+    s => (s.retainedBy?.mainView ?? 0) > 0
+  )
+  return active.length === 1 ? active[0] : undefined
 }
 const loader = (
   window as unknown as { __ModuleLoader__: { load(module: unknown): void } }

@@ -139,6 +139,76 @@ try {
     if (message.type() === 'error') console.error(message.text())
   })
   await page.goto(origin)
+  // Use the same Host, version vault, parser and live canvas as the workspace.
+  await page.evaluate(() => {
+    const frame = document.querySelector('iframe')
+    frame.width = '990'
+    frame.src = '/dsh/et-dsh/viewer/?session=preview&workbench=1'
+  })
+  const wb = page.frameLocator('iframe')
+  await wb.locator('.et-review-bar').waitFor()
+  const reviewDb = new AcDbDatabase()
+  for (const y of [0, 0, 5, 5])
+    reviewDb.tables.blockTable.modelSpace.appendEntity(
+      new AcDbLine({ x: 0, y, z: 0 }, { x: 30, y, z: 0 })
+    )
+  const importResult = await page.request.post(
+    origin + '/et-dsh/drawings/import',
+    {
+      data: {
+        sessionId,
+        name: 'check.dxf',
+        bytes: Buffer.from(exportDxfBytes(reviewDb)).toString('base64')
+      }
+    }
+  )
+  assert.equal(importResult.status(), 200)
+  const { drawing } = await importResult.json()
+  await page.evaluate(async ({ drawingId, name }) => {
+    const response = await fetch(
+      '/et-dsh/drawings/' + drawingId + '/versions/1?session=preview'
+    )
+    document.querySelector('iframe').contentWindow.postMessage(
+      {
+        type: 'cad.open',
+        requestId: 301,
+        manualEditing: true,
+        attachmentId: 'version:' + drawingId + ':1',
+        name,
+        bytes: await response.arrayBuffer()
+      },
+      location.origin
+    )
+  }, drawing)
+  await page.waitForFunction(() =>
+    window.messages.some(m => m.type === 'cad.opened' && m.requestId === 301)
+  )
+  const reviewCanvas = await wb
+    .locator('.ml-cad-main canvas')
+    .first()
+    .elementHandle()
+  await wb.getByRole('button', { name: '图纸审核', exact: true }).click()
+  await wb.getByRole('button', { name: '发起审核' }).click()
+  await wb.locator('#et-item-g2').waitFor({ timeout: 15000 })
+  await wb.locator('.et-pins button').first().click()
+  await wb.locator('#et-item-g1 button[aria-expanded=true]').waitFor()
+  await wb.getByRole('button', { name: '下一项' }).click()
+  await wb.locator('#et-item-g2 button[aria-expanded=true]').waitFor()
+  await wb.getByRole('button', { name: '追问此项' }).click()
+  await page.waitForFunction(() =>
+    window.messages.some(
+      m => m.type === 'cad.review-quote' && m.resultId === 'g2' && m.fingerprint
+    )
+  )
+  await wb.getByRole('button', { name: '看图设计' }).click()
+  assert.equal(await wb.locator('.et-pins').count(), 0)
+  await wb.getByRole('button', { name: '图纸审核', exact: true }).click()
+  await wb.locator('#et-item-g2').waitFor()
+  assert.ok(await reviewCanvas.evaluate(canvas => canvas.isConnected))
+  console.log(
+    'Workbench kept the canvas, checked two groups, located both and quoted evidence.'
+  )
+  await page.goto(origin)
   const localBytes = await readFile(drawings[0].path)
   const expectedId =
     'sha256:' + createHash('sha256').update(localBytes).digest('hex')

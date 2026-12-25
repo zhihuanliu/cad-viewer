@@ -1,5 +1,8 @@
 export const acuiMessages: Record<string, Record<string, string>> = {
   zh: {
+    workbench: 'CAD 图纸工作台',
+    selectSession: '请先选择一个会话',
+    chat: '返回对话',
     quoteReadOnly: '只读引用',
     wholeDrawing: '整张图纸',
     moveDelta: '位移',
@@ -87,6 +90,9 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '关闭预览'
   },
   en: {
+    workbench: 'CAD drawing workbench',
+    selectSession: 'Select a conversation first',
+    chat: 'Back to chat',
     quoteReadOnly: 'Read-only reference',
     wholeDrawing: 'Entire drawing',
     moveDelta: 'Displacement',
@@ -178,6 +184,9 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Close preview'
   },
   ja: {
+    workbench: 'CAD 図面ワークベンチ',
+    selectSession: '会話を選択してください',
+    chat: '会話に戻る',
     quoteReadOnly: '読み取り専用の参照',
     wholeDrawing: '図面全体',
     moveDelta: '移動量',
@@ -269,6 +278,9 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'プレビューを閉じる'
   },
   ko: {
+    workbench: 'CAD 도면 작업대',
+    selectSession: '먼저 대화를 선택하세요',
+    chat: '대화로 돌아가기',
     quoteReadOnly: '읽기 전용 참조',
     wholeDrawing: '전체 도면',
     moveDelta: '변위',
@@ -359,6 +371,9 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: '미리 보기 닫기'
   },
   tr: {
+    workbench: 'CAD çizim çalışma alanı',
+    selectSession: 'Önce bir sohbet seçin',
+    chat: 'Sohbete dön',
     quoteReadOnly: 'Salt okunur referans',
     wholeDrawing: 'Çizimin tamamı',
     moveDelta: 'Yer değiştirme',
@@ -451,6 +466,9 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Önizlemeyi kapat'
   },
   cs: {
+    workbench: 'Pracovní plocha výkresů CAD',
+    selectSession: 'Nejprve vyberte konverzaci',
+    chat: 'Zpět do chatu',
     quoteReadOnly: 'Odkaz jen pro čtení',
     wholeDrawing: 'Celý výkres',
     moveDelta: 'Posunutí',
@@ -543,6 +561,9 @@ export const acuiMessages: Record<string, Record<string, string>> = {
     closePreview: 'Zavřít náhled'
   },
   ar: {
+    workbench: 'مساحة عمل رسومات CAD',
+    selectSession: 'اختر محادثة أولاً',
+    chat: 'العودة إلى المحادثة',
     quoteReadOnly: 'مرجع للقراءة فقط',
     wholeDrawing: 'الرسم بالكامل',
     moveDelta: 'الإزاحة',

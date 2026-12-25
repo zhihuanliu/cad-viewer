@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 import { authorize, readScopedFile } from '../../et-dsh-plugin/host/access.js'
 import { acapReadAttachment } from '../../et-dsh-plugin/host/attachments.js'
+import { acapHttpHandler } from '../../et-dsh-plugin/host/http.js'
 import { acapMaxDrawingBytes } from '../../et-dsh-plugin/host/limits.js'
 import { defineTool } from '../../et-dsh-plugin/host/sdk.js'
 import { registerBundledSkills } from '../../et-dsh-plugin/host/skills.js'
@@ -11,6 +13,7 @@ import {
   forbidden,
   invalid,
   notFound,
+  sha256Hex,
   VaultError
 } from '../../et-dsh-plugin/host/storage.js'
 import type {
@@ -21,7 +24,7 @@ import type {
   ServerRouteRegistration
 } from '../../et-dsh-plugin/host/types.js'
 import { acapDrawingRefs } from './drawings.js'
-import { AcApReviewStore } from './store.js'
+import { type AcApReviewCache, AcApReviewStore } from './store.js'
 
 /** Cordis services supplied by the DSH Host. */
 export const inject = [
@@ -92,7 +95,8 @@ async function bytes(request: Request, max: number) {
 }
 async function json(request: Request) {
   if (
-    !request.headers.get('content-type')?.startsWith('application/json') ||
+    request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !==
+      'application/json' ||
     !request.body
   )
     throw invalid('json')
@@ -105,9 +109,7 @@ async function json(request: Request) {
 }
 type ReviewHost = DshHostContext & {
   sessions?: {
-    get(
-      id: string
-    ):
+    get(id: string):
       | {
           readEvents(from?: number): Promise<readonly HostSessionEvent[]>
           inheritedEventCount?: number
@@ -115,20 +117,51 @@ type ReviewHost = DshHostContext & {
       | undefined
   }
 }
+type Access = Awaited<ReturnType<typeof authorize>>
+function ensureScope(initial: Access, current: Access) {
+  if (
+    initial.workspaceId !== current.workspaceId ||
+    initial.workspaceRoot !== current.workspaceRoot
+  )
+    throw forbidden()
+}
 async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
   const url = new URL(request.url)
   const sid = url.searchParams.get('session') ?? ''
   const post = request.method === 'POST'
   const origin = request.headers.get('origin')
-  if (post && origin === 'null') throw forbidden()
+  if (post && origin && (!URL.canParse(origin) || origin === 'null'))
+    throw forbidden()
   if (
     post &&
     origin &&
     new URL(origin).host !== (request.headers.get('host') ?? url.host)
   )
     throw forbidden()
-  const { workspaceId } = await authorize(ctx, peer, sid, post)
-  const store = new AcApReviewStore(workspaceId, sid)
+  const access = await authorize(ctx, peer, sid, post)
+  const scopeId = sha256Hex(
+    JSON.stringify([
+      access.workspaceId,
+      access.workspaceRoot,
+      sid,
+      peer?.principal
+    ])
+  )
+  if (
+    url.searchParams.has('scopeId') &&
+    url.searchParams.get('scopeId') !== scopeId
+  )
+    throw forbidden()
+  const verify = async () => {
+    ensureScope(access, await authorize(ctx, peer, sid, post))
+    request.signal.throwIfAborted()
+  }
+  const store = new AcApReviewStore(
+    access.workspaceId,
+    sid,
+    peer?.principal.kind === 'owner',
+    verify
+  )
   const path = url.pathname.slice((base + '/api/').length)
   if (post) {
     if (path === 'import') {
@@ -140,8 +173,6 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
       )
         throw invalid('drawing')
       const data = await bytes(request, acapMaxDrawingBytes)
-      if ((await authorize(ctx, peer, sid, true)).workspaceId !== workspaceId)
-        throw forbidden()
       return Response.json(await store.importFile(name, data), { headers })
     }
     const body = await json(request)
@@ -162,27 +193,15 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
         if (files.length) await store.add(files)
       }
     }
-    const s = await store.read()
     if (path === 'state') {
-      if (url.searchParams.get('since') === String(s.revision))
-        return new Response(null, { status: 204, headers })
-      return Response.json(
-        {
-          ...s,
-          drawings: s.drawings.map(({ id, name, version }) => ({
-            id,
-            name,
-            version
-          }))
-        },
-        { headers }
-      )
+      const state = await store.state(url.searchParams.get('since'))
+      return state
+        ? Response.json({ ...state, scopeId }, { headers })
+        : new Response(null, { status: 204, headers })
     }
     if (path.startsWith('file/')) {
-      const drawing = s.drawings.find(d => d.id === path.slice(5))
-      if (!drawing) throw notFound()
+      const drawing = await store.file(path.slice(5))
       const source = drawing.path
-      if (source && peer?.principal.kind !== 'owner') throw forbidden()
       const data =
         source || drawing.local
           ? await store.localBytes(
@@ -192,6 +211,7 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
                 : undefined
             )
           : await acapReadAttachment(ctx, drawing, request.signal)
+      await verify()
       return new Response(new Uint8Array(data), {
         headers: { ...headers, 'Content-Type': 'application/octet-stream' }
       })
@@ -199,16 +219,23 @@ async function api(ctx: ReviewHost, request: Request, peer?: Peer) {
   }
   throw notFound()
 }
-interface Turn {
+interface Turn extends AcApReviewCache {
   session: HostSession
   number: number
   peer?: Peer
   ref?: string
   parentId?: string
-  workspace?: Promise<string>
+  access?: Promise<Access | undefined>
+  blocked?: boolean
+  question?: boolean
 }
-function reference(blocks: unknown[]) {
-  const refs = []
+interface Reference {
+  ref: string
+  resultId?: string
+  intent?: 'ask' | 'review'
+}
+function references(blocks: unknown[]) {
+  const refs: Reference[] = []
   for (const block of blocks) {
     if (
       !block ||
@@ -222,18 +249,27 @@ function reference(blocks: unknown[]) {
     for (const line of block.text.split(/\r?\n/)) {
       try {
         const q = JSON.parse(line.replace(/^>\s*/, ''))
+        if (q?.type !== 'cad-review/v1') continue
         if (
-          q?.type === 'cad-review/v1' &&
-          typeof q.ref === 'string' &&
-          (q.resultId === undefined || typeof q.resultId === 'string')
+          typeof q.ref !== 'string' ||
+          !q.ref ||
+          (q.resultId !== undefined &&
+            (typeof q.resultId !== 'string' || !q.resultId)) ||
+          (q.intent !== undefined &&
+            (!q.resultId || !['ask', 'review'].includes(q.intent)))
         )
-          refs.push(q)
+          return null
+        refs.push(q)
       } catch {
         /* Normal chat text. */
       }
     }
   }
-  return refs.length === 1 ? refs[0] : undefined
+  return refs
+}
+const position = {
+  objectId: { type: 'string' },
+  bounds: { type: 'array', items: { type: 'number' } }
 }
 const definitions: Record<string, [string, Record<string, unknown>]> = {
   context: [
@@ -242,14 +278,32 @@ const definitions: Record<string, [string, Record<string, unknown>]> = {
   ],
   locate: [
     'Focus one objectId in the quoted region or a WCS bounds array [xmin,ymin,xmax,ymax] on the review canvas.',
-    {
-      objectId: { type: 'string' },
-      bounds: { type: 'array', items: { type: 'number' } }
-    }
+    position
   ],
   publish: [
     'Append review overlays without editing CAD. Each item needs title, status consistent/difference/unknown, reason, optional expected and actual strings, and either objectId or bounds. Use only objectId for object scopes.',
-    { items: { type: 'array', required: true, items: { type: 'json' } } }
+    {
+      items: {
+        type: 'array',
+        required: true,
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ...position,
+            title: { type: 'string', required: true },
+            reason: { type: 'string', required: true },
+            status: {
+              type: 'string',
+              required: true,
+              enum: ['consistent', 'difference', 'unknown']
+            },
+            actual: { type: 'string' },
+            expected: { type: 'string' }
+          }
+        }
+      }
+    }
   ]
 }
 /** Register the independent read-only CAD workbench and its review tools. */
@@ -290,21 +344,40 @@ export function apply(ctx: DshHostContext) {
       )
         return
       const peer = { principal: data.source.principal ?? { kind: 'owner' } }
-      const ref = reference(data.content)
-      const scope = authorize(ctx, peer, id)
-      if (ref && turn?.session === session && !turn.ref) {
-        turn.peer = peer
-        turn.ref = ref.ref
-        turn.parentId = ref.resultId
-        turn.workspace = scope.then(
-          s => s.workspaceId,
-          () => ''
-        )
+      const refs = references(data.content)
+      const files = acapDrawingRefs(event)
+      if (turn?.session === session && !turn.blocked) {
+        // A turn can receive multiple queued messages. Never mix callers or
+        // silently keep a prior quote when the intent is ambiguous.
+        if (
+          !refs ||
+          refs.length > 1 ||
+          (refs.length && turn.ref) ||
+          (turn.peer && !isDeepStrictEqual(turn.peer.principal, peer.principal))
+        ) {
+          turn.blocked = true
+        } else {
+          turn.peer = peer
+          const ref = refs[0]
+          if (ref) {
+            turn.ref = ref.ref
+            turn.parentId = ref.resultId
+            turn.question = ref.intent === 'ask'
+            turn.access = authorize(ctx, peer, id).catch(() => undefined)
+          }
+        }
       }
+      if (!files.length) return
       try {
-        const files = acapDrawingRefs(event)
-        const { workspaceId } = await scope
-        if (files.length) await new AcApReviewStore(workspaceId, id).add(files)
+        const access = await authorize(ctx, peer, id)
+        await new AcApReviewStore(
+          access.workspaceId,
+          id,
+          peer.principal.kind === 'owner',
+          async () => {
+            ensureScope(access, await authorize(ctx, peer, id))
+          }
+        ).add(files)
       } catch (error) {
         if (!(error instanceof VaultError))
           console.warn('[cad-review] attachment indexing failed', error)
@@ -327,12 +400,14 @@ export function apply(ctx: DshHostContext) {
           !session ||
           t?.session !== session ||
           !t.ref ||
+          t.blocked ||
+          (name === 'publish' && t.question) ||
           t.ref !== args.ref ||
           !t.peer
         )
           throw forbidden()
-        const workspace = await t.workspace
-        if (!workspace) throw forbidden()
+        const initial = await t.access
+        if (!initial) throw forbidden()
         const verify = async () => {
           const access = await authorize(
             ctx,
@@ -341,16 +416,22 @@ export function apply(ctx: DshHostContext) {
             name !== 'context'
           )
           exec.signal.throwIfAborted()
-          if (turns.get(session.id) !== t || access.workspaceId !== workspace)
-            throw forbidden()
+          ensureScope(initial, access)
+          if (turns.get(session.id) !== t || t.blocked) throw forbidden()
         }
         await verify()
-        const result = await new AcApReviewStore(workspace, session.id).tool(
+        const result = await new AcApReviewStore(
+          initial.workspaceId,
+          session.id,
+          t.peer.principal.kind === 'owner',
+          verify
+        ).tool(
           name,
           t.ref,
           t.parentId,
           args,
-          verify
+          sha256Hex(JSON.stringify([t.number, t.ref, exec.callId])),
+          t
         )
         // The DSH JSON schema rejects undefined optional fields.
         return JSON.parse(JSON.stringify(result))
@@ -360,30 +441,32 @@ export function apply(ctx: DshHostContext) {
   }
   for (const suffix of ['/viewer', '/api']) {
     const path = base + suffix
+    const dispatch = async (req: Request, peer?: Peer) => {
+      try {
+        if (!new URL(req.url).pathname.startsWith(path + '/')) throw notFound()
+        return await (suffix === '/viewer' ? asset(req) : api(ctx, req, peer))
+      } catch (e) {
+        const status =
+          e instanceof VaultError
+            ? {
+                'not-found': 404,
+                invalid: 400,
+                forbidden: 403,
+                conflict: 409,
+                'size-limit': 413
+              }[e.code]
+            : e instanceof SyntaxError || e instanceof URIError
+              ? 400
+              : 500
+        return new Response(null, { status, headers })
+      }
+    }
     const route: ServerRouteRegistration = {
       kind: 'prefix',
       path,
-      resource: async (req, peer) => {
-        try {
-          if (!new URL(req.url).pathname.startsWith(path + '/'))
-            throw notFound()
-          return await (suffix === '/viewer' ? asset(req) : api(ctx, req, peer))
-        } catch (e) {
-          const status =
-            e instanceof VaultError
-              ? {
-                  'not-found': 404,
-                  invalid: 400,
-                  forbidden: 403,
-                  conflict: 409,
-                  'size-limit': 413
-                }[e.code]
-              : e instanceof SyntaxError || e instanceof URIError
-                ? 400
-                : 500
-          return new Response(null, { status, headers })
-        }
-      }
+      ...(suffix === '/api'
+        ? { handler: acapHttpHandler(dispatch) }
+        : { resource: dispatch })
     }
     ctx.effect(() => ctx.webServer.register(route))
   }

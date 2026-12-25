@@ -42,6 +42,7 @@ import { acapOpenDrawing } from './open.ts'
 import { CadPickConfirmation } from './pick.ts'
 import { CadPreviewSession } from './preview.ts'
 import { acuiInstallQuotes, acuiQuoting } from './quotes.ts'
+import ReviewWorkbench from './ReviewWorkbench.vue'
 import { referenceBounds } from './task.ts'
 
 declare const __ET_BROWSER_TEST__: boolean
@@ -63,6 +64,8 @@ interface CadContext {
 let quotes: ReturnType<typeof acuiInstallQuotes> | undefined
 let latestOpen: AbortController | undefined
 let opening = false
+const workbench = new URLSearchParams(location.search).get('workbench') === '1'
+const reviewSource = ref<string>()
 const controller = shallowRef<ManualEditor>()
 const theme = ref<'dark' | 'light'>('dark')
 let manual: ManualEditor | undefined
@@ -134,6 +137,7 @@ function publishContext() {
   quotes?.invalidate()
   const { attachmentId, paperSpace, bboxWcs, pointWcs, objectIds, tooMany } =
     readContext(AcApDocManager.instance)
+  reviewSource.value = paperSpace ? undefined : attachmentId
   confirmation?.sync()
   reply({
     type: 'cad.context-state',
@@ -924,7 +928,15 @@ function onCreate() {
 
 acuiFollowHostLocale()
 createApp({
-  render: () =>
+  render: () => [
+    workbench && controller.value && sessionId
+      ? h(ReviewWorkbench, {
+          editor: controller.value,
+          sessionId,
+          source: reviewSource.value,
+          partial: partialDrawing.value
+        })
+      : null,
     h(
       MlCadViewer,
       {
@@ -959,6 +971,7 @@ createApp({
         ]
       }
     )
+  ]
 })
   .provide('mlcad.embeddedRibbon', {
     canEditDrawing,
